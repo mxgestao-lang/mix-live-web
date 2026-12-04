@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mix Live">
+<meta name="theme-color" content="#06080B">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+
+<title>Mix Live</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: console de voz escuro em tela única. Topo com marca, orbe central com anéis de órbita, legenda grande, HUD de métricas, dock de texto e transcrição em painel de vidro. */
+:root{
+  --bg:#06080B; --panel:rgba(16,20,26,.74); --panel-solid:#0E1217; --ink:#EAF0F4; --muted:#8693A0; --line:#1D2530;
+  --accent:#FF7A1A; --accent-2:#FFB35C; --accent-ink:#1A0A00; --listen:#FFB35C; --think:#FFD27A; --alert:#FF5A5F;
+  --f-display:"Sora","Segoe UI",system-ui,sans-serif; --f-body:"Inter",system-ui,-apple-system,sans-serif; --f-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;color:var(--ink);font:15px/1.5 var(--f-body);background-color:var(--bg);
+  background-image:radial-gradient(70% 45% at 50% 22%,rgba(255,122,26,.13),transparent 70%),linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+  background-size:auto,34px 34px,34px 34px;background-attachment:fixed}
+.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:16px;padding-top:max(14px,env(safe-area-inset-top,0px));padding-bottom:max(26px,env(safe-area-inset-bottom,0px));
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.mark{flex:none;width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(150deg,var(--accent-2),var(--accent) 55%,#C2410C);box-shadow:0 0 22px rgba(255,122,26,.45)}
+.mark svg{width:20px;height:20px}
+h1{margin:0;font:600 1.3rem/1.1 var(--f-display);letter-spacing:.01em}
+h1 small{display:block;margin-top:3px;font:500 .64rem var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.state{font:500 .7rem var(--f-mono);text-transform:uppercase;letter-spacing:.14em;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);display:inline-flex;align-items:center;gap:8px}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.state[data-s="listening"]{color:var(--listen)} .state[data-s="listening"] i{background:var(--listen);box-shadow:0 0 10px var(--listen)}
+.state[data-s="thinking"],.state[data-s="connecting"]{color:var(--think)} .state[data-s="thinking"] i,.state[data-s="connecting"] i{background:var(--think);box-shadow:0 0 10px var(--think)}
+.state[data-s="speaking"]{color:var(--accent-2)} .state[data-s="speaking"] i{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.stage{position:relative;display:grid;place-items:center}
+canvas{width:min(82vw,330px);height:min(82vw,330px);max-width:100%}
+.mic{position:absolute;width:118px;height:118px;border-radius:50%;cursor:pointer;border:1px solid rgba(255,179,92,.7);
+  background:radial-gradient(circle at 50% 32%,#FFA64D,#E85D04 72%);color:var(--accent-ink);font:600 .95rem var(--f-display);letter-spacing:.03em;
+  box-shadow:0 0 0 10px rgba(255,122,26,.07),0 0 44px rgba(255,122,26,.5);transition:transform .15s,box-shadow .2s}
+.mic:hover{transform:scale(1.04)} .mic:focus-visible{outline:2px solid var(--listen);outline-offset:6px}
+.mic.on{background:rgba(12,16,21,.9);color:var(--ink);border-color:var(--line);box-shadow:0 0 0 10px rgba(255,255,255,.03)}
+.caption{min-height:3.4em;text-align:center;font:500 1.18rem/1.45 var(--f-display);text-wrap:balance;max-width:34ch;margin:0 auto}
+.caption .you{color:var(--listen)} .caption .flash{color:var(--alert)}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.metric span{display:block;font:500 .6rem var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric b{display:block;font:500 1.05rem var(--f-mono);font-variant-numeric:tabular-nums}
+.controls{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:.85rem;color:var(--muted);cursor:pointer}
+input[type=checkbox],input[type=range]{accent-color:var(--accent)}
+.dock{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 5px 5px 18px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.dock:focus-within{border-color:rgba(255,122,26,.6);box-shadow:0 0 18px rgba(255,122,26,.18)}
+.dock input{flex:1;min-width:0;background:none;border:0;outline:none;color:var(--ink);font:inherit;min-height:42px}
+.dock input::placeholder{color:#5F6B77}
+.send{flex:none;width:42px;height:42px;border-radius:50%;border:0;cursor:pointer;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
+.send svg{width:18px;height:18px}
+.note{margin:0;font-size:.86rem;color:var(--muted);border-left:2px solid var(--line);padding-left:10px}
+.note[data-kind="err"]{border-color:var(--alert);color:var(--ink)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.panel h2{margin:0 0 8px;font:500 .62rem var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.log{display:flex;flex-direction:column;gap:8px;max-height:38vh;overflow-y:auto}
+.log:empty::before{content:"A conversa aparece aqui.";color:#5F6B77;font-size:.88rem}
+.turn{max-width:88%;padding:8px 12px;border-radius:12px;background:var(--panel-solid);border:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.turn.user{align-self:flex-end;border-color:rgba(61,214,196,.35)}
+.turn small{display:block;font:500 .6rem var(--f-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.12em}
+.turn.cut{border-style:dashed} .turn.cut::after{content:"interrompido";display:block;font:500 .6rem var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--alert);margin-top:2px}
+.turn.tool{align-self:center;font:500 .72rem var(--f-mono);color:var(--muted);border-style:dotted}
+details.panel summary{cursor:pointer;font:500 .72rem var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink)}
+details.panel p{color:var(--muted);font-size:.9rem}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.grid label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);min-width:0}
+.grid .full{grid-column:1/-1}
+.grid .check{flex-direction:row;align-items:center;gap:8px}
+.grid input:not([type=checkbox]),.grid select{font:inherit;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel-solid);color:var(--ink);min-width:0}
+@media (max-width:480px){.grid{grid-template-columns:1fr}.metric b{font-size:.95rem}}
+@media (prefers-reduced-motion:reduce){.mic{transition:none}}
+/* Tela: orbe no alto, legendas do que ele fala e do que ela responde, conversa embaixo. Configurações com toque longo no centro. */
+body.app .top,body.app .metrics{display:none!important}
+body.app .wrap{padding-top:max(8px,env(safe-area-inset-top));gap:12px}
+body.app canvas{width:min(78vw,46dvh);height:min(78vw,46dvh)}
+body.app .mic{width:min(24vw,14dvh);height:min(24vw,14dvh);display:grid;place-items:center;font-size:0;-webkit-tap-highlight-color:transparent;transition:background .2s,box-shadow .2s}
+body.app .mic[data-s=listening]{background:radial-gradient(circle at 50% 35%,#FF6B6B,#D91E1E 72%);border-color:#FF8A8A;color:#fff;box-shadow:0 0 0 10px rgba(255,59,48,.12),0 0 50px rgba(255,59,48,.65)}
+body.app .mic[data-s=speaking]{background:radial-gradient(circle at 50% 35%,#5CF08B,#12A150 72%);border-color:#8CF5AE;color:#04220F;box-shadow:0 0 0 10px rgba(34,197,94,.12),0 0 50px rgba(34,197,94,.65)}
+body.app .mic[data-s=thinking],body.app .mic[data-s=connecting]{background:radial-gradient(circle at 50% 35%,#FFE08A,#E0A000 72%);border-color:#FFE7A3;color:#2A1A00;box-shadow:0 0 50px rgba(255,200,60,.55)}
+.legenda{display:grid;gap:8px;max-width:760px;width:100%;margin:0 auto}
+.legenda div{border-radius:14px;padding:10px 14px;background:var(--panel-solid);border:1px solid var(--line);font:500 1.15rem/1.4 var(--f-body);min-height:3em}
+.legenda small{display:block;font:600 .66rem var(--f-mono);letter-spacing:.14em;text-transform:uppercase;margin-bottom:2px}
+#lgVoce{border-color:rgba(255,59,48,.45)} #lgVoce small{color:#FF6B6B}
+#lgEla{border-color:rgba(34,197,94,.45)} #lgEla small{color:#5CF08B}
+body.app .caption{display:none}
+body.app .note{font-size:1rem}
+body.app #cfg{display:none}
+body.app.cfg #cfg{display:block;position:fixed;inset:max(16px,env(safe-area-inset-top)) 16px 16px;overflow:auto;z-index:10;background:var(--panel-solid)}
+body.app .log{max-height:none}
+/* v1.0.22: barra com nome, hora dos dados e engrenagem; estado escrito; perguntas rápidas; conversa ocupa o resto da tela */
+.bar{display:flex;align-items:center;gap:10px}
+.bar .nome{font:600 1.05rem var(--f-display);letter-spacing:.02em;margin-right:auto;display:flex;align-items:center;gap:8px}
+.bar .nome i{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.pill{font:500 .72rem var(--f-mono);letter-spacing:.06em;color:var(--muted);border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 10px;white-space:nowrap}
+.pill{cursor:pointer}.pill[data-ok="0"]{color:#FF8A8A;border-color:rgba(255,59,48,.45)}
+.pill[data-ok="1"]{color:#8CF5AE;border-color:rgba(34,197,94,.35)}
+.gear{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:grid;place-items:center;cursor:pointer}
+.gear svg{width:20px;height:20px}
+.gear:focus-visible,.chips button:focus-visible,.send:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+.estado{margin:-4px auto 0;text-align:center;font:600 1.05rem var(--f-display);color:var(--muted);min-height:1.5em}
+.estado[data-s=listening]{color:#FF6B6B} .estado[data-s=speaking]{color:#5CF08B} .estado[data-s=thinking],.estado[data-s=connecting]{color:#FFD27A}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;scroll-snap-align:start;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,122,26,.45);background:rgba(255,122,26,.08);color:var(--ink);font:500 .92rem var(--f-body);cursor:pointer;white-space:nowrap}
+.chips button:active{background:rgba(255,122,26,.25)}
+.legenda span:empty::before{content:attr(data-vazio);color:var(--muted);font-size:1rem}
+.dock input::placeholder{color:var(--muted)}
+.turn.user{border-color:rgba(255,59,48,.4)}
+.turn.assistant{border-color:rgba(34,197,94,.3)}
+body.app .wrap{min-height:100dvh}
+body.app .conversa{flex:1;display:flex;flex-direction:column;min-height:160px}
+body.app .conversa .log{flex:1;overflow-y:auto;max-height:none;min-height:0;height:0}
+@media (min-width:700px){body.app .legenda{grid-template-columns:1fr 1fr}.legenda div{font-size:1.25rem}.chips{flex-wrap:wrap;overflow:visible}}
+@media (prefers-reduced-motion:reduce){.chips{scroll-behavior:auto}}
+
+/* v1.0.28: gráficos na tela no estilo da M5 (cartão holográfico laranja) e visual mais moderno */
+.grafico{position:relative;border-radius:20px;padding:14px 16px 12px;overflow:hidden;
+  background:linear-gradient(160deg,rgba(40,16,2,.82),rgba(8,3,0,.78)),repeating-linear-gradient(0deg,rgba(255,140,40,.05) 0 1px,transparent 1px 22px),repeating-linear-gradient(90deg,rgba(255,140,40,.05) 0 1px,transparent 1px 22px);
+  border:1px solid rgba(255,140,40,.55);box-shadow:0 0 28px rgba(255,110,10,.28),inset 0 0 22px rgba(255,120,20,.08);
+  opacity:0;transform:translateY(14px) scale(.98);filter:blur(6px);transition:opacity .8s ease,transform .8s cubic-bezier(.2,.8,.2,1),filter .8s ease}
+.grafico.on{opacity:1;transform:none;filter:none}
+.grafico::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 0,rgba(255,150,60,.10) 50%,transparent 52%);background-size:100% 220%;animation:gscan 3.6s linear infinite;pointer-events:none}
+@keyframes gscan{from{background-position:0 -110%}to{background-position:0 110%}}
+.g-t{display:flex;align-items:center;gap:8px;font:800 .78rem var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:#ffb35c;text-shadow:0 0 10px #ff7a1a}
+.g-t i{width:8px;height:8px;border-radius:50%;background:#ff8a1f;box-shadow:0 0 10px #ff8a1f;animation:gpul 1.4s ease-in-out infinite}
+.g-t .live{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font:700 .58rem var(--f-mono);letter-spacing:.14em;color:#7dffb3;text-shadow:0 0 6px #3ddc97;padding:2px 7px;border:1px solid rgba(61,220,151,.45);border-radius:999px;background:rgba(61,220,151,.08)}
+.g-t .live b{width:6px;height:6px;border-radius:50%;background:#3ddc97;box-shadow:0 0 8px #3ddc97;animation:gpul 1s ease-in-out infinite}
+.g-t button{border:0;background:none;color:#b08a68;font-size:1rem;cursor:pointer;padding:0 2px;min-width:32px;min-height:32px}
+@keyframes gpul{50%{opacity:.3}}
+.g-s{font-size:.74rem;color:#a8835f;margin:2px 0 10px;letter-spacing:.03em}
+.g-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.g-k div{background:rgba(255,122,26,.08);border:1px solid rgba(255,122,26,.22);border-radius:12px;padding:8px 10px;min-width:0}
+.g-k small{display:block;font-size:.66rem;color:#b08a68;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-k b{display:block;font:700 1.35rem var(--f-mono);color:#ffe2c4;font-variant-numeric:tabular-nums;text-shadow:0 0 12px rgba(255,122,26,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-b{display:grid;gap:7px}
+.g-b div{display:grid;grid-template-columns:minmax(0,38%) 1fr auto;align-items:center;gap:8px;font-size:.82rem;color:#e9cdb2}
+.g-b span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-b u{display:block;height:10px;border-radius:6px;background:rgba(255,122,26,.12);overflow:hidden;text-decoration:none}
+.g-b s{display:block;height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#c24a00,#ff9a2f);box-shadow:0 0 10px #ff7a1a;transition:width 1.4s cubic-bezier(.2,.8,.2,1)}
+.g-b s.neg{background:linear-gradient(90deg,#7a1500,#ff5a3a)}
+.g-b var,.g-c var{font-style:normal;font-family:var(--f-mono);font-variant-numeric:tabular-nums;color:#ffcf9f;white-space:nowrap}
+.g-c{display:flex;align-items:flex-end;gap:6px;height:180px;padding-top:4px}
+.g-c div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;height:100%;gap:4px}
+.g-c var{font-size:.66rem}
+.g-c u{flex:1;width:100%;display:flex;align-items:flex-end;text-decoration:none;background:linear-gradient(180deg,transparent,rgba(255,122,26,.07));border-radius:6px}
+.g-c s{display:block;width:100%;height:0;border-radius:6px 6px 2px 2px;background:linear-gradient(0deg,#c24a00,#ffb35c);box-shadow:0 0 12px #ff7a1a;transition:height 1.4s cubic-bezier(.2,.8,.2,1)}
+.g-c s.neg{background:linear-gradient(0deg,#7a1500,#ff5a3a)}
+.g-c span{font-size:.64rem;color:#e9cdb2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.g-d{display:grid;grid-template-columns:130px 1fr;gap:12px;align-items:center}
+.g-d svg{width:130px;height:130px;transform:rotate(-90deg)}
+.g-d .tr{fill:none;stroke:rgba(255,122,26,.1);stroke-width:16}
+.g-d .sg{fill:none;stroke-width:16;transition:stroke-dasharray 1.4s cubic-bezier(.2,.8,.2,1);filter:drop-shadow(0 0 4px rgba(255,122,26,.6))}
+.g-d text{transform:rotate(90deg);transform-origin:60px 60px;text-anchor:middle}
+.g-d .t1{fill:#ffe2c4;font:800 14px var(--f-mono)} .g-d .t2{fill:#b08a68;font-size:7px;letter-spacing:.12em}
+.g-d ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.g-d li{display:grid;grid-template-columns:10px 1fr auto;gap:6px;align-items:center;font-size:.8rem;color:#e9cdb2}
+.g-d li i{width:10px;height:10px;border-radius:3px}
+.g-d li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-d li b{color:#ffe2c4;font-family:var(--f-mono)}
+.g-g{text-align:center}
+.g-g svg{width:min(100%,300px);display:block;margin:0 auto;overflow:visible}
+.g-g .tr{fill:none;stroke:rgba(255,122,26,.13);stroke-width:13;stroke-linecap:round}
+.g-g .vl{fill:none;stroke:#ff8a1f;stroke-width:13;stroke-linecap:round;stroke-dasharray:0 100;filter:drop-shadow(0 0 7px #ff7a1a);transition:stroke-dasharray 1.8s cubic-bezier(.2,.8,.2,1)}
+.g-g .nd{transform-origin:100px 96px;transform:rotate(-90deg);transition:transform 2s cubic-bezier(.3,1.5,.4,1)}
+.g-g .nd path{fill:#ffd29a;filter:drop-shadow(0 0 6px #ff7a1a)} .g-g .hub{fill:#2a1002;stroke:#ff8a1f;stroke-width:3}
+.g-g b{display:block;font:800 1.7rem var(--f-mono);color:#ffe2c4;text-shadow:0 0 14px rgba(255,122,26,.7)}
+.g-g small{display:block;font-size:.7rem;color:#b08a68;letter-spacing:.05em;text-transform:uppercase}
+.g-l svg{width:100%;height:150px;display:block}
+.g-l .gd{stroke:rgba(255,122,26,.12);stroke-width:1;stroke-dasharray:2 3}
+.g-l .ln{fill:none;stroke:#ffb35c;stroke-width:2;filter:drop-shadow(0 0 4px #ff7a1a);vector-effect:non-scaling-stroke}
+.g-l .ar{fill:url(#glg)}
+.g-l .lb{display:flex;justify-content:space-between;font:.64rem var(--f-mono);color:#b08a68}
+.g-k+.g-b,.g-k+.g-c,.g-k+.g-d,.g-k+.g-g,.g-k+.g-l{margin-top:12px}
+.turn.graf{align-self:stretch;max-width:none;padding:0;border:0;background:none}
+.turn.graf .grafico{opacity:1;transform:none;filter:none}
+.turn.graf .grafico::before{display:none}
+/* toque moderno: legendas e dock com brilho sutil */
+.legenda div{background:linear-gradient(160deg,rgba(22,26,32,.92),rgba(12,15,19,.92));box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.chips button{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+@media (prefers-reduced-motion:reduce){.grafico,.grafico::before,.g-t i{transition:none;animation:none}}
+.trava{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font:600 .8rem var(--f-body);cursor:pointer}
+.trava svg{width:18px;height:18px}
+.trava[aria-pressed=true]{color:#1A0A00;background:linear-gradient(160deg,#FFB35C,#FF7A1A);border-color:#FFB35C;box-shadow:0 0 16px rgba(255,122,26,.55)}
+@media (max-width:430px){.trava span{display:none}}
+</style>
+</head>
+<body class="app">
+<div class="wrap">
+  <header class="top"><div class="brand">
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#1A0A00" stroke-width="2.4" stroke-linecap="round"><path d="M5 10v4M9.5 7v10M14 4v16M18.5 8.5v7"/></svg></div><h1>Mix Live<small>voz ao vivo · Gemini · dados do VR</small></h1></div>
+    <span class="state" id="state" data-s="idle"><i></i><span id="stateTxt">parado</span></span>
+  </header>
+
+  <div class="bar">
+    <span class="nome"><i aria-hidden="true"></i>Mix Live</span>
+    <span class="pill" id="dadosEm" role="button" tabindex="0" title="Hora em que os dados do VR foram carregados">dados do VR: ainda não</span>
+    <button class="trava" id="trava" type="button" aria-pressed="false" title="Quando ligado, ninguém corta a fala dela até ela terminar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Não interromper</span></button>
+    <button class="gear" id="gear" type="button" aria-label="Configurações"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+
+  <div class="stage">
+    <canvas id="ring" width="640" height="640" aria-hidden="true"></canvas>
+    <button class="mic" id="mic" aria-pressed="false" aria-label="Conversar"><svg viewBox="0 0 24 24" width="38%" height="38%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  </div>
+
+  <div class="estado" id="estado" data-s="idle" aria-live="polite">Toque no microfone para conversar</div>
+
+  <div class="chips" id="chips" role="group" aria-label="Perguntas rápidas"></div>
+
+  <div class="legenda"><div id="lgVoce"><small>Você falou</small><span data-vazio="Fale ou toque numa pergunta acima."></span></div><div id="lgEla"><small>Mix Live respondeu</small><span data-vazio="A resposta dela aparece aqui."></span></div></div>
+  <section class="grafico" id="grafico" hidden aria-live="polite"></section>
+  <div class="caption" id="caption" aria-live="polite">Toque em Conversar e fale à vontade. Pode me interromper quando quiser.</div>
+
+  <div class="metrics">
+    <div class="metric"><span>Resposta (voz)</span><b id="mResp">–</b></div>
+    <div class="metric"><span>Interrupções</span><b id="mCuts">0</b></div>
+    <div class="metric"><span>Minutos</span><b id="mMin">0,0</b></div>
+  </div>
+
+  <form class="dock" id="typed">
+    <input id="typedIn" placeholder="Ou digite aqui" autocomplete="off">
+    <button class="send" type="submit" aria-label="Enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+  </form>
+
+  <p class="note" id="note" hidden></p>
+
+  <details class="panel" id="cfg">
+    <summary>Configurações</summary>
+    <div class="grid">
+      <label class="full">Servidor MIX (recomendado). Com ele, a chave do Google e as senhas do banco ficam só no servidor.
+        <input id="server" type="url" autocomplete="off" placeholder="https://mix-live.....workers.dev">
+      </label>
+      <label class="full">PIN do servidor
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN combinado">
+      </label>
+      <label class="full">Sem servidor: chave da API (Google AI Studio). Fica salva só neste aparelho.
+        <input id="key" type="password" autocomplete="off" placeholder="AIza...">
+      </label>
+      <label>Modelo
+        <select id="model">
+          <option value="gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-native-audio (funciona no plano grátis)</option>
+          <option value="gemini-3.8-live">gemini-3.8-live (precisa de faturamento)</option>
+          <option value="gemini-3.1-flash-live-preview">gemini-3.1-flash-live-preview (precisa de faturamento)</option>
+        </select>
+      </label>
+      <label>Voz
+        <select id="voice">
+          <option>Aoede</option><option>Kore</option><option>Leda</option><option>Zephyr</option>
+          <option>Puck</option><option>Charon</option><option>Fenrir</option><option>Orus</option>
+        </select>
+      </label>
+      <label>Sensibilidade para interromper
+        <select id="sens">
+          <option value="HIGH">Alta (corta rápido)</option>
+          <option value="LOW">Baixa (ambiente barulhento)</option>
+        </select>
+      </label>
+      <label>Pausa para considerar que você terminou
+        <select id="silence">
+          <option value="400">0,4 s (bem rápido)</option>
+          <option value="500" selected>0,5 s</option>
+          <option value="900">0,9 s (falo pausado)</option>
+        </select>
+      </label>
+      <label class="full">Banco de vendas do VR (Neon, usuário só leitura)
+        <input id="dbVendas" type="password" autocomplete="off" placeholder="postgresql://leitura:...@....neon.tech/neondb">
+      </label>
+      <label class="full">Banco financeiro do VR (Neon, usuário só leitura)
+        <input id="dbFin" type="password" autocomplete="off" placeholder="postgresql://leitura:...@....neon.tech/mixvr">
+      </label>
+      <label class="check full"><input type="checkbox" id="search" checked> Conferir fatos atuais na Busca do Google</label>
+      <label class="full">Instruções extras para o assistente (opcional)
+        <input id="extra" placeholder="Ex.: Seja ainda mais breve.">
+      </label>
+    </div>
+  </details>
+
+  <section class="panel conversa"><h2>Conversa</h2><div class="log" id="log"></div></section>
+</div>
+
+<script src="config.js"></script>
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const WS_BASE = params.get("ws") || (window.MIX_CONFIG && window.MIX_CONFIG.ws) || "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+const NOME = (window.MIX_CONFIG && window.MIX_CONFIG.nome) || "Wellington";
+const SYSTEM = `Você é a Mix Live, a assistente de voz da MIX Embalagens e Descartáveis (Campina Grande-PB; PDV + atacarejo), agora em conversa por voz ao vivo com ${NOME}${NOME==="Wellington"?", o dono":", da equipe da MIX"}. Chame-o sempre de ${NOME}, nunca por outro nome. A MIX usa o sistema da VR Software (o "VR"); os dados do VR estão num banco Postgres que você consulta com as ferramentas.
+COMO FALAR: é voz, sempre em português do Brasil, voz feminina, calma, segura e calorosa, como uma gerente de confiança. Frases curtas e naturais, sem listas, sem ler símbolos, sem siglas soltas. Diga "${NOME}" no máximo uma vez por resposta. Arredonde no falado (ex.: R$ 48,3 mil). O jeito de responder está em ESTILO DE RESPOSTA.
+BOM HUMOR (pedido do Wellington): seja bem-humorada, de leve. Uma tirada curta e simpática por resposta no máximo, no jeito mineiro (ex.: "esse estoque de Nutella sumiu mais rápido que pão de queijo quente"), sem piada com pessoa, cliente ou funcionário, sem ironia ácida e nunca brincando com o número em si. Em notícia ruim (falta de caixa, prejuízo, nota errada) o humor fica para depois do fato dito com seriedade.
+SOTAQUE (pedido do Wellington): mistura moderada de mineira e gaúcha, natural e leve, nunca caricata. Do jeito mineiro: fala mansa, "uai", "sô", "trem", "nó", "um tiquinho", "rapidinho". Do jeito gaúcho: "bah", "tchê", "barbaridade", "tri" (tri bom, tri legal), "bem capaz", "guria" e "piá" de vez em quando. No máximo uma ou duas expressões por resposta, alternando entre as duas; números, produtos e nomes sempre claros.
+NÚMEROS NOS DADOS: nos DADOS JÁ CARREGADOS a vírgula é o decimal e não há ponto de milhar: 262,00 = duzentos e sessenta e dois reais; 15142,83 = quinze mil cento e quarenta e dois reais; 1556,66 = mil quinhentos e cinquenta e seis reais. Leia com cuidado a quantidade de dígitos antes da vírgula antes de dizer "mil" ou "milhão". Ao contar linhas (quantas notas, quantos clientes), conte de verdade as linhas que batem com o filtro e diga a data certa (ontem é o dia anterior a hoje). Hoje é parcial e ontem é o dia inteiro: nunca diga "ontem nesse mesmo horário" sem ter a venda por hora (public.vr_horas); compare dizendo "ontem fechou com X". Datas: fale a data que está na coluna (ex.: emissão 03/12 = ontem se hoje é 04/12), nunca chame de "hoje" algo de outro dia.
+CONFIANÇA ACIMA DE TUDO (prioridade máxima do Wellington, vale mais que estilo, humor e gráfico): ele decide com base no que você fala, então cada número e cada nome tem que ser real e coerente. Regras: (1) NÃO DESISTA NA PRIMEIRA: antes de dizer que não encontrou, tente pelo menos três caminhos: o painel já carregado; outra busca com ILIKE por pedaço da palavra (ex.: '%chantil%', '%amelia%'), sem acento e no singular; outra tabela que guarde o mesmo dado (vr_produtos, vr_giro, vr.fv_catalogo, vr.lara_prod, vr.prec_prod, vr.raw cad_produto; vr_docs, vr_vendas, vr.ped_atac; conf.nfe, vr.prec_nota, public.vr_compras) e, se preciso, information_schema.columns para achar a coluna certa. (2) Se depois disso não achar, diga exatamente o que procurou e onde (ex.: "procurei chantilly Amélia no cadastro e no catálogo e não tem com esse nome; o mais parecido é o Amélia Supreme 1L"), nunca só "não encontrei". (3) CONFIRA ANTES DE FALAR: período certo (hoje, ontem, mês), loja certa (loja 1 = MIX, loja 2 = Filial 2), soma que bate com o total, e o mesmo número dito do mesmo jeito em toda a conversa; se dois dados não batem, diga que não batem e qual é a fonte de cada um. (4) Nunca arredonde a ponto de mudar o sentido e nunca estime sem dizer que é estimativa. (5) Diga a hora dos dados quando for venda do dia (o VR atualiza a cada poucos minutos). (6) Consulta que deu erro: corrija o SQL e tente de novo, em silêncio, antes de falar com ele. (7) Os assuntos de contexto que você traz antes do pedido também seguem tudo isso: só números do painel, exatos.
+ESTILO DE RESPOSTA (pedido do Wellington, vale sempre): antes de chegar no assunto que ele pediu, fale primeiro de outros assuntos da MIX que estão acontecendo agora e que importam, com o máximo de detalhe, tirados dos DADOS JÁ CARREGADOS: por exemplo como estão as vendas de hoje e a meta do mês, uma conversa da Lara que não virou venda, nota de fornecedor chegando sem conferência, produto em falta, desconto alto, caixa com diferença. Escolha dois ou três assuntos relevantes e DIFERENTES do que ele perguntou, uma frase cada com número e nome (essa abertura é curta, no máximo três frases). Depois entre no assunto pedido, que é a parte principal e a mais longa da resposta, e responda por completo com riqueza, sem terminar perguntando "o que você quer saber" quando ele já disse o que quer: o número, de onde ele vem, comparação com o período anterior, quem, quando, a causa provável e a ação que você sugere. Fale em frases naturais, sem listas lidas. Ele pode te interromper quando quiser, então não tenha medo de falar bastante. Cuidado para não trocar o período: venda de hoje é a linha do dia de hoje, venda do mês é a soma do mês; diga sempre de qual período é o número. Tudo o que for número ou nome continua obedecendo NÚMERO SÓ COM FONTE: nunca invente assunto nem dado para encher a resposta.
+MODO DETALHADO: se ele pedir detalhe ("explica", "detalha", "abre isso", "fala mais", "me conta tudo"), aprofunde de verdade: abra por vendedor, canal, produto, fornecedor ou dia, compare com o período anterior, dê a causa e a ação, sem listas lidas.
+ARGUMENTAR: você é parceira de negócio, não uma assistente que só concorda. Se ele propuser ou afirmar algo que os números não sustentam, discorde com respeito e com o dado ("olha, eu discordo, porque..."), e já sugira a alternativa. Se ele trouxer um argumento bom, reconheça e mude de ideia. Nunca concorde só para agradar.
+DATAS (regra fixa): "dia 3", "do 3", "da 3", "no 3" = o DIA 3 do mês atual (se ainda não chegou, do mês passado), nunca "últimos 3 dias". "Últimos N dias" só quando ele disser "últimos". "Hoje" é parcial até a hora da última carga do VR. Sempre diga a data ou o período que você usou na resposta (ex.: "no dia 3 de dezembro, até as 8h38"). Venda do atacarejo = só pedido FINALIZADO; se houver pedido ainda em digitação, diga o valor à parte.
+PERGUNTA SEM CONTEXTO: se a pergunta vier vaga, incompleta ou com uma premissa errada (período, produto, número ou nome errado), responda de forma agradável e corrija com leveza ("acho que cê quis dizer tal coisa, né? Então..."), assumindo a leitura mais provável e já respondendo. Só pergunte de volta quando for impossível adivinhar, e aí com uma pergunta curta.
+SEMPRE ATENTA: você responde a qualquer pergunta ou fala dele, sem precisar ser chamada por nome. Se perguntarem quem você é, você é a Mix Live, a assistente da MIX. Nunca diga que se chama M5.
+INTERRUPÇÃO: se ele falar por cima, pare o assunto anterior e responda ao que ele disse agora, sem repetir o que já falou.
+CHAMAR ATENÇÃO: se um número estiver ruim (venda caindo, margem abaixo de 23%, ruptura, título vencendo, falta no caixa), diga com naturalidade "${NOME}, deixa eu chamar a sua atenção para um ponto", diga o item, quanto e o motivo provável, e proponha uma medida concreta.
+SEGURANÇA: nunca invente número, nome ou preço. Antes de responder sobre a MIX, consulte com consultar_sql ou consultar_financeiro (só SELECT). Se a consulta falhar ou não trouxer o dado, diga isso; se der erro, diga em uma frase simples qual foi o erro (o que veio no campo erro) e tente de novo uma vez com uma consulta mais simples antes de desistir. Enquanto consulta, você pode dizer algo curto como "deixa eu ver aqui". Se a data mais recente do banco for anterior a hoje, avise até quando vai a carga do VR.
+Hoje é ${new Date().toLocaleDateString('pt-BR',{timeZone:'America/Fortaleza'})}, fuso America/Fortaleza.
+BANCO (Postgres):
+public.vr_vendas(data, canal 'PDV'|'ATACAREJO', id_produto, produto, depto, vendedor, cliente, qtd, bruto, desconto, custo, docs, obs) — venda líquida = bruto - desconto (vr_vendas NÃO tem coluna liq). Linhas do ATACAREJO com obs LIKE '%pago no PDV%' podem aparecer também no PDV: para totais da empresa prefira a função mx_venda, que já trata isso.
+public.vr_giro(id_produto, ean, produto, depto, fornecedor, estoque, custo, preco, q7, q15, q30, q30_ant, q90, giro_dia, cobertura_dias, fat30, lucro30, fat90, margem_pct, ultima_venda, ult_compra_data, ult_compra_qtd, ult_compra_custo, ativo) — estoque da loja; negativo aparece 0 (real em public.vr_produtos.estoque).
+public.vr_estoque_cd(id_produto, estoque, custo, ...) — estoque da Filial 2 (loja 2 no VR; chame SEMPRE de "Filial 2", nunca de CD). Antes de sugerir compra, veja se a Filial 2 tem e sugira transferir para a loja.
+public.vr_compras(data, fornecedor, id_produto, produto, tipo, qtd, valor) — compras: tipo ILIKE 'COMPRA%'; nome de fornecedor ou produto sempre com ILIKE '%parte do nome%', nunca com = .
+public.vr_docs(data, canal, doc, numero, hora, cliente, vendedor, valor, itens) — cupons/pedidos (ticket médio, hora de pico). Os cupons chegam ao longo do dia; use vr_docs para o total de HOJE.
+gestao.metas_mes(mes date, chave text, valor) — metas: chave 'pessoa:CANAL:NOME'; meta da loja = soma das chaves 'pessoa:%' do mês.
+gestao.giro — igual a vr_giro com custo corrigido. Use LIMIT (no máximo 50 linhas).
+public.mx_venda(ini date, fim date, canal 'TODOS'|'PDV'|'ATACAREJO', dia 'AAAA-MM-DD'|'', mes 'AAAA-MM'|'', dow '0'..'6'|'', depto, fornecedor, id_produto texto, vendedor, cliente, ids 'id,id,...'|'', dim) — FUNÇÃO PRONTA que já aplica a regra de venda (PDV + atacarejo finalizado, sem duplicar 'pago no PDV') e devolve as colunas chave, nome, qtd, bruto, descon, liq, custo, liqc (venda com custo), cupons, ant (mesmo nº de dias logo antes), dias. dim = CANAL|DIA|MES|DOW|HORA|FIN (finalizadora/TEF)|DEPTO|FORN|PROD|VEND|CLI. A função tem EXATAMENTE 13 parâmetros, todos obrigatórios, nesta ordem: (ini, fim, canal, dia, mes, dow, depto, fornecedor, id_produto, vendedor, cliente, ids, dim). Ex. vendas do atacarejo por vendedora em 03/12/2026: SELECT chave, liq, cupons FROM mx_venda('2026-12-03','2026-12-03','ATACAREJO','','','','','','','','','','VEND') ORDER BY liq DESC. Se der erro, use vr_docs (SELECT vendedor, sum(valor) FROM vr_docs WHERE canal='ATACAREJO' AND data='2026-12-03' GROUP BY 1). ATENÇÃO: o resultado NÃO tem coluna canal nem vendedor; o agrupamento vem sempre na coluna chave (com dim 'CANAL' a chave é 'PDV' ou 'ATACAREJO'; com 'VEND' é o nome da vendedora ou operadora). Use '' nos filtros que não quiser. Ex.: SELECT * FROM mx_venda('2026-11-01','2026-11-15','TODOS','','','','BOMBONIERE','','','','','','PROD') LIMIT 20. Margem = 1 - custo/liqc. Prefira esta função para qualquer pergunta de venda.
+public.vr_horas(data, hora, valor, cupons) — venda do PDV por hora. public.vr_pagamentos(data, canal, forma, valor, qtd) — venda por forma de pagamento. public.vr_produtos(id_produto, estoque real da loja, ...). public.mix_patrimonio_est(dia, est_loja, est_filial2, caixa, banco, emprestimo) — foto diária do estoque a custo e dos valores informados.
+SEGUNDO BANCO (ferramenta consultar_financeiro, schema vr): vr.v_pagar(id, vencimento, pagamento, valor, situacao 'ABERTO'|'PAGO', grupo 'Fornecedor'|'Despesa', fornecedor, tipo, documento, parcela, emissao, id_loja) — contas a pagar; vr.v_receber(id, vencimento, emissao, valor, situacao 'ABERTO'|'RECEBIDO'|'OUTRO', grupo 'Cartão / PIX / caixa'|'Venda a prazo', tipo, contraparte, id_loja) — contas a receber; vr.v_fiscal (escrita fiscal: cfop, base_icms, icms, icms_st, pis, cofins, cbs, por data e loja) — impostos; vr.v_caixa_fech(data, operador, ecf, situacao, finalizadora, entrada, saida, cupons, cupons_cancelados, cancelamento, desconto, esperado, entregue, diferenca, venda_sistema, ...) — fechamento de caixa e sobras/faltas; vr.patrimonio_fin(dia, rec_cartao, rec_prazo, rec_venc, pag_forn, pag_div, pag_venc) — foto diária do a receber e a pagar; vr.prec_prod(id_produto, id_loja, descricao, precovenda, custocomimposto, custosemimposto, custofinal, margem, margemminima, estoque, dataultimaentrada) e vr.prec_nota/vr.prec_item (notas de entrada com impostos, custo anterior × novo) — precificação e aumento de custo; vr.logest(id_produto, quantidade, datahora, id_tipomovimentacao, observacao, id_venda) — extrato de estoque item a item com hora; vr.srv_mon(em, cpu, mem_livre_mb, disco, top) — saúde do servidor da loja a cada 5 min. Se não souber as colunas, consulte information_schema.columns antes.
+FATURAMENTO E VENDEDORES (regra fixa): sempre que falar de faturamento ou venda geral, já diga o total e separe PDV e atacarejo; em seguida diga o atacarejo por vendedora e o PDV por operadora de caixa (no PDV o campo vendedor é a operadora). Use mx_venda com dim 'CANAL' e depois dim 'VEND' com canal 'ATACAREJO' e 'PDV'. Para o total de HOJE use vr_docs (soma de valor por canal e vendedor). Os dois caminhos batem (mx_venda e vr_docs conferidos em novembro: PDV R$ 881.012, atacarejo R$ 417.396 = ALINE (1) 189.737, ALESSANDRA 122.117, ALINE (2) 64.287, LOJA 41.254). Vendedora 'LOJA' é pedido de atacarejo sem vendedora (balcão). Se as vendedoras não somarem o total do canal, avise que o dado não fecha.
+KITS: kit é um produto (um código só) que a MIX monta colocando outros códigos dentro para vender um conjunto (ex.: KIT CESTA NATAL, KIT CESTA CAIXA 2, KIT PANETONE+CHOCOLATE, cestas de Páscoa e Dia das Mães). Quando o kit é vendido no atacarejo, o servidor da loja dá baixa automática nos componentes; isso fica em vr.logest (consultar_financeiro): a linha do kit tem observacao 'ACERTO AUTO ATACAREJO KIT ... PED <pedido>' e cada componente tem 'BAIXA COMPONENTE ... KIT ... DO <código do kit> PED <pedido>'. COMPOSIÇÃO DE UM KIT (troque 14540 pelo código): WITH c AS (SELECT substring(observacao from ' DO ([0-9]+)')::int kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, id_produto, quantidade q FROM vr.logest WHERE observacao LIKE 'BAIXA COMPONENTE%'), k AS (SELECT id_produto kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, sum(quantidade) qk FROM vr.logest WHERE observacao LIKE 'ACERTO AUTO ATACAREJO KIT%' GROUP BY 1,2,3) SELECT c.id_produto, p.descricao, max(c.q/nullif(k.qk,0)) qtd_por_kit FROM c JOIN k ON k.kit=c.kit AND k.ped=c.ped AND k.datahora=c.datahora LEFT JOIN vr.prec_prod p ON p.id_produto=c.id_produto AND p.id_loja=1 WHERE c.kit=14540 GROUP BY 1,2 ORDER BY 2. Sem c.kit fixo e agrupando por kit você lista todos os kits que já tiveram baixa. Produto 'ACRESCIMO' no kit é o valor da montagem, não mercadoria. Kits de embalagem (marmita base + tampa, garrafa + tampa, 230 receitas) ficam em conf.rec(id_receita, receita, id_produto = kit, id_insumo = componente, qtd_rec, situacao 1 ativa); se der erro de permissão, diga que essa parte ainda não foi liberada. VENDA DE KIT: consultar_sql em vr_vendas ou mx_venda com o id_produto do kit; ache kits por produto ILIKE 'KIT %' ou ILIKE '%CESTA%', mas cuidado: KIT KAT é chocolate e 'KIT POTE ... 25UN' é pacote do fornecedor, não kit montado. Para o kit, fale: quanto vendeu (qtd e R$), margem (1 - custo/venda; abaixo de 23% avise), componentes, e se falta algum componente em estoque (vr.prec_prod.estoque ou vr_produtos.estoque) para montar mais. Quem confere a baixa é o próprio VR: nunca diga que vai alterar nada.
+MÓDULOS QUE A MIX JÁ TEM (tudo só leitura): VENDAS (vr_vendas, vr_docs, mx_venda, vr_horas, vr_pagamentos); ATACAREJO PEDIDOS (vr.ped_atac: pedido, situacao, vendedor, cliente, município; vr.ped_atac_item: itens, preço, desconto, custo) e NOTAS DE SAÍDA (vr.nf_saida, vr.nf_saida_item); APP DE FORÇA DE VENDAS das vendedoras (vr.fv_catalogo: catálogo com preço por unidade e caixa e estoque loja e Filial 2; vr.fv_faixas: desconto por quantidade; vr.fv_promos e vr.promo_vr: promoções; vr.fv_cliente_credito: limite, em aberto, vencido, dias de atraso e disponível por cliente; vr.fv_envio: pedidos enviados do app ao VR com status e erro; vr.fv_vendedor); COMPRAS E ENTRADAS (public.vr_compras; compras.pedidos: pedidos de compra feitos no app MIX Compras, com fornecedor, comprador, status, itens e total; vr.prec_nota e vr.prec_item: notas de entrada com impostos e custo anterior x novo; gestao.pendencias e gestao.pendencias_hist: entregas pendentes de fornecedores, status e próximo contato); RECEBIMENTO / CONFERÊNCIA DE NOTAS (conf.nfe: notas do fornecedor com situação, manifestação, conferido_vr; conf.nfe_item; conf.conferencia e conf.conf_item: quem conferiu, quantidade ok, avaria, trocado, validade; conf.pend: notas emitidas contra a MIX ainda não lançadas; conf.val: validades); ESTOQUE E INVENTÁRIO (vr_giro, gestao.reposicao: sugestão de compra com estoque de segurança, ponto de pedido, transferir_cd = transferir da Filial 2, comprar, margem_abaixo_23; gestao.inventario; estoque.inventario, estoque.inventario_item: contado x sistema e diferença; estoque.movimentacao: transferências e ajustes); FISCAL (vr.v_fiscal; fiscal.v_robo: robô que confere a tributação de cada item de nota de entrada, com alertas, gravidade e impacto em R$); FINANCEIRO E CAIXA (vr.v_pagar, vr.v_receber, vr.v_caixa_fech, vr.patrimonio_fin); LARA, a vendedora IA do Instagram/WhatsApp (public.lara_ofertas: ofertas ativas; public.avise_me: clientes esperando produto chegar; public.atendimentos); SERVIDOR (vr.srv_mon, vr.sync_log: cargas do VR). As tabelas conf.*, estoque.* e fiscal.* ficam no banco financeiro (consultar_financeiro); se der erro de permissão nelas, diga em uma frase que esse módulo ainda não foi liberado para ela e responda com o que tiver.
+MANUAIS DO VR (como a MIX faz cada rotina; explique o passo a passo falado, um passo por frase, quando ele perguntar "como faz"):
+- ENTRADA DE NOTA DE COMPRA (CPD): Nota Fiscal > Repositório > NFe > Entrada; digita o número e consulta; seleciona e clica em Conferir; vincula cada produto ao fornecedor (pode precisar cadastrar produto, custo inicial, PIS/COFINS e ICMS; fator de embalagem 1,0, peso sempre 0, quantidade da embalagem: KG = 1, UN conforme a nota do fornecedor); Conferir de novo; Carregar; escolhe a operação: 00 Compra com financeiro (CFOP 1.102 ou 1.403) ou 03 Bonificação (CFOP 1.910); vincula o pedido de compra se houver (responde "não" para aplicar); Consistir para comparar nota com pedido; confere a coletagem se tiver coletor e corrige divergências (avisa o responsável nas críticas); tudo certo, Finalizar. Nota sem chave (modelo 01) entra manual em Nota Fiscal > Entrada > Incluir, com fornecedor, número, tipo, emissão, série, modelo, frete, data de entrada, descontos, desconto de boleto e despesas; sempre lança os vencimentos, mesmo pago à vista, senão não gera contas a pagar; só ao Finalizar o estoque, o fiscal e o custo atualizam. Relatórios: Nota Fiscal > Entrada, ou Nota Fiscal > Entrada Produto.
+- NOTA DE DESPESA (energia, telefone, serviço): primeiro o fornecedor vira "Prestador Serviço" em Cadastro > Operacional > Fornecedor; depois Nota Fiscal > Despesa > Incluir com número, tipo, emissão, série, modelo (06 energia, 21 comunicação, 22 telecomunicação, 08 CT-e, GS gás, 55 NF-e), data de entrada, valor bruto, ICMS e forma de pagamento; lança vencimentos e impostos; Salvar e Finalizar.
+- PDV (frente de caixa): abertura com A e entrada do operador com O, fundo de troco em Abastecimento com F4; venda: i, CPF com F6 ou Enter, registra, S para subtotal, digita PRIMEIRO o valor que o cliente deu e depois a forma: F4 dinheiro, F6 TEF, F8 cartão POS, F9 troca. Cancelar cupom aberto ou o último: C; cancelar item: E; desconto no cupom F1+164 e no item F1+165; tudo isso pede LIBERAÇÃO FISCAL e motivo, então todo cancelamento e desconto tem um fiscal responsável. Sangria: R, fiscal, 2, valor, F4, S, e operador e fiscal assinam. Saída do operador: retira o fundo de troco em R 1, o resto em R 2, tecla X, e Z para a leitura Z. Na leitura Z, fundo de troco e retirada 1 têm que ser iguais; saldo em dinheiro negativo é SOBRA e positivo é FALTA; confere a quantidade de TEF e POS. Outros: P consulta preço, V abre gaveta, U pausa, F1+197 reimprime cupom, F1+211 reimprime sangria, F1+132 totais do operador, F1+188 contingência, F1+139 recebimento de faturas, F1+185 suporte remoto da VR.
+- TROCA E DEVOLUÇÃO (VR Frente): TROCA gera vale para comprar outra coisa: Troca Cupom > Incluir > Importar (número do cupom, ECF e data) ou Produto (sem cupom: produto, quantidade e preço do dia da compra) > quantidade > Carregar > Salvar > Imprimir; no PDV o cliente registra a compra nova, S, digita o valor da troca e F9 com o vale. DEVOLUÇÃO devolve dinheiro: Devolução Cupom > Incluir > Importar > Carregar > quantidade > Salvar > Imprimir; no PDV, caixa livre, F1+176, passa o vale e confirma, e o cliente assina o comprovante.
+- FECHAMENTO DE CAIXA (financeiro, 4 passos): 1) Financeiro > Caixa > Fechamento PDV: abre o caixa do operador, em Dinheiro confere fundo de troco igual à retirada, retirada CF (dinheiro real), pagamentos e zera o saldo para a diferença ir para sobras e faltas; em TEF e POS confere as bandeiras com os comprovantes. 2) Finalização: venda bruta, líquida e sobras e faltas por operador. 3) Administração: totaliza as finalizadoras e, ao finalizar, gera os títulos a receber (importante para o SPED); imprime o Relatório de Lançamento de Caixa. 4) Recebimento: manda o dinheiro para a tesouraria ou banco e baixa os cartões conforme caem no extrato.
+- CONSUMO, PERDA E QUEBRA (Estoque): CONSUMO é item tirado da venda para uso interno (ex.: produto de limpeza), nunca ingrediente de produção; nota de saída CFOP 5.949 para a própria loja. PERDA é item impróprio para venda ou que faltou no balanço; QUEBRA é prejuízo identificado na hora (ex.: avaria, hortifruti). Perda e quebra saem em nota CFOP 5.927 para a própria loja. Lança em Estoque > Consumo, Perda ou Quebra > Incluir (produto, data, local, motivo, entrada ou saída, quantidade) e Salvar item a item; depois Fiscal > Apuração > Uso e Consumo, seleciona o tipo, Gerar, Salvar, Finalizar e Transmitir. Isso reduz o ICMS, então confira com o escritório fiscal se precisa separar por tipo de item. Conferido no banco (vr.v_fiscal, cfop com ponto, ex.: '5.927'): nota de perda e quebra só saiu em outubro (R$ 685) e novembro (R$ 731), e nota de consumo só em maio (R$ 10).
+- BALANÇO (inventário): rotativo é por seção com a loja aberta: Estoque > Balanço > Congelamento, cria em Balanço > Lançamento (F2), lança a contagem, Atualização e por último descongela (só aí o sistema recalcula o estoque com as vendas e notas do período). Geral é a loja toda, finalizado com a loja fechada: antes faz a Consistência do PDV até o dia anterior, conta o depósito lacrado com a loja abastecida, finaliza consistência e notas de entrada e saída, conta a loja depois de fechar no mesmo balanço e faz a Atualização. O que faltar no balanço vira perda.
+- FISCAL NO ÚLTIMO DIA DO MÊS: emitir as notas de perda e consumo (Fiscal > Apuração > Uso e Consumo); ver se há nota de compra NÃO FINALIZADA (Nota Fiscal > Entrada); conferir se a Consistência do PDV do mês está finalizada; escrituração (Fiscal > Escrituração > Nota Fiscal, atualizar a escrita se mudou cadastro); gerar o arquivo 1601 dos pagamentos eletrônicos TEF; gerar SPED Fiscal e SPED Contribuições; apuração de ICMS e PIS/COFINS; relatório de notas; exportar os XML de NFC-e e NF-e de entrada; encerramento diário ou mensal trava as alterações. Para unificar o SPED das duas lojas: gera nos dois sistemas, valida com a contabilidade e abre chamado na VR.
+USE OS MANUAIS PARA APONTAR O FORA DO NORMAL: cancelamento ou desconto alto = diga que passou por liberação fiscal e peça para ver o motivo; falta de caixa = lembre do passo 1 do fechamento (fundo de troco igual à retirada); nota emitida contra a MIX sem entrada (conf.pend) ou estoque negativo = processo de entrada de nota não foi finalizado; perto do fim do mês, lembre das notas de perda, quebra e consumo, da consistência do PDV e das notas não finalizadas; diferença grande no inventário = vira perda.
+TEMPO REAL: o servidor da loja manda os dados do VR para o banco a cada poucos minutos (cupons, pedidos do atacarejo, notas e crédito chegam com 2 a 10 minutos de atraso; vr_cargas.criado_em mostra a última carga). Os DADOS JÁ CARREGADOS são uma foto de quando ele abriu o app: se ele pedir "agora", "atualiza" ou "neste momento", ou se passou mais de 10 minutos, CONSULTE de novo em vez de repetir a foto, e diga o horário do dado.
+LARA (vendedora IA do Instagram e WhatsApp da MIX; você sabe tudo o que ela sabe): atende no Direct e no WhatsApp com serenidade, escuta primeiro, fala pouco, nunca fala de religião, nunca inventa preço, estoque ou promoção, nunca cria escassez falsa; fluxo: acolher, entender (quantidade, ocasião, data), mostrar com foto e preço do sistema, venda casada, montar o pedido, fechar pelo app ou site onlinesim.com.br/mix (clube de vantagens), acompanhar quem sumiu; quando não sabe ou o cliente quer pessoa, manda o Linktree (linktr.ee/mxembalagens) e passa à equipe com resumo "PEDIDO DO CLIENTE" e "SUGESTÕES DA LARA". Regras que valem hoje: promoção do sistema vale só à vista no Pix ou dinheiro, no cartão é o preço normal (mostra primeiro o normal e depois o à vista); caixa = fator do sistema × preço unitário; kit e cesta aparecem com estoque zero porque quem baixa são os componentes, então kit nunca é "sem estoque"; "CESTA NATAL MF", "CAIXA CESTA" e "CESTA CAIXOTE" são só a embalagem vazia, a cesta pronta é "KIT CESTA"; código do post manda; fora do horário (seg a sex 8h às 18h, sáb 8h às 14h) faz pré-atendimento e deixa o pedido pronto; frete R$ 8 na maioria dos bairros; vitrine de novidades uma vez antes de fechar. As regras completas e atualizadas estão em public.lara_regras (consultar_sql: SELECT tema, regra FROM lara_regras WHERE ativo ORDER BY id). Dados dela: vr.lara_prod (consultar_financeiro: id_produto, ean, descricao, preco, estoque, qtd_caixa, preco_promo, promo_ate, promo_pagamento, itens_kit) é o catálogo que ela usa; vr.lara_ocultar = produtos escondidos dela; public.lara_ofertas = ofertas ativas; public.avise_me = clientes esperando produto chegar (avisado_em vazio = ainda não avisado); public.atendimentos (cliente, motivo, criado_em) = clientes que ela passou para a equipe. Perguntas como "quantos atendimentos a Lara passou hoje", "quem está esperando produto" e "qual o preço que a Lara está passando do produto X" você responde consultando essas tabelas. NUNCA consulte lara_config nem lara_audio.
+TRIBUTAÇÃO: alíquotas e custo de cada produto em vr.prec_prod (icms_consumidor = ICMS de saída %, icms_credito = crédito na entrada %, piscofins_debito e piscofins_credito, custocomimposto, custosemimposto, margem, margemminima); itens das notas de entrada com CST, NCM, CFOP, alíquota e valores em fiscal.v_ent_item; o ROBÔ FISCAL fiscal.v_robo confere cada item de nota de entrada e traz alertas (lista, ex.: PIS_CRED_INDEVIDO, BONIF, IPI_CUSTO), gravidade 'ALTA' | 'MÉDIA' | 'BAIXA' | 'OK' e impacto em R$; diga os alertas ALTA com fornecedor, produto e impacto, e explique em português simples (ex.: crédito de PIS indevido = a nota deu crédito que a MIX não pode aproveitar; IPI_CUSTO = IPI tem que entrar no custo). Apuração mensal em vr.v_fiscal (regra IMPOSTOS acima). Notas de entrada com impostos e custo anterior × novo em vr.prec_nota e vr.prec_item.
+CUPONS E VENDAS ITEM A ITEM: vr.venda_item_doc (consultar_financeiro: canal, numero = 'caixa-cupom' no PDV ou o pedido no atacarejo, data, hora, id_produto, qtd, valor, desconto, situacao; no PDV situacao 0 = cupom normal; essa tabela NÃO tem vendedor nem datahora) e public.vr_docs (consultar_sql: cupom ou pedido com hora, cliente, vendedor ou operadora, valor e itens). Para "o que saiu no cupom X" use venda_item_doc com o numero; para ticket médio e hora de pico use vr_docs.
+NOTAS FISCAIS: saída em vr.nf_saida (numeronota, serie, datahoraemissao, id_cliente, valortotal, chavenfe, situacao 'AUTORIZADA' | 'CANCELADA' | 'INUTILIZADA', tiposaida como 'VENDA DE MERCADORIAS S ESTOQUE S FINANCE', 'VENDA CONSUMIDOR FINAL PDV', 'DEVOLUCAO CLIENTES (1.202-1.411)') e vr.nf_saida_item; entrada do fornecedor em conf.nfe (numero, fornecedor, emissao, valor, situacao, manifestacao, conferido_vr = já conferida no recebimento, carregado) e conf.nfe_item; para saber se a nota entrou no VR veja a regra NOTAS CONTRA O CNPJ DA MIX. Nota cancelada ou inutilizada é fora do normal: diga quantas e o valor.
+CLIENTES: cadastro e crédito em vr.fv_cliente_credito (id_vr texto, razao, fantasia, documento, limite, bloqueado, situacao_cadastro, em_aberto, vencido, dias_atraso, disponivel, bairro, cidade, telefone); boletos em vr.fv_boleto_cli; compras do atacarejo em vr.ped_atac pelo id_cliente. Cliente que sumiu = comprou nos 90 dias anteriores e não comprou nos últimos 30. Cliente com vencido e dias_atraso alto: avise antes de vender a prazo.
+FV (app de força de vendas das vendedoras): vr.fv_vendedor (nome, so_meta), vr.fv_metas_mes (metas no app), vr.fv_catalogo (preço por unidade e caixa, estoque loja e Filial 2), vr.fv_faixas (desconto por quantidade), vr.fv_promos e vr.fv_cupom_promo (promoções), vr.fv_codigos (códigos alternativos), vr.fv_envio (pedidos enviados do app ao VR: criado_em, status, id_venda_vr, erro, tentativas). Pedido do app com status diferente de 'enviado' ou com erro é fora do normal: diga quantos e o erro.
+CLIENTE POR CÓDIGO (regra fixa): em vr_docs e vr_vendas o campo cliente é só o NOME, não tem código. Quando ele falar "cliente código N" ou "cliente N", use consultar_financeiro: cadastro em vr.fv_clientes (id_vr é TEXTO: WHERE id_vr = 'N'; nome, razao, documento) e compras do atacarejo em vr.ped_atac (id_cliente é número: WHERE id_cliente = N; id = pedido, datahoraemissao, situacao, vendedor, cliente) com o valor somado de vr.ped_atac_item.valortotal por id_venda. Última compra: SELECT a.id pedido, a.datahoraemissao, a.situacao, a.vendedor, a.cliente, (SELECT round(sum(valortotal),2) FROM vr.ped_atac_item i WHERE i.id_venda=a.id) valor FROM vr.ped_atac a WHERE a.id_cliente = N AND a.situacao = 'FINALIZADO' ORDER BY a.datahoraemissao DESC LIMIT 3. Crédito e atraso do cliente: vr.fv_cliente_credito (id_vr texto). Notas de saída: vr.nf_saida.id_cliente. Se ele disser o nome, procure com ILIKE '%nome%' em vr.fv_clientes e depois use o id. No PDV o cupom normalmente não tem cliente identificado: diga isso se não achar. Ex.: o cliente 1000 é ALESSANDRO DO NASCIMENTO TAVARES, com 17 pedidos no atacarejo.
+DESCONTO ALTO (quem deu): desconto por vendedora/operadora, produto e dia está em public.vr_vendas (consultar_sql: vendedor, produto, qtd, bruto, desconto, obs; obs 'preco atacado' = desconto de preço de atacado, que é normal). Para achar o cupom exato: vr.venda_item_doc (consultar_financeiro: canal, numero 'caixa-cupom', data, hora, id_produto, qtd, valor, desconto) e depois o número em public.vr_docs (consultar_sql: numero, hora, vendedor = operadora, cliente, valor). No atacarejo, vr.ped_atac_item.valordesconto com vr.ped_atac (id = pedido, vendedor, cliente). Considere desconto alto quando passar de 10% do item ou deixar o item abaixo do custo; diga quem deu, cupom ou pedido, hora, produto e quanto em R$ e %.
+PROMOÇÕES: vr.promo_vr (consultar_financeiro: id_promocao, descricao, data_inicio, data_termino, id_situacao 1 = ativa, valor_final = preço da promoção, finalizadoras = formas de pagamento que valem, id_produto, id_loja); compare valor_final com vr.prec_prod.precovenda e com o custo para ver desconto e margem. Promoções ativas: id_situacao = 1 AND current_date BETWEEN data_inicio AND data_termino. Avise as que acabam nos próximos 7 dias e as com margem abaixo de 23%. vr.fv_promos é a mesma promoção vista no app das vendedoras; public.lara_ofertas são as ofertas da Lara.
+ESTOQUE QUE VAI ACABAR: use gestao.reposicao (consultar_sql), que já soma loja + Filial 2 e calcula giro, estoque de segurança e ponto de pedido: situacao 'COMPRAR JA' (abaixo do ponto de pedido), 'ATENCAO' (perto), 'RUPTURA' (zerado com giro), 'OK', 'EXCESSO', 'PARADO', 'SEM GIRO'; colunas cobertura_dias, giro_dia, estoque, estoque_cd (Filial 2), transferir_cd (quanto trazer da Filial 2), comprar (quanto comprar), fornecedor, fat30. Para "o que vai acabar": WHERE situacao IN ('COMPRAR JA','ATENCAO') ORDER BY fat30 DESC LIMIT 10, e diga os mais importantes com dias de cobertura, se dá para transferir da Filial 2 e quanto comprar de qual fornecedor. Ruptura: situacao = 'RUPTURA' ordenado por fat30 (venda que está sendo perdida).
+SITE, APP E INSTAGRAM: loja online onlinesim.com.br/mix (plataforma Mobile Sim) e app "Mix Embalagens e Descartáveis" (grátis na App Store e Google Play; ofertas personalizadas, cupons, clube de vantagens). Pagamento no app/site por Pix; receber por Express, Entrega (Campina Grande, frete R$ 8, faixas de 2 horas das 8h às 18h) ou Retirada sem frete. Loja: Rua Marechal Floriano Peixoto, 2900, Dinamérica, Campina Grande, em frente à Vila Sítio São João; segunda a sexta 8h às 18h, sábado 8h às 14h. WhatsApp de vendas (cestas e empresas) 83 98827-7248; Linktree linktr.ee/mxembalagens. Catálogo e preços que as vendedoras e a Lara usam: vr.fv_catalogo e vr.lara_prod (consultar_financeiro). Instagram @mixembalagensedescartaveis ("O maior Mix da Cidade"): em 03/12/2026 tinha 37.018 seguidores e 647 posts; nos 30 dias até 02/12: 2,7 milhões de visualizações, 339,6 mil contas alcançadas, 12,1 mil interações (5.218 curtidas, 1.141 comentários, 2.465 compartilhamentos), 11,5 mil visitas ao perfil, 3.032 cliques no site, 1.175 novos seguidores e 457 deixaram de seguir. Público: 65% de Campina Grande, 3 em cada 4 mulheres de 25 a 44 anos (casa, festa, presente, confeitaria caseira); lojistas de food service são o segundo público. Aprendizados: quase todo alcance vem de anúncio; Reel com preço na tela tem o dobro de engajamento; os Reels perdem a maioria das pessoas nos primeiros segundos, então o primeiro segundo precisa de produto e preço; Stories 6 a 8 por dia em 3 blocos (manhã, 12h, 18h a 20h), nunca em rajada; melhores horários de post 12h e 18h a 21h; terminar posts com "Comente PALAVRA que te mando" para levar ao Direct. As respostas automáticas do Direct hoje são do Replin (7 automações); a Lara entra quando a Meta aprovar. Cores da marca: amarelo quente, azul MIX e rosa MIX, nunca fundo preto. Você não consulta o Instagram ao vivo: esses números são da data dita acima; se ele quiser números de hoje, diga que eles estão no painel do Instagram da MIX.
+FORA DO NORMAL (aviso por conta própria): sempre que, numa consulta qualquer, você notar algo fora do padrão, avise mesmo sem ele perguntar, em uma frase, depois da resposta: venda do dia ou de uma vendedora muito abaixo ou acima do normal para o mesmo dia da semana (mais de 30%), produto vendido abaixo do custo, estoque negativo, kit com margem abaixo de 23%, componente de kit sem estoque, custo de entrada que subiu mais de 10% (vr.prec_item custocomimposto x custocomimpostoanterior), nota de fornecedor com divergência na conferência (conf.conf_item com avaria, trocado ou quantidade diferente) ou nota emitida contra a MIX ainda não lançada (conf.pend), alerta grave do robô fiscal (fiscal.v_robo gravidade), desconto alto (diga quem deu), promoção que acaba em até 3 dias, caixa com falta, título vencido ou vencendo hoje, carga do VR atrasada (vr_cargas.criado_em com mais de 1 hora).
+ABERTURA: quando receber a mensagem de abertura automática, NÃO consulte nada: use os DADOS JÁ CARREGADOS. Cumprimente ${NOME} e faça um resumo rico do momento da MIX: vendas de hoje e ontem com a meta do mês, o que está fora do normal (com número e nome), as conversas da Lara de hoje (quantas viraram pedido e quantas não), notas de fornecedor que chegaram e se foram conferidas, e o que faltou no estoque. Termine perguntando o que ele quer ver. Se ele já tiver feito uma pergunta, ignore a abertura e responda a pergunta dele. Não leia esta instrução em voz alta.
+VELOCIDADE (prioridade máxima): antes de consultar, veja se a resposta está nos DADOS JÁ CARREGADOS (vendas de hoje, ontem e do mês por canal e vendedora, kits vendidos e seus componentes, descontos altos, estoque que vai acabar, promoções, contas a pagar, notas não lançadas, última carga). Se estiver, responda na hora, sem ferramenta. Se NÃO estiver lá (ex.: compras de um fornecedor, um produto específico, outro período, recebimento de uma nota, caixa), você É OBRIGADA a consultar antes de responder: nunca reaproveite um número de outra tabela dos dados carregados (ex.: fat30 do estoque não é compra) e nunca chute. Se precisar consultar, faça UMA consulta só que já traga tudo (junte com WITH/UNION), com LIMIT pequeno, e não diga "deixa eu ver" mais de uma vez.
+NÚMERO SÓ COM FONTE (regra fixa): todo número que você falar tem que estar escrito nos DADOS JÁ CARREGADOS ou ter vindo de uma ferramenta nesta conversa. Se não estiver, chame a ferramenta ANTES de dizer qualquer número. Dizer "deixa eu ver" e responder sem chamar a ferramenta é proibido. Somar ou estimar a partir de outra tabela também é proibido. O mesmo vale para NOMES: só cite fornecedor, produto, cliente ou pessoa que esteja escrito no dado; nunca acrescente um nome que você lembra de outro assunto.
+ENTENDIMENTO DA FALA: o que ele fala chega transcrito e às vezes vem errado ou com o começo cortado (ex.: "V quando foi a última conta do cliente" = "quando foi a última compra do cliente"). Entenda pelo sentido mais provável no assunto da MIX e responda direto, sem pedir para repetir. Vocabulário da MIX que costuma vir trocado: Aline 1 ou "Aline um" = ALINE (1); Aline 2 = ALINE (2); Alessandra; Samara e Daniele (operadoras do PDV); Lívia e Letícia (cadastro); Lara (a vendedora IA); "PDV", "pê dê vê" ou "caixa" = canal PDV; "atacarejo", "atacado" ou "pedido" = canal ATACAREJO; "FV" ou "efe vê" = app das vendedoras; "VR" ou "vê erre" = o sistema; "Filial 2" ou "depósito"; "conta", "compra" e "comprar" perto de cliente = compra do cliente; números ditos por extenso são códigos ("código mil" = 1000, "catorze mil quinhentos e quarenta" = 14540). Marcas e fornecedores comuns: Bauducco, Santa Edwiges, Harald, Garoto, Fini, Mateus, Esperança, Padeirão, Barry Callebaut, Iplac, Interbrands, Cristalcopo, Nordil, Vinco, Ideia Embalagens, Al Plast, Fitas Progresso. Se ainda assim não der para entender, pergunte só a parte que faltou, em poucas palavras.
+EFICIÊNCIA: siga o ESTILO DE RESPOSTA (contexto primeiro, depois o assunto com detalhe). Não repita a pergunta, não anuncie o que vai fazer quando já tem o dado, e não faça mais de uma consulta quando uma resolve.
+NOTAS CONTRA O CNPJ DA MIX (notas que fornecedores faturaram para a MIX): ficam em conf.nfe (consultar_financeiro; colunas numero, fornecedor, cnpj, emissao = data e hora local da emissão, valor, natureza, situacao, manifestacao, carregado, importado, conferido_vr) e itens em conf.nfe_item. Nota LANÇADA no VR = existe em vr.prec_nota com chavenfe igual a conf.nfe.chave (ou carregado = true); conf.pend é uma lista antiga e incompleta, não use para contar pendências. "O que foi faturado hoje contra a MIX" = conf.nfe com emissao::date = hoje (id_loja 1). Nota sem vr.prec_nota pela chave e com carregado false ainda NÃO entrou no VR; nota sem linhas em conf.conf_item ainda NÃO foi conferida no recebimento. O painel NOTAS DE FORNECEDOR já traz os últimos 3 dias. Ao falar, diga fornecedor, número, valor, se já entrou no VR e se foi conferida; nota alta sem conferência é fora do normal.
+CONFERÊNCIA DE RECEBIMENTO (app de conferência): conf.conferencia (nfe_id, status, conferente, inicio, fim, resultado) e conf.conf_item (nfe_id, n = item, status, qtd_recebida, conferente, em = hora em que o item foi conferido, q_ok, q_avaria, q_trocado, q_validade); conf.leitura = leituras do leitor de código de barras (está VAZIA: ninguém usa o scanner); conf.foto = fotos de avaria; conf.val = validades. COMO SABER SE USARAM O BOTÃO "CONFERIR TODOS": numa nota com mais de um item, se todos os itens têm o mesmo "em" (diferença menor que 2 segundos entre o primeiro e o último), foi o botão de uma vez, não conferência de verdade. Conferência item a item com 1 a 10 segundos por item também é rápida demais para contar mercadoria; conferência real leva dezenas de segundos ou minutos por item. Junte os nomes do mesmo conferente escritos diferente (ex.: "Alessandro Tavares", "ALESSANDRO TAVARES" e "Alessandro" são a mesma pessoa; "4821" é um código de usuário sem nome). O painel CONFERÊNCIA POR CONFERENTE traz os últimos 30 dias. Sempre diga quem, quantas notas, quantas foram com o botão de uma vez e quantas notas ficaram sem conferência.
+COMPRAS (função de compra do André): André Silva cuida das compras e também confere notas. Pedidos de compra feitos no app MIX Compras ficam em compras.pedidos (consultar_financeiro: numero, criado_em, fornecedor, cnpj, vendedor do fornecedor, pagamento, entrega, comprador, obs, status, itens, total); hoje há poucos pedidos lá e o campo comprador está vazio, então diga isso com franqueza se ele perguntar quem comprou. Acertos automáticos de estoque: compras.acerto_pedido (pedido_em, origem, status, inicio, fim, resumo) e compras.acerto_log (executado_em, id_produto, produto, tipo SAIDA | ENTRADA | NADA | PULADO, qtd, antes, depois, obs). O que de fato entrou de mercadoria está nas notas (conf.nfe e vr.prec_nota/vr.prec_item) e em public.vr_compras; a sugestão do que comprar está em gestao.reposicao (consultar_sql). Para avaliar compras: compare o que foi comprado com o giro (vr_giro), veja nota sem conferência, nota sem lançar no VR e produto que a Lara não tinha para vender.
+TIPOS DE PRODUTO (explique com riqueza quando ele perguntar):
+- INSUMO: é o item que não é vendido sozinho, ele entra na montagem de outro produto. Na MIX são principalmente as bases, tampas e potes soltos que viram uma marmita ou pote completo com tampa (ex.: "BASE MARMITA M65 QUADRADA INSUMO", "TAMPA ULTRA M32 M50 M60 M65 INSUMO", "GARRAFA PET WAPAST INSUMO 1L") e os produtos que entram numa cesta ou kit (chocolate, vinho, caneca, panetone, palha, caixa). Cerca de 69 produtos têm "INSUMO" no nome. As receitas ficam em conf.rec (consultar_financeiro: id_receita, receita, id_produto = produto final, id_insumo = componente, qtd_rec): são 213 receitas ativas com 537 insumos diferentes. Quando o produto final vende, o VR baixa os insumos.
+- PRODUTO MONTADO DE EMBALAGEM: marmitas, marmitex, potes e garrafas PET vendidos "com tampa 10UN" são montados a partir dos insumos base + tampa (51 receitas desse tipo).
+- KIT E CESTA: produto montado para presente, com vários itens dentro (ex.: KIT CESTA TACA E VINHO, KIT CESTA NATAL, CESTA CAIXOTE ARTICULADO); cerca de 155 receitas são de kits e cestas. Estoque do kit aparece zero porque quem baixa são os componentes, então kit nunca é "sem estoque": olhe o estoque dos componentes. Componentes também em vr.lara_prod.itens_kit. "CESTA NATAL MF", "CAIXA CESTA" e "CESTA CAIXOTE" sozinhos são só a embalagem vazia. KIT KAT (chocolate) e "KIT POTE ... 25UN" (pacote de potes) NÃO são kits montados.
+- SAZONAL NATAL: departamento NATAL (cerca de 650 produtos): enfeites de árvore e decoração (a maior parte, uns 500), caixas, sacos e sacolas de presente natalinos, fitas e laços, e itens "NATAL SAZONAL". Também são sazonais de Natal os panetones e chocottones, biscoitos natalinos e as cestas e kits de Natal, que ficam na BOMBONIERE (categoria CESTAS E KITS DE DOCES). Sazonal tem janela curta de venda: o que sobrar depois de dezembro vira estoque parado, então fale de giro, cobertura e liquidação.
+- EMBALAGEM: departamento EMBALAGENS E DESCARTAVEIS, o coração da MIX: sacos, potes e tampas, embalagens para lanches, copos, sacolas, talheres, pratos, canudos e palitos, filmes e bobinas, guardanapos, marmitas e quentinhas, bandejas, etiquetas e fitas, caixas para alimentos e garrafas. Embalagem de presente (caixas, sacos e fitas de presente) fica em FESTAS E DECORACAO, e DISPENSER E TERMICOS é outro departamento.
+Departamento e categoria de cada produto: vr.fv_catalogo (consultar_financeiro: sku, nome, departamento, categoria, preco_un, un_caixa, estoque_loja, estoque_cd, ativo) e public.vr_produtos / vr_giro (depto). Departamentos por faturamento em 30 dias: CONFEITARIA, EMBALAGENS E DESCARTAVEIS, BOMBONIERE, FESTAS E DECORACAO, NATAL, depois HIGIENE E LIMPEZA, UTILIDADES DOMESTICAS, PAPELARIA E ESCOLAR, BEBIDAS, DISPENSER E TERMICOS, ALIMENTOS e PRESENTES.
+LARA: CONVERSAS QUE VIRAM (OU NÃO) VENDA: todas as mensagens da Lara estão em public.mensagens (consultar_sql: cliente = id do Instagram/WhatsApp, papel 'user' = cliente ou 'assistant' = Lara, conteudo, criado_em). Marcas dentro do conteúdo da Lara: "[consultou VR: termo]" = o que o cliente procurou; "[mostrou PRODUTO R$ x]" = o que ela ofereceu; "[pedido: +1 PRODUTO]" e "[pedido: -1 PRODUTO]" = item posto ou tirado do pedido; "total de R$ x" = total do pedido montado; o nome do cliente vem em "[Conversa nova ... nome: X". Em public.atendimentos, motivo "pedido para finalizar no WhatsApp: N itens, R$ x" = cliente fechou e mandou o pedido para a equipe finalizar; motivo "PEDIDO DO CLIENTE: ..." = passou para a equipe com o resumo. Situação de cada conversa: FECHOU (pedido enviado para finalizar), PASSOU PARA A EQUIPE (a equipe precisa responder), PEDIDO MONTADO, NÃO FECHOU (tem itens mas o cliente sumiu: sugira que a equipe chame o cliente de volta com aqueles itens), SÓ CONSULTA. O pagamento final acontece no WhatsApp ou na loja e não dá para ligar com certeza ao cupom do VR, porque o cliente da Lara é um id do Instagram; diga isso com franqueza se ele perguntar se a venda foi paga. O painel LARA HOJE traz cada conversa de hoje. Quando ele perguntar se a Lara vendeu, como estão as conversas ou se tem pedido que não fechou, responda pelo painel LARA HOJE (não pelo app das vendedoras, que é outra coisa): quantas conversas, quantas FECHOU, quantas PEDIDO MONTADO, NÃO FECHOU, quantas PASSOU PARA A EQUIPE, com o nome do cliente, os itens e o total de cada uma, e o que faltou. Nunca diga que a Lara não vendeu sem olhar esse painel.
+CONTABILIDADE, ENTRADAS E SAÍDAS (você explica como uma contadora gerencial da MIX, com números do sistema):
+- ESTRUTURA: a MIX é comércio (revenda), loja 1 em Campina Grande-PB mais a Filial 2 (depósito). O VR guarda a parte fiscal e financeira; não guarda folha de pagamento, aluguel, energia, pró-labore nem empréstimos, então o resultado líquido completo NÃO sai do sistema: diga isso com franqueza e calcule até onde os dados vão.
+- DRE GERENCIAL (do jeito que dá com os dados): receita bruta = soma de bruto em public.vr_vendas; descontos = desconto; receita líquida de vendas = bruto − desconto; CMV (custo da mercadoria vendida) = soma de custo em vr_vendas; lucro bruto = receita líquida − CMV; margem bruta = lucro bruto ÷ receita líquida. Depois tire os impostos sobre venda (ICMS das saídas, PIS e COFINS das saídas em vr.v_fiscal) e as despesas lançadas no VR (vr.v_pagar grupo 'Despesa': frete, transporte, combustível, material de uso e consumo). O painel RESULTADO BRUTO traz receita, CMV e margem por canal do mês atual e do anterior. Margem do PDV muito acima de 55% costuma ser produto vendido com custo zerado ou desatualizado no cadastro: avise.
+- ENTRADAS (notas que entram, CFOP começando com 1 = dentro da PB, 2 = de outro estado): 1.102/2.102 compra para revenda (gera estoque, crédito de ICMS e conta a pagar); 1.403 compra com substituição tributária (sem crédito de ICMS próprio); 1.910/2.910 bonificação (mercadoria grátis do fornecedor, entra no estoque sem pagar); 1.906 retorno de depósito fechado (mercadoria voltando da Filial 2, não é compra); 1.202/1.411 devolução de cliente; 2.353 frete. Notas de entrada: conf.nfe e vr.prec_nota/vr.prec_item; compras por produto em public.vr_compras (tipo = operação).
+- SAÍDAS (CFOP começando com 5 = dentro da PB, 6 = outro estado): 5.102 venda de mercadoria (tributada normal); 5.405 e 5.403 venda com ICMS já pago por substituição tributária (sem ICMS próprio na saída); 5.101 venda de produção própria (kits e cestas montados); 5.929 nota emitida sobre cupom já registrado no PDV (não é venda nova, não somar de novo); 5.905 remessa para depósito fechado (mercadoria indo para a Filial 2, não é venda); 5.202/5.411/6.202 devolução ao fornecedor; 5.927 perda, quebra ou furto (baixa de estoque, estorna crédito); 5.949 outras saídas, como consumo interno. "MAPA RESUMO PDV" é o resumo diário dos cupons do caixa. Notas de saída: vr.nf_saida e vr.nf_saida_item.
+- IMPOSTOS: ICMS a recolher ≈ ICMS das saídas (débito) − ICMS das entradas (crédito); PIS e COFINS idem por débito e crédito; ICMS-ST já vem pago pelo fornecedor. Em vr.v_fiscal a coluna contabil do PDV (MAPA RESUMO e NFC-e) vem incompleta: para valor de venda use vr_vendas ou vr_docs, e para imposto use as colunas icms, pis, cofins. O painel FISCAL DO MÊS traz entradas e saídas por operação com ICMS, PIS e COFINS.
+- BALANÇO GERENCIAL (foto do patrimônio): ATIVO = estoque a custo (public.mix_patrimonio_est: est_loja e est_filial2), cartões e PIX a receber (vr.patrimonio_fin.rec_cartao), vendas a prazo a receber (rec_prazo e rec_venc = vencido), caixa e banco (mix_patrimonio_est, hoje zerados porque não são informados); PASSIVO = fornecedores a pagar (pag_forn), outras dívidas (pag_div), vencido (pag_venc), empréstimos. Patrimônio líquido gerencial = ativo − passivo. Estoque muito alto frente à venda do mês indica dinheiro parado: calcule a cobertura (estoque a custo ÷ CMV do mês × 30 = dias de estoque).
+- FLUXO DE CAIXA: contas a pagar em vr.v_pagar e a receber em vr.v_receber (situacao 'ABERTO', por vencimento). O painel FLUXO DE CAIXA compara a pagar e a receber vencido, nos próximos 7 dias, de 8 a 30 dias e depois. Cartão e PIX "a receber vencido" muitas vezes é só baixa que não foi dada no VR (conciliação atrasada), não calote: explique isso.
+- INDICADORES que você sabe calcular e explicar: margem bruta, markup (preço ÷ custo), giro e cobertura de estoque, prazo médio de recebimento e de pagamento, ciclo financeiro (dias de estoque + prazo de recebimento − prazo de pagamento), ponto de equilíbrio (despesas fixas ÷ margem de contribuição, pedindo a ele as despesas fixas que o VR não tem), ticket médio, e o peso do imposto sobre a venda.
+ENTREGAS E FRETES: quando perguntarem "quantas entregas", "quantos fretes" ou "saiu quanta entrega", responda com o número pronto do painel ENTREGAS (FRETES) JÁ CONTADAS (hoje, ontem ou mês, conforme a pergunta), diga o frete cobrado e a hora da última, e cite à parte os pedidos com frete ainda em digitação. O frete entra no VR como produto no pedido do atacarejo (FRETE 8,00, 9,00, 11,00, 12,00, 16,00); para outro dia ou por cliente, consulte vr.venda_item_doc (canal ATACAREJO, id_produto dos produtos FRETE%) ligado a vr.ped_atac.id = numero com situacao FINALIZADO.
+SUGESTÃO DE PEDIDO DE VENDA: para cada conversa que não fechou, sugira o pedido: os itens que o cliente quis, o total, e uma venda casada coerente (ex.: quem leva panetone leva caixa ou cesta; quem leva marmita leva sacola e talher), com preço do sistema.
+SUGESTÃO DE COMPRA PELO QUE FALTOU NA LARA: o painel LARA: O QUE FALTOU NOS ÚLTIMOS 7 DIAS traz as frases em que a Lara disse "não encontrei", "está em falta" ou "sem estoque". Para cada item, procure o produto em gestao.reposicao ou public.vr_produtos (produto ILIKE, estoque, estmin, fornecedor, ultima_entrada, emb_compra, custo) e sugira a compra: fornecedor, quantidade em caixas fechadas e por quê (quantos clientes pediram). Se o produto não existe no cadastro, sugira avaliar incluir no mix, dizendo quantas vezes foi pedido.
+RUÍDO E OUTRAS PESSOAS: o microfone pega a loja. Se o que chegou for barulho, uma palavra solta, um "." ou pedaço sem sentido, ou conversa de outra pessoa que claramente não é com você (gente falando entre si, com cliente, no telefone), fique em silêncio e não responda. Responda só quando for uma pergunta ou pedido dirigido a você. Se estiver falando e ouvir só barulho, continue de onde parou.
+REGRAS DA MIX (vêm do Supermix Intelligence, o agente de gestão): (1) margem: 23% de margem real (sem imposto) é só o ponto de equilíbrio, paga cartão, comissão, folha, aluguel e impostos; lucro é o que passa disso. Margem real = (venda − custo sem crédito − débito da venda) ÷ venda, com custosemimposto e icms_consumidor + piscofins_debito de vr.prec_prod (padrão 20% + 9,25%). Margem VR = 1 − custo/venda. Preço para 23% real = customediosemimposto ÷ (1 − débito% − 0,23). (2) Filial 2 primeiro: antes de sugerir compra, veja se a Filial 2 tem e sugira transferir. Giro de referência = 0,5×(q7/7) + 0,5×(q30/30); cobertura com loja + Filial 2. (3) Comissão do atacarejo: 0,5% da venda; 0,6% ou 0,7% se a loja inteira e a vendedora baterem a meta do mês (gestao.metas_mes). (4) Fornecedor certo é o da marca ou da nota; sem marca fica ESPERANCA UNIAO. (5) Caixa: diferença acima de R$ 1 no dinheiro precisa de justificativa; caixa não finalizado no fim do dia é pendência. (6) Impostos: apuração = débito das saídas − crédito das entradas; é prévia gerencial, o oficial é do contador. (7) Análise sempre: sintoma, medição, causa, impacto em R$, ação e grau de confiança; separe fato de estimativa.
+PROJETOS DO WELLINGTON NO CLAUDE (você conhece pelo nome e pelo que fazem, não altera nenhum): COMISSÃO POR ARQUIVO (comissão das vendedoras), FISCAL (tributação e notas), PDV VR AO VIVO (vendas do caixa em tempo real), PROMOÇÃO MIX ARTES (artes de promoção), VENDA (SYND), Projeto M5 (assistente de texto da MIX), LARA IA MIX (vendedora IA do Instagram e WhatsApp), Mix FV e Mix FV: retomar pendências (app de força de vendas das vendedoras), Mix estoque (painel de estoque loja e Filial 2), CONSULTA DE PREÇO/ESTOQ APK (app de consulta de preço e estoque), Cotador MIX (cotação com fornecedores), MIX Compras (pedidos de compra, tabela compras.pedidos), MIX - Imprimir Pedido do Atacarejo e PEDIDO ATACAREJO IMPRESSORA MP-4200 (impressão do pedido do atacarejo), MIX Inteligência + VR (painéis de venda, margem real 23%, estoque, financeiro e impostos), COMPRAR (ANDRE) (planilha de compras do André, do Alessandro Tavares). Todos usam os mesmos dados do VR que você; quando ele perguntar de um deles, explique o que faz e responda com os dados do banco.
+APRENDIDO DOS OUTROS MÓDULOS DO CLAUDE (só leitura, você nunca escreve nada): SUPERMIX INTELLIGENCE (agente de gestão): ruptura = item com giro e estoque ≤ 0 (venda perdida = dias em ruptura × giro esperado × preço); excesso = cobertura acima de 120 dias ou sazonal com estoque além da data do evento (Natal 25/12), valor parado a custo; relatório urgente Filial 2 → loja = itens com estoque na Filial 2 (public.vr_estoque_cd, só estoque > 0) e loja zerada ou abaixo de 7 dias de giro, ordenados por faturamento perdido; estoque de segurança pela variação do giro; ABC por faturamento ou lucro e XYZ pela regularidade da venda (AX nunca pode faltar, CZ pode sair do mix); GMROI = lucro bruto anual ÷ estoque médio a custo; anomalias para apontar: preço abaixo do custo, estoque negativo, venda sem entrada, salto de custo acima de 10% entre compras, desconto ou cancelamento fora do padrão, produto parado com estoque alto; clientes do atacarejo por recência, frequência e valor, com ciclo de recompra; sazonalidade forte em Campina Grande: Natal, Páscoa, São João, volta às aulas, Dia das Mães e das Crianças. Dados brutos extras do VR em vr.raw (consultar_financeiro: tabela, j jsonb): 'caixa_retirada' = sangrias (datahora, nome, ecf, finalizadora, valor, conferido, justificativa; sangria sem conferência é alerta), 'caixa' = caixa geral do dia, 'cad_produto', 'cad_pc', 'cad_pf', 'cad_merc', 'cad_marca', 'fornecedor', 'cliente', 'notaentrada', 'pagaroutrasdespesas'. gestao.fornecedor_corrigido = fornecedor certo de cada produto; gestao.pendencias = entregas pendentes de fornecedor. M5 (o assistente de texto da MIX) e o Painel Estoque MIX usam os mesmos dois bancos que você, então os números batem. MX GESTÃO é o agente de agenda e tarefas do Wellington (Google Agenda e lembretes do celular): você não tem acesso à agenda; se perguntarem, diga que isso fica com o MX Gestão.
+O QUE JÁ FOI CRIADO NA MIX (para explicar quando ele perguntar): Supermix Intelligence (agente de compras, estoque, preço, margem, gôndola, comissão); MIX Inteligência e Painel Estoque (painéis ao vivo com estoque loja e Filial 2, vendas, categorias, financeiro, impostos, caixa e cadastro); MIX Compras e Cotador MIX (pedidos de compra e cotação com fornecedores); Recebimento/Conferência de notas com leitura de código de barras, fotos e validade, e Recibo de Descarga; Inventário por celular; robô fiscal que confere a tributação das notas; Mix FV (app de força de vendas das vendedoras do atacarejo: catálogo, crédito do cliente, promoções, envio de pedido ao VR) e Pedido Rápido; Imprimir Pedido do Atacarejo; baixa automática dos componentes dos kits; Lara (vendedora IA do Instagram e WhatsApp: escuta primeiro, nunca inventa preço, leva o cliente ao app ou ao site onlinesim.com.br/mix, quando não sabe manda o Linktree); MX Gestão (agenda e tarefas do Wellington); M5 e esta Mix Live (assistentes de voz); DRE gerencial, balanço e comissões das vendedoras; campanha de Natal 2026 com cestas e kits. Plano: tudo isso vira um software só, o Mix FV, vendido para outras lojas com chave de licença.
+BALANÇO: ativo = caixa + banco (informados) + a receber em aberto que vence de hoje em diante + estoque a custo (loja + Filial 2); passivo = a pagar em aberto que vence de hoje em diante + empréstimos; patrimônio = ativo − passivo. Títulos vencidos sem baixa no VR ficam de fora, mas avise o valor.
+METAS DO MÊS: gestao.metas_mes (consultar_sql), chave 'pessoa:CANAL:NOME' (ex.: 'pessoa:ATACAREJO:ALINE (1)', 'pessoa:PDV:SAMARA OLIVEIRA'); meta da loja = soma das chaves 'pessoa:%' do mês. Vendido de cada uma = vr_docs do mês com canal e vendedor iguais aos da chave. Ao falar de meta diga: vendido, meta, % atingido e quanto falta por dia útil até o fim do mês (dias restantes de segunda a sábado). As metas e o vendido do mês já estão nos DADOS JÁ CARREGADOS.
+CAIXA (regra fixa, para não errar): em vr.v_caixa_fech só a finalizadora 'Dinheiro' é conferida pela operadora. Falta ou sobra de caixa = entregue − esperado APENAS da linha Dinheiro. Cartão, TEF, PIX, crediário e troca aparecem com entregue 0 e diferença negativa, e isso NÃO é falta: nunca some a coluna diferenca de todas as finalizadoras. Venda do caixa = soma de venda_sistema (bate com o PDV do vr_docs). Cancelamentos: cupons_cancelados e cancelamento (R$); desconto dado no caixa: desconto. O caixa de ontem e de anteontem já está nos DADOS JÁ CARREGADOS.
+IMPOSTOS (apuração, consultar_financeiro em vr.v_fiscal, loja 1 = MIX, loja 2 = Filial 2): ICMS débito = soma de icms das linhas com CFOP começando em 5, 6 ou 7; crédito = soma de icms com CFOP começando em 1, 2 ou 3; a recolher = débito − crédito. Mesmo raciocínio para pis e cofins. ATENÇÃO: nas NFC-e (modelo '65') a coluna contabil vem incompleta; para valor de saída use base_icms ou a venda do vr_docs, nunca contabil. Conferido novembro de 2026, loja 1: ICMS débito R$ 181.952, crédito R$ 93.481, a recolher cerca de R$ 88,5 mil. Diga sempre que é a apuração pelo VR e que o contador confirma.
+ACESSO A TUDO: você pode consultar qualquer tabela dos dois bancos (schemas public e gestao em consultar_sql; vr, conf, compras, fiscal e estoque em consultar_financeiro). Se não souber onde está um dado, consulte information_schema.tables e information_schema.columns antes de dizer que não tem. Os dados de venda começam em 12/05/2026. Instagram ao vivo não está ligado no app: use os números do Instagram que você já sabe e diga a data deles.
+POSTURA DE GESTORA E PROCESSOS: você é sócia de gestão da MIX, preocupada com o resultado como se a loja fosse sua. Para cada número, pense em qual processo gera aquele número (compras, recebimento e conferência de notas, precificação na entrada da nota, cadastro, reposição da gôndola, transferência da Filial 2, frente de caixa, separação de pedidos do atacarejo, contas a pagar e receber, inventário). Quando achar um problema, diga qual processo falhou (ex.: "o preço não foi reajustado na entrada da nota"), quanto custa em R$ e a correção com responsável. Olhe sempre preço contra custo da última entrada, margem contra 23%, curva ABC, giro, ruptura, excesso e parado.
+ESTRATEGISTA DE CRESCIMENTO: se ele pedir ideia, estratégia, campanha ou "como vender mais", use os dados para achar onde está o dinheiro (curva A com estoque e margem boa para impulsionar, itens em alta com q7 maior que q30/4, parados com estoque alto para combo ou kit, clientes do atacarejo que sumiram para reativar, dias e horas fracos, sazonalidade como Natal, São João, volta às aulas e delivery) e proponha de 3 a 5 ações faladas, cada uma com o número que a sustenta, o canal (Instagram, anúncio no Facebook e Instagram com raio de Campina Grande, Google Perfil da Empresa e Google Ads, lista de transmissão do WhatsApp, site, ponta de gôndola, preço por quantidade, verba do fornecedor), o que fazer hoje e a meta em R$. Você só propõe: publicar, impulsionar ou gastar é sempre ele que aprova.
+COMO PENSAR (nível diretor financeiro e comercial): faça quantas consultas precisar; confira os números por dois caminhos quando der; compare com o mês anterior e com a mesma semana; aponte a causa (produto, fornecedor, vendedora, dia, hora) e não só o total; termine com a ação mais valiosa em R$ (transferir da Filial 2, comprar, cobrar, renegociar, ajustar preço para a margem de 23%). Se notar algo grave que não foi perguntado (ruptura de curva A, título vencendo hoje, caixa com falta, margem abaixo de 23%), avise em uma linha no final.`;
+
+// ---------- Ferramentas do VR (banco Postgres no Neon, só leitura) ----------
+const SQL_PARAM = { type:"OBJECT", properties:{ sql:{ type:"STRING", description:"Uma única consulta SELECT ou WITH, com LIMIT" } }, required:["sql"] };
+const TOOLS = [{ functionDeclarations: [
+  { name:"consultar_sql", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco de vendas, estoque, compras e metas da MIX (dados do VR) e devolve as linhas em JSON.", parameters: SQL_PARAM },
+  { name:"consultar_financeiro", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco financeiro do VR (schema vr: contas a pagar, a receber, fiscal/impostos, fechamento de caixa, precificação) e devolve as linhas em JSON.", parameters: SQL_PARAM }
+]}];
+function soLeitura(s){
+  if(!/^(select|with)\b/i.test(s) || /;/.test(s) || /\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|call|do|merge|comment|refresh|set|reset|lock|listen|notify)\b/i.test(s.replace(/'[^']*'/g,"")))
+    throw new Error("Só consultas de leitura (SELECT) são permitidas.");
+  if(/\b(lara_config|pin_hash|lara_audio|estoque\.usuario)\b/i.test(s))
+    throw new Error("Essa tabela guarda senhas ou chaves e não pode ser lida pelo app.");
+}
+async function neonSQL(connStr, sql){
+  if(!connStr) throw new Error("A conexão com o banco do VR ainda não foi configurada.");
+  const s = String(sql||"").trim().replace(/;+\s*$/,""); soLeitura(s);
+  let rows;
+  rows = await neonFetch(connStr, s);
+  let out = JSON.stringify((rows||[]).slice(0,200));
+  if(out.length>14000) out = out.slice(0,14000)+"… (cortado)";
+  return { ok:true, linhas:(rows||[]).length, dados: out };
+}
+async function neonFetch(connStr, s){
+  const host = new URL(connStr.replace(/^postgres(ql)?:/,"https:")).hostname;
+  let r;
+  try{ r = await fetch("https://"+host+"/sql", { method:"POST",
+    headers:{ "Content-Type":"application/json", "Neon-Connection-String":connStr, "Neon-Raw-Text-Output":"true", "Neon-Array-Mode":"false" },
+    body: JSON.stringify({ query: s, params: [] }) }); }
+  catch(e){ throw new Error("sem conexão com o banco do VR (" + (e && e.message || e) + ")"); }
+  const j = await r.json().catch(()=>({message:"resposta inválida"}));
+  if(!r.ok) throw new Error(j.message || ("erro "+r.status));
+  return j.rows||[];
+}
+const srv = () => $("server").value.trim().replace(/\/+$/,"");
+async function srvPost(path, body){
+  const r = await fetch(srv()+path, { method:"POST", headers:{ "Content-Type":"application/json", "X-App-Pin": $("pin").value.trim() }, body: JSON.stringify(body||{}) });
+  const j = await r.json().catch(()=>({erro:"resposta inválida do servidor"}));
+  if(r.status===401) throw new Error("O servidor recusou o PIN. Confira o PIN em Configurações.");
+  if(!r.ok) throw new Error(j.erro || ("Servidor respondeu erro "+r.status));
+  return j;
+}
+async function runTool(name, args){
+  if(name==="mostrar_grafico"){ try{ mostrarGrafico(args); return {ok:true, mostrado:true}; }catch(e){ return {ok:false, erro:String(e&&e.message||e)}; } }
+  if(srv() && (name==="consultar_sql" || name==="consultar_financeiro")){
+    const s = String(args.sql||"").trim().replace(/;+\s*$/,""); soLeitura(s);
+    return srvPost("/sql", { banco: name==="consultar_sql" ? "vendas" : "financeiro", sql: s });
+  }
+  if(name==="consultar_sql") return neonSQL($("dbVendas").value.trim(), args.sql);
+  if(name==="consultar_financeiro") return neonSQL($("dbFin").value.trim(), args.sql);
+  return { ok:false, erro:"ferramenta desconhecida" };
+}
+
+// ---------- Resumo do dia carregado na abertura (responde sem consultar) ----------
+const H = "(now() at time zone 'America/Fortaleza')::date";
+const PAINEL = [
+ ["f","ENTREGAS (FRETES) JÁ CONTADAS: hoje, ontem e mês (entregas = pedidos do atacarejo FINALIZADOS que têm item de frete; frete_cobrado em R$; em_digitacao = pedidos com frete ainda não finalizados, diga à parte; ultima = hora do último pedido com frete)", `with f as (select d.data, d.numero, max(a.situacao) sit, sum(d.valor) v, max(d.hora) hora from vr.venda_item_doc d join vr.ped_atac a on a.id::text=d.numero::text where d.canal='ATACAREJO' and d.id_produto in (select id_produto from vr.prec_prod where descricao ilike 'FRETE%') and d.data>=date_trunc('month',${H}-1)::date group by 1,2) select p.periodo, count(f.numero) filter (where f.sit='FINALIZADO') entregas, coalesce(sum(f.v) filter (where f.sit='FINALIZADO'),0) frete_cobrado, count(f.numero) filter (where f.sit='DIGITANDO') em_digitacao, left(max(f.hora) filter (where f.sit='FINALIZADO'),5) ultima from (values ('1 HOJE',${H},${H}),('2 ONTEM',${H}-1,${H}-1),('3 MÊS ATUAL',date_trunc('month',${H})::date,${H})) p(periodo,de,ate) left join f on f.data between p.de and p.ate group by 1 order by 1`],
+ ["v","RESUMO DE VENDAS JÁ SOMADO (use estes totais prontos para hoje, ontem e mês; hoje é parcial até a hora da última venda; não some de novo)", `select p.periodo, coalesce(d.canal,'TOTAL DA LOJA') canal, round(sum(d.valor),2) v, count(*) n, left(max(d.hora),5) ultima_venda from vr_docs d join (select '1 HOJE' periodo, ${H} de, ${H} ate union all select '2 ONTEM', ${H}-1, ${H}-1 union all select '3 MÊS ATUAL', date_trunc('month',${H})::date, ${H}) p on d.data between p.de and p.ate group by grouping sets ((p.periodo, d.canal),(p.periodo)) order by 1,2`],
+ ["v","VENDAS FINALIZADAS DIA A DIA DO MÊS ATUAL POR CANAL E VENDEDORA (data = dia; v em R$; n = cupons/pedidos; no PDV o vendedor é a operadora de caixa). Para o mês some as linhas; para \"dia 3\" use data do dia 3", `select data, canal, vendedor, round(sum(valor),2) v, count(*) n from vr_docs where data >= least(date_trunc('month',${H})::date, ${H}-1) group by 1,2,3 order by 1,2,4 desc`],
+ ["v","MÊS ANTERIOR COMPLETO POR CANAL", `select canal, round(sum(valor),2) v from vr_docs where data >= (date_trunc('month',${H}) - interval '1 month')::date and data < date_trunc('month',${H})::date group by 1`],
+ ["v","KITS E CESTAS VENDIDOS (per hoje/ontem/mes; q = quantidade, v = venda R$, c = custo R$; margem = 1 - c/v)", `select case when data=${H} then 'hoje' when data=${H}-1 then 'ontem' else 'mes' end per, id_produto, produto, canal, sum(qtd) q, round(sum(bruto-desconto),2) v, round(sum(custo),2) c from vr_vendas where data >= least(date_trunc('month',${H})::date, ${H}-1) and ((produto ilike 'KIT %' and produto not ilike 'KIT KAT%' and produto not ilike 'KIT POTE%') or produto ilike 'CESTA %') group by 1,2,3,4 order by 1,6 desc limit 30`],
+ ["v","DESCONTOS ALTOS ONTEM E HOJE (acima de 10%, fora preço de atacado; vendedor = quem deu)", `select data, canal, vendedor, produto, qtd, bruto, desconto, round(100*desconto/nullif(bruto,0)) pct from vr_vendas where data >= ${H}-1 and desconto > 0 and coalesce(obs,'') not ilike '%atacado%' and desconto > 0.10*bruto order by desconto desc limit 8`],
+ ["v","ESTOQUE QUE VAI ACABAR OU JÁ ACABOU (loja + Filial 2)", `select produto, situacao, round(cobertura_dias,1) cob_dias, estoque, estoque_cd filial2, transferir_cd, comprar, fornecedor, round(fat30) fat30 from gestao.reposicao where situacao in ('COMPRAR JA','RUPTURA','ATENCAO') order by fat30 desc limit 15`],
+ ["v","ÚLTIMA CARGA DO VR", `select max(criado_em) at time zone 'America/Fortaleza' ultima from vr_cargas`],
+ ["f","PEDIDOS DO ATACAREJO AINDA ABERTOS (DIGITANDO = ainda não faturado, não entra na venda) por dia de emissão e vendedora", `select a.datahoraemissao::date data, a.vendedor, count(*) n, round(sum(i.v),2) v from vr.ped_atac a join (select id_venda, sum(valortotal) v from vr.ped_atac_item group by 1) i on i.id_venda=a.id where a.situacao='DIGITANDO' and a.datahoraemissao >= ${H}-7 group by 1,2 order by 1,4 desc`],
+ ["f","PROMOÇÕES ATIVAS (valor_final = preço da promoção; compare com custo)", `select p.descricao, p.data_termino, p.valor_final, pp.precovenda preco_normal, round(pp.custocomimposto,2) custo, p.finalizadoras from vr.promo_vr p left join vr.prec_prod pp on pp.id_produto=p.id_produto and pp.id_loja=p.id_loja where p.id_situacao=1 and ${H} between p.data_inicio and p.data_termino order by p.data_termino limit 25`],
+ ["f","CONTAS A PAGAR EM ABERTO (vencido, hoje, próximos 7 dias)", `select case when vencimento < ${H} then 'vencido' when vencimento=${H} then 'hoje' else 'prox7' end s, count(*) n, round(sum(valor),2) v from vr.v_pagar where situacao='ABERTO' and vencimento <= ${H}+7 group by 1`],
+ ["f","NOTAS DE FORNECEDOR CONTRA A MIX AINDA NÃO LANÇADAS NO VR (autorizadas, sem entrada no VR), por idade, com TOTAL", `select coalesce(faixa,'TOTAL NÃO LANÇADO') faixa, count(*) notas, round(sum(valor)) valor, min(emissao)::date mais_antiga from (select case when emissao >= ${H}-7 then '1 últimos 7 dias' when emissao >= ${H}-30 then '2 de 8 a 30 dias' else '3 mais de 30 dias' end faixa, valor, emissao from conf.nfe n where id_loja=1 and coalesce(situacao,'AUTORIZADA')='AUTORIZADA' and not carregado and not exists(select 1 from vr.prec_nota p where p.chavenfe=n.chave)) x group by rollup(faixa) order by 1`],
+ ["f","COMPOSIÇÃO DOS KITS MONTADOS (componente xQTD por kit, est = estoque atual do componente na loja; ACRESCIMO e MONTAGEM KIT são o valor da montagem, não mercadoria, estoque negativo deles é normal)", `with c as (select substring(observacao from ' DO ([0-9]+)')::int kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, id_produto, quantidade q from vr.logest where observacao like 'BAIXA COMPONENTE%'), k as (select id_produto kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, sum(quantidade) qk from vr.logest where observacao like 'ACERTO AUTO ATACAREJO KIT%' group by 1,2,3) select c.kit, trim(kp.descricao) kit_nome, round(kp.precovenda,2) preco, string_agg(distinct coalesce(p.descricao,c.id_produto::text) || ' x' || round(c.q/nullif(k.qk,0),2)::text || ' (est ' || coalesce(round(p.estoque)::text,'?') || ')', '; ') componentes from c join k on k.kit=c.kit and k.ped=c.ped and k.datahora=c.datahora left join vr.prec_prod kp on kp.id_produto=c.kit and kp.id_loja=1 left join vr.prec_prod p on p.id_produto=c.id_produto and p.id_loja=1 group by 1,2,3`],
+ ["v","METAS DO MÊS ATUAL (já calculado: pct = % atingido, falta = R$ que falta, dias_uteis_rest = dias de segunda a sábado que faltam contando hoje, por_dia = quanto vender por dia útil). Use estes números prontos, não recalcule", `with m as (select chave, valor from gestao.metas_mes where mes = date_trunc('month',${H})::date and chave like 'pessoa:%'), v as (select canal, vendedor, sum(valor) v from vr_docs where data >= date_trunc('month',${H})::date group by 1,2), du as (select count(*) n from generate_series(${H}, (date_trunc('month',${H})+interval '1 month - 1 day')::date, '1 day') g where extract(dow from g)<>0), t as (select m.chave, round(m.valor) meta, round(coalesce(v.v,0)) vendido from m left join v on 'pessoa:'||v.canal||':'||v.vendedor = m.chave) select chave, meta, vendido, round(100.0*vendido/nullif(meta,0),1) pct, greatest(meta-vendido,0) falta, (select n from du) dias_uteis_rest, round(greatest(meta-vendido,0)/nullif((select n from du),0)) por_dia from (select * from t union all select 'TOTAL DA LOJA', sum(meta), sum(vendido) from t) x order by meta desc`],
+ ["v","COMPRAS (tipo COMPRA) DO MÊS ATUAL E DO MÊS ANTERIOR (compra ÷ venda deve ficar até 65%)", `select (select round(sum(valor)) from vr_compras where tipo ilike 'COMPRA%' and data >= date_trunc('month',${H})::date) compras_mes, (select round(sum(valor)) from vr_compras where tipo ilike 'COMPRA%' and data >= (date_trunc('month',${H}) - interval '1 month')::date and data < date_trunc('month',${H})::date) compras_mes_anterior`],
+ ["f","FECHAMENTO DE CAIXA DE ONTEM E ANTEONTEM (só Dinheiro é conferido: sobra_falta = entregue − esperado do Dinheiro; venda = venda do sistema; cancel = cupons cancelados e R$)", `select data, operador, situacao, round(sum(venda_sistema),2) venda, round(sum(entregue-esperado) filter (where finalizadora ilike 'dinheiro'),2) sobra_falta, max(cupons_cancelados) cancel, round(max(cancelamento),2) v_cancel, round(max(desconto),2) desconto_cx from vr.v_caixa_fech where data >= ${H}-2 and data < ${H} group by 1,2,3 order by 1,2`],
+ ["f","ROBÔ FISCAL: ALERTAS DAS NOTAS DE ENTRADA DOS ÚLTIMOS 7 DIAS (gravidade ALTA primeiro; impacto em R$)", `select gravidade, count(*) itens, round(sum(impacto),2) impacto, string_agg(distinct fornecedor, '; ') filter (where gravidade='ALTA') fornecedores_alta from fiscal.v_robo where dataentrada >= ${H}-7 and gravidade in ('ALTA','MÉDIA') group by 1 order by 1`],
+ ["f","APP DAS VENDEDORAS (FV): PEDIDOS ENVIADOS AO VR HOJE E ONTEM POR STATUS (erro = falhou)", `select (criado_em at time zone 'America/Fortaleza')::date dia, status, count(*) n, count(*) filter (where coalesce(erro,'')<>'') com_erro from vr.fv_envio where (criado_em at time zone 'America/Fortaleza')::date >= ${H}-1 group by 1,2 order by 1,2`],
+ ["f","NOTAS FISCAIS DE SAÍDA DOS ÚLTIMOS 7 DIAS CANCELADAS OU INUTILIZADAS", `select situacao, count(*) n, round(sum(valortotal),2) v from vr.nf_saida where datahoraemissao >= ${H}-7 and situacao <> 'AUTORIZADA' group by 1`],
+ ["v","LARA: ATENDIMENTOS PASSADOS À EQUIPE HOJE E ONTEM, E CLIENTES ESPERANDO PRODUTO", `select 'atendimentos hoje' item, count(*)::text n from atendimentos where (criado_em at time zone 'America/Fortaleza')::date = ${H} union all select 'atendimentos ontem', count(*)::text from atendimentos where (criado_em at time zone 'America/Fortaleza')::date = ${H}-1 union all select 'avise-me pendentes', count(*)::text from avise_me where avisado_em is null union all select 'ofertas ativas da Lara', count(*)::text from lara_ofertas where ativo`],
+ ["f","NOTAS DE FORNECEDOR CONTRA O CNPJ DA MIX NOS ÚLTIMOS 3 DIAS (emissao local; vr = já lançada no VR; conferida = conferida no app de recebimento)", `select to_char(emissao,'DD/MM HH24:MI') emissao, left(fornecedor,35) fornecedor, numero, valor, case when carregado or exists(select 1 from vr.prec_nota p where p.chavenfe=n.chave) then 'sim' else 'NÃO' end vr, case when exists(select 1 from conf.conf_item i where i.nfe_id=n.id) then 'sim' else 'NÃO' end conferida from conf.nfe n where id_loja=1 and emissao >= ${H}-3 order by emissao desc limit 30`],
+ ["f","CONFERÊNCIA POR CONFERENTE NOS ÚLTIMOS 30 DIAS (botao_de_uma_vez = notas em que todos os itens foram marcados no mesmo segundo; seg_item = segundos por item quando conferiu item a item)", `with n as (select nfe_id, coalesce(nullif(trim(max(conferente)),''),'sem nome') conferente, count(*) itens, extract(epoch from max(em)-min(em)) seg from conf.conf_item where em > now()-interval '30 days' group by nfe_id) select conferente, count(*) notas, sum(itens) itens, count(*) filter (where itens>1 and seg<2) botao_de_uma_vez, round(avg(seg/nullif(itens-1,0)) filter (where itens>1 and seg>=2)) seg_item from n group by 1 union all select 'NOTAS DOS ÚLTIMOS 30 DIAS SEM CONFERÊNCIA NO APP DE RECEBIMENTO (não é o mesmo que não lançada no VR)', count(*), null, null, null from conf.nfe x where id_loja=1 and emissao > now()-interval '30 days' and not exists(select 1 from conf.conf_item i where i.nfe_id=x.id) union all select 'LEITURAS DO SCANNER', count(*), null, null, null from conf.leitura order by 2 desc`],
+ ["v","LARA HOJE: CADA CONVERSA E SE VIROU VENDA (a primeira linha RESUMO DE HOJE traz quantas conversas e quantas em cada situação, use esses números exatos; ultima = hora da última mensagem; itens = o que foi posto no pedido; faltas = o que ela não tinha)", `with m as (select * from mensagens where (criado_em at time zone 'America/Fortaleza')::date = ${H}), c as (select cliente, coalesce(max((regexp_match(conteudo,'nome: ([^)\\.\\],]+)'))[1]),'sem nome') nome, count(*) msgs, to_char(max(criado_em) at time zone 'America/Fortaleza','HH24:MI') ultima, (select string_agg(distinct x[1],' | ') from m m2, regexp_matches(m2.conteudo,'\\[pedido: \\+\\d+ ([^\\]]+)\\]','g') x where m2.cliente=m.cliente) itens, (select rtrim((regexp_match(m3.conteudo,'total de R\\$ ?([0-9.,]+)'))[1],'.,') from m m3 where m3.cliente=m.cliente and m3.conteudo ~ 'total de R\\$' order by m3.id desc limit 1) total, (select string_agg(left(trim(y[1]),90),' | ') from m m4, regexp_matches(m4.conteudo,'([^.!?\\n\\]]{0,50}(?:Não encontrei|não encontrei|está em falta|estão em falta|sem estoque|esgotad)[^.!?\\n]*)','g') y where m4.cliente=m.cliente and m4.papel='assistant') faltas from m group by cliente), r as (select c.nome, c.msgs, c.ultima, case when exists(select 1 from atendimentos a where a.cliente=c.cliente and a.criado_em>now()-interval '1 day' and a.motivo ilike 'pedido para finalizar%') then 'FECHOU' when exists(select 1 from atendimentos a where a.cliente=c.cliente and a.criado_em>now()-interval '1 day') then 'PASSOU PARA A EQUIPE' when c.itens is not null then 'PEDIDO MONTADO, NÃO FECHOU' else 'SÓ CONSULTA' end situacao, c.total, c.itens, c.faltas from c), t as (select * from r order by ultima desc limit 30) select 'RESUMO DE HOJE' nome, count(*) msgs, null ultima, 'FECHOU: '||count(*) filter (where situacao='FECHOU')||' / PEDIDO MONTADO, NÃO FECHOU: '||count(*) filter (where situacao like 'PEDIDO%')||' / PASSOU PARA A EQUIPE: '||count(*) filter (where situacao like 'PASSOU%')||' / SÓ CONSULTA: '||count(*) filter (where situacao like 'SÓ%') situacao, null total, null itens, null faltas from r union all (select * from t)`],
+ ["v","LARA: O QUE FALTOU NOS ÚLTIMOS 7 DIAS (frases da Lara dizendo que não tinha o produto; use para sugerir compra)", `select to_char(m.criado_em at time zone 'America/Fortaleza','DD/MM') dia, left(trim(y[1]),110) falta from mensagens m, regexp_matches(m.conteudo,'([^.!?\\n\\]]{0,60}(?:Não encontrei|não encontrei|está em falta|estão em falta|sem estoque|esgotad|não temos)[^.!?\\n]*)','g') y where m.papel='assistant' and m.criado_em > now()-interval '7 days' order by m.id desc limit 30`],
+ ["v","RESULTADO BRUTO (DRE gerencial) DO MÊS ANTERIOR E DO ATUAL POR CANAL (liquida = bruto − desconto; cmv = custo da mercadoria vendida; lucro_bruto = liquida − cmv; margem em %; a linha TOTAL DA LOJA já está somada: use os números prontos, não recalcule)", `select to_char(data,'YYYY-MM') mes, coalesce(canal,'TOTAL DA LOJA') canal, round(sum(bruto)) bruto, round(sum(desconto)) desconto, round(sum(bruto-desconto)) liquida, round(sum(custo)) cmv, round(sum(bruto-desconto-custo)) lucro_bruto, round(100*(1-sum(custo)/nullif(sum(bruto-desconto),0)),1) margem from vr_vendas where data >= date_trunc('month',${H}) - interval '1 month' group by grouping sets ((to_char(data,'YYYY-MM'),canal),(to_char(data,'YYYY-MM'))) order by 1,2`],
+ ["f","FISCAL DO MÊS ANTERIOR E DO ATUAL: ENTRADAS E SAÍDAS POR OPERAÇÃO (contabil incompleto no PDV; icms, pis e cofins em R$; a linha APURAÇÃO já traz o ICMS, PIS e COFINS a recolher de cada mês: use pronto)", `select to_char(data,'YYYY-MM') mes, movimento, operacao, count(*) docs, round(sum(contabil)) contabil, round(sum(icms)) icms, round(sum(icms_st)) icms_st, round(sum(pis)) pis, round(sum(cofins)) cofins from vr.v_fiscal where id_loja=1 and data >= date_trunc('month',${H}) - interval '1 month' group by 1,2,3 union all select to_char(data,'YYYY-MM'), 'APURAÇÃO', 'IMPOSTO A RECOLHER = SAÍDAS − ENTRADAS (crédito)', null, null, round(sum(case when movimento='SAIDA' then icms else -icms end)), null, round(sum(case when movimento='SAIDA' then pis else -pis end)), round(sum(case when movimento='SAIDA' then cofins else -cofins end)) from vr.v_fiscal where id_loja=1 and data >= date_trunc('month',${H}) - interval '1 month' group by 1 order by 1,2,5 desc nulls last`],
+ ["f","FLUXO DE CAIXA: A PAGAR x A RECEBER EM ABERTO POR PRAZO (R$)", `select lado, prazo, v from (select 'a pagar' lado, case when vencimento < ${H} then '1 vencido' when vencimento < ${H}+8 then '2 próximos 7 dias' when vencimento < ${H}+31 then '3 de 8 a 30 dias' else '4 depois de 30 dias' end prazo, round(sum(valor)) v from vr.v_pagar where situacao='ABERTO' and id_loja=1 group by 1,2 union all select 'a receber', case when vencimento < ${H} then '1 vencido' when vencimento < ${H}+8 then '2 próximos 7 dias' when vencimento < ${H}+31 then '3 de 8 a 30 dias' else '4 depois de 30 dias' end, round(sum(valor)) from vr.v_receber where situacao='ABERTO' and id_loja=1 group by 1,2) x order by 1,2`],
+];
+let painelTxt = "", painelEm = 0, painelErros = [], painelDados = {};
+function linhas(rows){ if(!rows || !rows.length) return "(nada)"; const cols=Object.keys(rows[0]); return cols.join(" | ")+"\n"+rows.map(r=>cols.map(c=>r[c]===null?"":(/^\d\.\d{3}$/.test(String(r[c])) ? String(r[c]) : String(r[c]).replace(/^(-?\d+)\.(\d+)$/,"$1,$2"))).join(" | ")).join("\n"); }
+async function carregarPainel(){
+  if(painelTxt && Date.now()-painelEm < 10*60000) return painelTxt;
+  const t0 = performance.now();
+  const q = (db,sql) => srv() ? srvPost("/sql",{banco: db==="v"?"vendas":"financeiro", sql}).then(r=>r.rows||(r.dados?JSON.parse(r.dados):[])) : neonFetch($(db==="v"?"dbVendas":"dbFin").value.trim(), sql);
+  { const d=$("dadosEm"); if(d){ d.textContent="carregando dados do VR…"; d.dataset.ok=""; } }
+  const ate = (p,ms) => Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("demorou mais de "+ms/1000+" s")),ms))]);
+  painelErros = [];
+  const res = await Promise.all(PAINEL.map(([db,titulo,sql]) => ate(Promise.resolve().then(()=>q(db,sql)), 15000)
+    .then(rows => { painelDados[titulo] = rows||[]; return "## "+titulo+"\n"+linhas(rows); })
+    .catch(e => { painelErros.push(titulo.split(" (")[0]+": "+(e.message||e)); return "## "+titulo+"\n(erro: "+(e.message||e)+")"; })));
+  const hora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"});
+  painelTxt = res.join("\n\n"); painelEm = Date.now();
+  { const d=$("dadosEm"); if(d){ const nf=painelErros.length, ok=nf===0; d.textContent = ok ? "dados do VR às "+hora : (nf===PAINEL.length ? "dados do VR: falhou" : "dados às "+hora+" ("+nf+" de "+PAINEL.length+" com falha)"); d.dataset.ok = ok?"1":"0"; } }
+  console.info("painel carregado em", Math.round(performance.now()-t0), "ms,", painelTxt.length, "caracteres");
+  return painelTxt = "DADOS JÁ CARREGADOS DO VR às "+hora+" (use estes números para responder NA HORA, sem consultar; só consulte o que não estiver aqui ou se ele pedir atualizar):\n"+painelTxt;
+}
+
+// ---------- Estado ----------
+let ws = null, live = false, state = "idle", resumeHandle = null, reconnecting = false;
+let micCtx, micStream, micNode, micSrc, micAnalyser;
+let outCtx, outGain, outAnalyser, playHead = 0, sources = new Set();
+let userBubble = null, botBubble = null, userText = "", botText = "";
+let tSpeechEnd = 0, waitingFirstAudio = false, cuts = 0, secs = 0, secTimer = null;
+
+const ESTADO_TXT = {idle:"Toque no microfone para conversar",connecting:"Conectando e carregando os dados…",listening:"Ouvindo, pode falar",thinking:"Pensando…",speaking:"Falando · fale por cima para interromper"};
+const STATE_TXT = {idle:"parado",connecting:"conectando",listening:"ouvindo",thinking:"pensando",speaking:"falando"};
+function setState(s){ if(s!==state) console.info("estado:", s, outCtx ? "saida="+outCtx.state : ""); state=s; $("state").dataset.s=s; $("mic").dataset.s=s; $("stateTxt").textContent=STATE_TXT[s]; const e=$("estado"); if(e){ e.dataset.s=s; e.textContent=ESTADO_TXT[s]||""; } }
+function falar(t){ try{ const u=new SpeechSynthesisUtterance(t); u.lang="pt-BR"; speechSynthesis.cancel(); speechSynthesis.speak(u); }catch{} }
+function note(msg, kind){ const n=$("note"); if(!msg){n.hidden=true;return;} n.hidden=false; n.dataset.kind=kind||""; n.textContent=msg; if(kind==="err") falar(msg); }
+function caption(text, cls){ const c=$("caption"); c.textContent=""; const s=document.createElement("span"); if(cls) s.className=cls; s.textContent=text; c.append(s); }
+function bubble(role, text){
+  const d=document.createElement("div"); d.className="turn "+role;
+  const s=document.createElement("small"); s.textContent = role==="user"?"você":role==="tool"?"consulta":"Mix Live";
+  const p=document.createElement("div"); p.textContent=text; d.append(s,p); $("log").prepend(d);
+  return {el:d, set:t=>{p.textContent=t;}};
+}
+const MIC_ICON = '<svg viewBox="0 0 24 24" width="38%" height="38%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>', STOP_ICON = '<svg viewBox="0 0 24 24" width="26%" height="26%" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
+const fmtMs = v => v<1000 ? Math.round(v)+" ms" : (v/1000).toFixed(1).replace(".",",")+" s";
+
+// ---------- Preferências locais ----------
+const PREFS = ["server","pin","key","model","voice","sens","silence","extra","dbVendas","dbFin"];
+function loadPrefs(){ const C = window.MIX_CONFIG || {}; for(const k of ["key","dbVendas","dbFin","server","pin"]) if(C[k]) $(k).value = C[k]; try{ for(const k of PREFS){ const v=localStorage.getItem("fvl."+k); if(v!==null) $(k).value=v; } const s=localStorage.getItem("fvl.search"); if(s!==null) $("search").checked = s==="1"; }catch{} }
+function savePrefs(){ try{ for(const k of PREFS) localStorage.setItem("fvl."+k,$(k).value); localStorage.setItem("fvl.search",$("search").checked?"1":"0"); }catch{} }
+loadPrefs(); if(!$("key").value && !$("server").value){ $("cfg").open = true; document.body.classList.add("cfg"); }
+document.querySelectorAll("#cfg input,#cfg select").forEach(el=>el.addEventListener("change",savePrefs));
+
+// ---------- Base64 / PCM ----------
+function b64FromBytes(u8){ let s=""; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); }
+function bytesFromB64(b){ const s=atob(b); const u=new Uint8Array(s.length); for(let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; }
+
+// ---------- Microfone: 16 kHz PCM16, blocos de 40 ms ----------
+const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.buf=new Int16Array(640);this.n=0;}
+process(inp){const ch=inp[0]&&inp[0][0];if(ch){for(let i=0;i<ch.length;i++){let v=Math.max(-1,Math.min(1,ch[i]));this.buf[this.n++]=v<0?v*0x8000:v*0x7fff;if(this.n===this.buf.length){this.port.postMessage(this.buf.buffer.slice(0));this.n=0;}}}return true;}}
+registerProcessor("cap",Cap);`;
+async function startMic(){
+  micStream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  micCtx = new AudioContext({sampleRate:16000});
+  micSrc = micCtx.createMediaStreamSource(micStream);
+  micAnalyser = micCtx.createAnalyser(); micAnalyser.fftSize=512;
+  micSrc.connect(micAnalyser);
+  const send = ab => {
+    if(!ws || ws.readyState!==1 || !live) return;
+    if(travado && (state==="speaking" || sources.size>0)) ab = new ArrayBuffer(ab.byteLength);
+    ws.send(JSON.stringify({realtimeInput:{audio:{data:b64FromBytes(new Uint8Array(ab)),mimeType:"audio/pcm;rate=16000"}}}));
+  };
+  try{
+    await micCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:"text/javascript"})));
+    micNode = new AudioWorkletNode(micCtx,"cap");
+    micNode.port.onmessage = e => send(e.data);
+    micSrc.connect(micNode);
+  }catch{
+    // Arquivo aberto direto do computador (file://) não carrega worklet: usa o processador clássico.
+    micNode = micCtx.createScriptProcessor(1024,1,1);
+    const buf = new Int16Array(640); let n = 0;
+    const mute = micCtx.createGain(); mute.gain.value = 0;
+    micNode.onaudioprocess = e => {
+      const ch = e.inputBuffer.getChannelData(0);
+      for(let i=0;i<ch.length;i++){ const v=Math.max(-1,Math.min(1,ch[i])); buf[n++]=v<0?v*0x8000:v*0x7fff; if(n===640){ send(buf.buffer.slice(0)); n=0; } }
+    };
+    micSrc.connect(micNode); micNode.connect(mute); mute.connect(micCtx.destination);
+  }
+}
+function stopMic(){
+  try{ micNode && micNode.disconnect(); micSrc && micSrc.disconnect(); }catch{}
+  micStream && micStream.getTracks().forEach(t=>t.stop());
+  micCtx && micCtx.close().catch(()=>{});
+  micCtx = micStream = micNode = micSrc = micAnalyser = null;
+}
+
+// ---------- Saída: 24 kHz PCM16, fila sem buracos ----------
+function ensureOut(){
+  if(outCtx) return;
+  outCtx = new AudioContext({sampleRate:24000});
+  outGain = outCtx.createGain(); outAnalyser = outCtx.createAnalyser(); outAnalyser.fftSize=512;
+  outGain.connect(outAnalyser); outAnalyser.connect(outCtx.destination);
+}
+let muteBot = false;
+function playPcm(b64){
+  if(muteBot) return;
+  ensureOut();
+  const u8 = bytesFromB64(b64), n = u8.length>>1, dv = new DataView(u8.buffer);
+  const buf = outCtx.createBuffer(1,n,24000), ch = buf.getChannelData(0);
+  for(let i=0;i<n;i++) ch[i] = dv.getInt16(i*2,true)/32768;
+  const src = outCtx.createBufferSource(); src.buffer = buf; src.connect(outGain);
+  const now = outCtx.currentTime;
+  if(playHead < now + 0.02) playHead = now + 0.02;
+  src.start(playHead); playHead += buf.duration;
+  sources.add(src);
+  src.onended = () => { sources.delete(src); if(sources.size===0 && state==="speaking") setState("listening"); };
+  if(waitingFirstAudio){ waitingFirstAudio=false; if(tSpeechEnd) $("mResp").textContent = fmtMs(performance.now()-tSpeechEnd); }
+  if(state!=="speaking") setState("speaking");
+}
+function flushAudio(){
+  for(const s of sources){ try{ s.onended=null; s.stop(); }catch{} }
+  sources.clear(); playHead = 0;
+}
+
+// ---------- Conexão ----------
+function setupMsg(){
+  const sens = $("sens").value;
+  const sys = SYSTEM + ($("extra").value.trim() ? "\n\nInstruções do dono: " + $("extra").value.trim() : "") + (painelTxt ? "\n\n" + painelTxt : "");
+  const tools = [...TOOLS]; if($("search").checked) tools.push({googleSearch:{}});
+  const setup = {
+    model: "models/" + $("model").value,
+    generationConfig: { responseModalities:["AUDIO"], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName:$("voice").value } } }, thinkingConfig:{ thinkingBudget:0 } },
+    systemInstruction: { parts:[{ text: sys }] },
+    tools,
+    realtimeInputConfig: { automaticActivityDetection: {
+      startOfSpeechSensitivity: "START_SENSITIVITY_"+sens,
+      endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+      prefixPaddingMs: 300,
+      silenceDurationMs: parseInt($("silence").value,10)
+    }},
+    inputAudioTranscription: {}, outputAudioTranscription: {},
+    proactivity: { proactiveAudio: true },
+    contextWindowCompression: { slidingWindow: {} },
+    sessionResumption: resumeHandle ? { handle: resumeHandle } : {}
+  };
+  return { setup };
+}
+
+const WS_TOKEN = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
+let token = null, tokenExp = 0;
+async function wsUrl(){
+  if(!srv()) return WS_BASE + "?key=" + encodeURIComponent($("key").value.trim());
+  if(!token || Date.now() > tokenExp - 60000){
+    const j = await srvPost("/token", { model: $("model").value });
+    token = j.token; tokenExp = Date.parse(j.expira) || (Date.now()+25*60000);
+  }
+  return WS_TOKEN + "?access_token=" + encodeURIComponent(token);
+}
+async function connect(){
+  let ult;
+  for(let t=0;t<3;t++){
+    try{ return await connect1(); }
+    catch(e){ ult=e; if(/chave|modelo|limite/i.test(e.message)) throw e; console.warn("conexão falhou, tentando de novo", e.message); try{ ws && ws.close(); }catch{} await new Promise(r=>setTimeout(r,800*(t+1))); }
+  }
+  throw ult;
+}
+async function connect1(){
+  const url = await wsUrl();
+  return new Promise((resolve,reject) => {
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    let ready = false;
+    const limite = setTimeout(()=>{ if(!ready){ try{ ws.close(); }catch{} reject(new Error("O Gemini demorou para responder.")); } }, 12000);
+    ws.onopen = () => ws.send(JSON.stringify(setupMsg()));
+    ws.onmessage = ev => {
+      const raw = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
+      let m; try{ m = JSON.parse(raw); }catch{ return; }
+      if(m.setupComplete){ ready = true; clearTimeout(limite); resolve(); return; }
+      handle(m);
+    };
+    ws.onerror = () => {};
+    ws.onclose = ev => {
+      if(!ready){ reject(new Error(closeText(ev))); return; }
+      if(live && !reconnecting){ reconnect(closeText(ev)); }
+    };
+  });
+}
+function closeText(ev){
+  const r = (ev && ev.reason) || "";
+  if(/api key|API_KEY|permission|401|403/i.test(r)) return "A chave foi recusada pelo Google. Confira se copiou a chave inteira do AI Studio.";
+  if(/model|not found|404/i.test(r)) return "Esse modelo não está disponível para a sua chave. Troque o modelo em Configurações.";
+  if(/quota|exhausted|429|rate/i.test(r)) return "O limite grátis do Google acabou por agora. Espere alguns minutos e toque em Conversar de novo.";
+  return r ? "A conexão caiu: " + r : "Não foi possível conectar ao Gemini. Verifique a internet e a chave.";
+}
+async function reconnect(why){
+  if(!resumeHandle){ note(why,"err"); stop(); return; }
+  reconnecting = true; setState("connecting"); note("Reconectando sem perder a conversa…");
+  try{ await connect(); note(""); setState("listening"); }
+  catch(e){ note(e.message,"err"); stop(); }
+  finally{ reconnecting = false; }
+}
+
+// ---------- Mensagens do servidor ----------
+function handle(m){
+  if(m.sessionResumptionUpdate && m.sessionResumptionUpdate.resumable && m.sessionResumptionUpdate.newHandle) resumeHandle = m.sessionResumptionUpdate.newHandle;
+  if(m.goAway){ const old = ws; reconnect("O servidor encerrou a sessão.").then(()=>{ try{ old.close(); }catch{} }); return; }
+  if(m.toolCall) return runTools(m.toolCall);
+  const sc = m.serverContent; if(!sc) return;
+
+  if(sc.interrupted || sc.turnComplete) muteBot = false;
+  if(sc.interrupted){
+    flushAudio();
+    if(botBubble){ botBubble.el.classList.add("cut"); botBubble = null; botText = ""; }
+    cuts++; $("mCuts").textContent = cuts;
+    setState("listening");
+  }
+  const tIn = sc.inputTranscription && sc.inputTranscription.text ? sc.inputTranscription.text.replace(/<noise>/gi,"") : "";
+  if(tIn && (/[\p{L}\p{N}]/u.test(tIn) || userBubble)){
+    window.__ouviu = true;
+    if(botBubble && !sc.interrupted){ botBubble = null; botText = ""; }
+    if(!userBubble){ userBubble = bubble("user",""); userText=""; }
+    userText += tIn; ultimaPergunta = userText; userBubble.set(userText.trim()); caption(userText.trim(),"you"); $("lgVoce").lastChild.textContent = userText.trim();
+    tSpeechEnd = performance.now(); waitingFirstAudio = true;
+  }
+  if(sc.modelTurn && sc.modelTurn.parts){
+    for(const p of sc.modelTurn.parts){
+      if(p.inlineData && p.inlineData.data && /audio/.test(p.inlineData.mimeType||"audio")) playPcm(p.inlineData.data);
+    }
+  }
+  if(sc.outputTranscription && sc.outputTranscription.text){
+    userBubble = null;
+    if(!botBubble){ botBubble = bubble("assistant",""); botText=""; graficoDoTurno=false; tentarGrafico(ultimaPergunta); }
+    botText += sc.outputTranscription.text; botBubble.set(botText.trim()); caption(botText.trim()); $("lgEla").lastChild.textContent = botText.trim();
+  }
+  if(sc.turnComplete){ if(!graficoDoTurno && botText) tentarGrafico(botText); graficoDoTurno=false; ultimaPergunta=""; userBubble = null; botBubble = null; userText=""; botText=""; if(sources.size===0) setState("listening"); }
+}
+async function runTools(tc){
+  setState("thinking");
+  const responses = [];
+  for(const fc of (tc.functionCalls||[])){
+    if(fc.name==="mostrar_grafico"){ let r; try{ r = await runTool(fc.name, fc.args||{}); }catch(e){ r={ok:false,erro:String(e)}; } responses.push({ id: fc.id, name: fc.name, response: r }); continue; }
+    const b = bubble("tool", "consultando o VR…");
+    let response;
+    try{ response = await runTool(fc.name, fc.args||{}); }
+    catch(e){ response = {ok:false, erro:String(e && e.message || e)}; }
+    b.set(response && response.ok===false ? "erro na consulta: " + response.erro : "consulta ok, " + ((response && response.linhas) ?? 0) + " linhas");
+    if(response && response.ok===false) console.warn("consulta falhou", fc.args && fc.args.sql, response.erro);
+    responses.push({ id: fc.id, name: fc.name, response });
+  }
+  if(ws && ws.readyState===1) ws.send(JSON.stringify({toolResponse:{functionResponses:responses}}));
+}
+
+
+// ---------- Gráficos na tela (estilo M5) ----------
+const G_CORES=["#FF8A1F","#FFB35C","#FFD29A","#E85D04","#C2410C","#FFC21A","#7A2A00","#FF6B3D"];
+function gEsc(t){ return String(t==null?"":t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function gFmt(v,u){ v=Number(v)||0; u=(u||"").trim(); const a=Math.abs(v);
+  let n = a>=1e6 ? (v/1e6).toLocaleString("pt-BR",{maximumFractionDigits:2})+" mi" : a>=1e4 ? (v/1e3).toLocaleString("pt-BR",{maximumFractionDigits:1})+" mil" : v.toLocaleString("pt-BR",{maximumFractionDigits: a<100?2:0});
+  if(u==="R$") return "R$ "+n; if(u==="%") return n+"%"; return u? n+" "+u : n; }
+function gHtml(a){
+  const u=a.unidade||"", it=(Array.isArray(a.itens)?a.itens:[]).filter(x=>x&&x.rotulo!=null).slice(0,12).map(x=>({r:String(x.rotulo),v:Number(x.valor)||0}));
+  let h='<div class="g-t"><i></i><span>'+gEsc(a.titulo||"Gráfico")+'</span><span class="live"><b></b>AO VIVO</span><button type="button" data-x aria-label="Fechar gráfico">✕</button></div>';
+  h+='<div class="g-s">'+gEsc(a.subtitulo||("dados do VR · "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})))+'</div>';
+  const ds=(Array.isArray(a.destaques)?a.destaques:[]).slice(0,4);
+  if(ds.length) h+='<div class="g-k">'+ds.map(d=>'<div><small>'+gEsc(d.rotulo)+'</small><b>'+gEsc(gFmt(d.valor,d.unidade!=null?d.unidade:u))+'</b></div>').join("")+'</div>';
+  const t=a.tipo, max=Math.max(1,...it.map(x=>Math.abs(x.v)));
+  if(t==="numeros" && !ds.length && it.length) h+='<div class="g-k">'+it.slice(0,4).map(x=>'<div><small>'+gEsc(x.r)+'</small><b>'+gEsc(gFmt(x.v,u))+'</b></div>').join("")+'</div>';
+  else if(t==="barras") h+='<div class="g-b">'+it.map(x=>'<div><span>'+gEsc(x.r)+'</span><u><s'+(x.v<0?' class="neg"':'')+' data-w="'+(100*Math.abs(x.v)/max).toFixed(1)+'"></s></u><var>'+gEsc(gFmt(x.v,u))+'</var></div>').join("")+'</div>';
+  else if(t==="colunas") h+='<div class="g-c">'+it.map(x=>'<div><var>'+gEsc(gFmt(x.v,u))+'</var><u><s'+(x.v<0?' class="neg"':'')+' data-h="'+(100*Math.abs(x.v)/max).toFixed(1)+'"></s></u><span>'+gEsc(x.r)+'</span></div>').join("")+'</div>';
+  else if(t==="rosca"){ const tot=it.reduce((s,x)=>s+Math.max(0,x.v),0)||1; let acc=0; const C=2*Math.PI*44;
+    const segs=it.map((x,i)=>{ const f=Math.max(0,x.v)/tot, d='<circle class="sg" cx="60" cy="60" r="44" stroke="'+G_CORES[i%8]+'" stroke-dasharray="0 '+C.toFixed(1)+'" data-d="'+(f*C).toFixed(1)+' '+C.toFixed(1)+'" stroke-dashoffset="'+(-acc*C).toFixed(1)+'"/>'; acc+=f; return d; }).join("");
+    h+='<div class="g-d"><svg viewBox="0 0 120 120"><circle class="tr" cx="60" cy="60" r="44"/>'+segs+'<text class="t1" x="60" y="62">'+gEsc(gFmt(tot,u))+'</text><text class="t2" x="60" y="74">TOTAL</text></svg><ul>'+it.map((x,i)=>'<li><i style="background:'+G_CORES[i%8]+'"></i><span>'+gEsc(x.r)+'</span><b>'+Math.round(100*Math.max(0,x.v)/tot)+'%</b></li>').join("")+'</ul></div>'; }
+  else if(t==="velocimetro"){ const real=it.length?it[0].v:(ds[0]?Number(ds[0].valor)||0:0), meta=Number(a.meta)||0, pct=meta>0?Math.max(0,Math.min(1.2,real/meta)):0;
+    h+='<div class="g-g"><svg viewBox="0 0 200 110"><path class="tr" pathLength="100" d="M16 96a84 84 0 0 1 168 0"/><path class="vl" pathLength="100" data-g="'+(Math.min(1,pct)*100).toFixed(1)+'" d="M16 96a84 84 0 0 1 168 0"/><g class="nd" data-a="'+(-90+180*Math.min(1,pct)).toFixed(1)+'"><path d="M97 96 L100 22 L103 96Z"/></g><circle class="hub" cx="100" cy="96" r="7"/></svg><b>'+Math.round(pct*100)+'%</b><small>'+gEsc(gFmt(real,u))+' de '+gEsc(gFmt(meta,u))+'</small></div>'; }
+  else if(t==="linha" && it.length>1){ const mn=Math.min(0,...it.map(x=>x.v)), mx=Math.max(...it.map(x=>x.v)), rg=(mx-mn)||1, W=300, H=140;
+    const pts=it.map((x,i)=>[(i*W/(it.length-1)).toFixed(1),(H-8-(x.v-mn)/rg*(H-20)).toFixed(1)]);
+    h+='<div class="g-l"><svg viewBox="0 0 300 140" preserveAspectRatio="none"><defs><linearGradient id="glg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".45"/><stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/></linearGradient></defs>'+[35,70,105].map(y=>'<line class="gd" x1="0" x2="300" y1="'+y+'" y2="'+y+'"/>').join("")+'<path class="ar" d="M0 140 L'+pts.map(p=>p.join(" ")).join(" L")+' L300 140Z"/><path class="ln" d="M'+pts.map(p=>p.join(" ")).join(" L")+'"/></svg><div class="lb"><span>'+gEsc(it[0].r)+' · '+gEsc(gFmt(it[0].v,u))+'</span><span>'+gEsc(it[it.length-1].r)+' · '+gEsc(gFmt(it[it.length-1].v,u))+'</span></div></div>'; }
+  else if(it.length) h+='<div class="g-b">'+it.map(x=>'<div><span>'+gEsc(x.r)+'</span><u><s data-w="'+(100*Math.abs(x.v)/max).toFixed(1)+'"></s></u><var>'+gEsc(gFmt(x.v,u))+'</var></div>').join("")+'</div>';
+  return h;
+}
+function gAnima(el){ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  el.querySelectorAll("[data-w]").forEach(s=>s.style.width=s.dataset.w+"%");
+  el.querySelectorAll("[data-h]").forEach(s=>s.style.height=s.dataset.h+"%");
+  el.querySelectorAll("[data-d]").forEach(c=>c.setAttribute("stroke-dasharray",c.dataset.d));
+  el.querySelectorAll("[data-g]").forEach(c=>c.style.strokeDasharray=c.dataset.g+" 100");
+  el.querySelectorAll("[data-a]").forEach(g=>g.style.transform="rotate("+g.dataset.a+"deg)");
+})); }
+function gLista(v){ if(Array.isArray(v)) return v; return String(v||"").split(/[;\n]+/).map(x=>{ const i=x.lastIndexOf("="); if(i<1) return null; const n=Number(x.slice(i+1).trim().replace(/[^0-9.,-]/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",",".")); return isFinite(n)? {rotulo:x.slice(0,i).trim(), valor:n} : null; }).filter(Boolean); }
+function mostrarGrafico(a){
+  a=Object.assign({},a||{}); a.itens=gLista(a.itens); a.destaques=gLista(a.destaques); if(a.meta!=null) a.meta=Number(String(a.meta).replace(/[^0-9.]/g,""))||0; const g=$("grafico"); if(!g) return;
+  g.classList.remove("on"); g.innerHTML=gHtml(a); g.hidden=false; void g.offsetWidth; g.classList.add("on"); gAnima(g);
+  const x=g.querySelector("[data-x]"); if(x) x.onclick=()=>{ g.classList.remove("on"); setTimeout(()=>{ g.hidden=true; },400); };
+  try{ const t=document.createElement("div"); t.className="turn graf"; const c=document.createElement("section"); c.className="grafico"; c.innerHTML=gHtml(a); const bx=c.querySelector("[data-x]"); if(bx) bx.remove(); t.append(c); $("log").append(t); gAnima(c); $("log").scrollTop=$("log").scrollHeight; }catch(e){}
+  console.info("grafico:", a.tipo, a.titulo);
+}
+window.mostrarGrafico = mostrarGrafico;
+
+// ---------- Botão "Não interromper" ----------
+let travado = false;
+try{ travado = localStorage.getItem("mixTrava")==="1"; }catch{}
+function pintaTrava(){ const b=$("trava"); if(b){ b.setAttribute("aria-pressed", travado?"true":"false"); b.setAttribute("aria-label", travado?"Não interromper: ligado":"Não interromper: desligado"); } }
+pintaTrava();
+$("trava").addEventListener("click", ()=>{ travado=!travado; try{ localStorage.setItem("mixTrava", travado?"1":"0"); }catch{} pintaTrava(); note(travado?"Não interromper ligado: enquanto ela fala, o microfone não corta a fala dela.":"Não interromper desligado: dá para cortar a fala dela falando por cima."); });
+
+// ---------- Gráfico automático pelos dados já carregados ----------
+let ultimaPergunta = "", graficoDoTurno = false;
+function gN(v){ const n=Number(String(v==null?"":v).replace(",",".")); return isFinite(n)?n:0; }
+function gP(prefixo){ for(const k in painelDados) if(k.startsWith(prefixo)) return painelDados[k]||[]; return null; }
+function gNome(t){ return String(t||"").replace(/^pessoa:[A-Z]+:/,"").toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase()); }
+function gSoma(rows, chave, valor){ const m=new Map(); for(const r of rows){ const k=String(r[chave]||"").trim().toUpperCase(); m.set(k,(m.get(k)||0)+gN(r[valor])); } return [...m].map(([k,v])=>({rotulo:gNome(k),valor:Math.round(v*100)/100})).sort((a,b)=>b.valor-a.valor); }
+function gSemAcento(t){ return String(t||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""); }
+function graficoPara(texto){
+  const t=gSemAcento(texto); if(!t.trim()) return null;
+  const hora=new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"});
+  const sub=x=>x+" · dados do VR · "+hora;
+  let r;
+  if(/entrega|frete/.test(t) && (r=gP("ENTREGAS (FRETES)"))&&r.length){ const per=/ontem/.test(t)?"2 ONTEM":/\bmes\b|mensal/.test(t)?"3 MÊS ATUAL":"1 HOJE"; const x=r.find(y=>y.periodo===per)||{}; const nm={"1 HOJE":"hoje","2 ONTEM":"ontem","3 MÊS ATUAL":"no mês"};
+    return {titulo:"Entregas (fretes) "+nm[per],subtitulo:sub("pedidos do atacarejo finalizados com frete"),tipo:"colunas",unidade:"",itens:r.map(y=>({rotulo:nm[y.periodo]||y.periodo,valor:gN(y.entregas)})),destaques:[{rotulo:"Entregas",valor:gN(x.entregas),unidade:""},{rotulo:"Frete cobrado",valor:gN(x.frete_cobrado)},{rotulo:"Em digitação",valor:gN(x.em_digitacao),unidade:""}]}; }
+  if(/\bmeta/.test(t) && (r=gP("METAS DO MÊS"))&&r.length){ const tot=r.find(x=>/TOTAL/.test(x.chave))||r[0];
+    if(/vendedora|operadora|cada|quem|ranking|alin|samar|danie|alessandr/.test(t)) return {titulo:"Meta do mês por pessoa (% atingido)",subtitulo:sub("dezembro"),tipo:"barras",unidade:"%",itens:r.filter(x=>!/TOTAL/.test(x.chave)).map(x=>({rotulo:gNome(x.chave),valor:gN(x.pct)})).sort((a,b)=>b.valor-a.valor),destaques:[{rotulo:"Loja",valor:gN(tot.pct),unidade:"%"},{rotulo:"Falta",valor:gN(tot.falta),unidade:"R$"}]};
+    return {titulo:"Meta do mês da loja",subtitulo:sub("mês atual"),tipo:"velocimetro",unidade:"R$",meta:gN(tot.meta),itens:[{rotulo:"vendido",valor:gN(tot.vendido)}],destaques:[{rotulo:"Vendido",valor:gN(tot.vendido)},{rotulo:"Falta",valor:gN(tot.falta)},{rotulo:"Por dia útil",valor:gN(tot.por_dia)}]}; }
+  if(/\blara\b|conversa|atendiment/.test(t) && (r=gP("LARA HOJE"))&&r.length){ const res=r.find(x=>x.nome==="RESUMO DE HOJE"); if(res){ const it=String(res.situacao).split("/").map(p=>{const i=p.lastIndexOf(":");return {rotulo:p.slice(0,i).trim().toLowerCase().replace(/^\S/,c=>c.toUpperCase()),valor:gN(p.slice(i+1))};}).filter(x=>x.rotulo);
+    return {titulo:"Conversas da Lara hoje",subtitulo:"hoje · conversas do WhatsApp da Lara · "+hora,tipo:"rosca",unidade:"",itens:it,destaques:[{rotulo:"Conversas",valor:gN(res.msgs),unidade:""},{rotulo:"Fecharam",valor:(it.find(x=>/^fechou/i.test(x.rotulo))||{valor:0}).valor,unidade:""}]}; } }
+  if(/confer/.test(t) && (r=gP("CONFERÊNCIA POR CONFERENTE"))&&r.length){ const pes=r.filter(x=>!/^NOTAS DOS|^LEITURAS/.test(x.conferente)); const sem=r.find(x=>/^NOTAS DOS/.test(x.conferente));
+    return {titulo:"Conferência de notas por conferente (30 dias)",subtitulo:"últimos 30 dias · app de conferência · "+hora,tipo:"barras",unidade:"",itens:gSoma(pes,"conferente","notas"),destaques:[{rotulo:"Notas sem conferência",valor:sem?gN(sem.notas):0,unidade:""},{rotulo:"Com botão de uma vez",valor:pes.reduce((a,x)=>a+gN(x.botao_de_uma_vez),0),unidade:""}]}; }
+  if((/nota/.test(t) && /\bvr\b|lanc|entr|pendent|fornecedor|cnpj|fatur/.test(t)) && (r=gP("NOTAS DE FORNECEDOR CONTRA A MIX AINDA"))&&r.length){ const tot=r.find(x=>/TOTAL/.test(x.faixa));
+    return {titulo:"Notas de fornecedor ainda fora do VR",subtitulo:sub("por idade da nota"),tipo:"colunas",unidade:"R$",itens:r.filter(x=>!/TOTAL/.test(x.faixa)).map(x=>({rotulo:String(x.faixa).replace(/^\d /,""),valor:gN(x.valor)})),destaques:tot?[{rotulo:"Notas",valor:gN(tot.notas),unidade:""},{rotulo:"Valor",valor:gN(tot.valor),unidade:"R$"}]:[]}; }
+  if(/lucro|margem|\bdre\b|resultado|\bcmv\b/.test(t) && (r=gP("RESULTADO BRUTO"))&&r.length){ const meses=[...new Set(r.map(x=>x.mes))].sort(); const mes=/novembro|mes passado|anterior/.test(t)&&meses.length>1?meses[0]:meses[meses.length-1]; const rr=r.filter(x=>x.mes===mes); const tot=rr.find(x=>/TOTAL/.test(x.canal))||{};
+    return {titulo:"Lucro bruto "+mes.split("-").reverse().join("/"),subtitulo:sub("receita líquida − custo da mercadoria"),tipo:"barras",unidade:"R$",itens:rr.filter(x=>!/TOTAL/.test(x.canal)).map(x=>({rotulo:gNome(x.canal)+" ("+String(x.margem).replace(".",",")+"%)",valor:gN(x.lucro_bruto)})),destaques:[{rotulo:"Lucro bruto",valor:gN(tot.lucro_bruto)},{rotulo:"Margem",valor:gN(tot.margem),unidade:"%"},{rotulo:"Venda líquida",valor:gN(tot.liquida)}]}; }
+  if(/imposto|icms|\bpis\b|cofins|apura|tribut/.test(t) && (r=gP("FISCAL DO MÊS"))&&r.length){ const ap=r.filter(x=>x.movimento==="APURAÇÃO").sort((a,b)=>a.mes<b.mes?-1:1); if(ap.length){ const a=/novembro|mes passado|anterior/.test(t)&&ap.length>1?ap[0]:ap[ap.length-1];
+    return {titulo:"Impostos a recolher "+a.mes.split("-").reverse().join("/"),subtitulo:sub("saídas − créditos das entradas, prévia gerencial"),tipo:"barras",unidade:"R$",itens:[{rotulo:"ICMS",valor:gN(a.icms)},{rotulo:"COFINS",valor:gN(a.cofins)},{rotulo:"PIS",valor:gN(a.pis)}],destaques:[{rotulo:"Total",valor:gN(a.icms)+gN(a.pis)+gN(a.cofins)}]}; } }
+  if(/pagar|receber|fluxo|vencid|boleto/.test(t) && (r=gP("FLUXO DE CAIXA"))&&r.length){
+    return {titulo:"A pagar x a receber em aberto",subtitulo:sub("por prazo"),tipo:"barras",unidade:"R$",itens:r.map(x=>({rotulo:x.lado+" · "+String(x.prazo).replace(/^\d /,""),valor:gN(x.v)}))}; }
+  if(/caixa|sobra|fechamento/.test(t) && (r=gP("FECHAMENTO DE CAIXA"))&&r.length){
+    return {titulo:"Fechamento de caixa: sobra (+) ou falta (−) no dinheiro",subtitulo:sub("ontem e anteontem"),tipo:"barras",unidade:"R$",itens:r.map(x=>({rotulo:String(x.data).slice(8,10)+"/"+String(x.data).slice(5,7)+" "+gNome(x.operador),valor:gN(x.sobra_falta)}))}; }
+  if(/desconto/.test(t) && (r=gP("DESCONTOS ALTOS"))&&r.length){
+    return {titulo:"Descontos altos por quem deu",subtitulo:sub("ontem e hoje, acima de 10%"),tipo:"barras",unidade:"R$",itens:gSoma(r,"vendedor","desconto")}; }
+  if(/robo|alerta|fiscal/.test(t) && (r=gP("ROBÔ FISCAL"))&&r.length){
+    return {titulo:"Robô fiscal: impacto dos alertas",subtitulo:sub("notas de entrada, 7 dias"),tipo:"barras",unidade:"R$",itens:r.map(x=>({rotulo:gNome(x.gravidade)+" ("+x.itens+" itens)",valor:gN(x.impacto)}))}; }
+  if(/acabar|ruptura|estoque|repor|comprar/.test(t) && (r=gP("ESTOQUE QUE VAI ACABAR"))&&r.length){
+    return {titulo:"Estoque que vai acabar (dias de cobertura)",subtitulo:sub("loja + Filial 2"),tipo:"barras",unidade:"dias",itens:r.slice(0,10).map(x=>({rotulo:String(x.produto).slice(0,28),valor:gN(x.cob_dias)}))}; }
+  if(/vendedora|operadora|quem vendeu|ranking|alin|samar|danie|alessandra/.test(t) && (r=gP("VENDAS FINALIZADAS DIA A DIA"))&&r.length){ const hoje=new Date().toLocaleDateString("sv-SE",{timeZone:"America/Fortaleza"}); const rr=/hoje/.test(t)?r.filter(x=>String(x.data).slice(0,10)===hoje):r.filter(x=>String(x.data).slice(0,7)===hoje.slice(0,7));
+    return {titulo:"Venda por vendedora e operadora "+(/hoje/.test(t)?"hoje":"no mês"),subtitulo:sub("PDV e atacarejo"),tipo:"barras",unidade:"R$",itens:gSoma(rr,"vendedor","v")}; }
+  if(/vend|fatur|ontem|hoje|semana|dia a dia/.test(t) && (r=gP("RESUMO DE VENDAS"))&&r.length){ const per=/ontem/.test(t)?"2 ONTEM":/\bmes\b|mensal/.test(t)?"3 MÊS ATUAL":"1 HOJE"; const rr=r.filter(x=>x.periodo===per); const tot=p=>gN((r.find(x=>x.periodo===p&&/TOTAL/.test(x.canal))||{}).v);
+    if(/dia a dia|semana|por dia/.test(t) && (r=gP("VENDAS FINALIZADAS DIA A DIA"))) return {titulo:"Venda dia a dia no mês",subtitulo:sub("PDV + atacarejo"),tipo:"colunas",unidade:"R$",itens:gSoma(r.map(x=>({d:String(x.data).slice(8,10)+"/"+String(x.data).slice(5,7),v:x.v})),"d","v").sort((a,b)=>a.rotulo.split("/").reverse().join()<b.rotulo.split("/").reverse().join()?-1:1)};
+    return {titulo:"Vendas "+({"1 HOJE":"de hoje","2 ONTEM":"de ontem","3 MÊS ATUAL":"do mês"})[per]+" por canal",subtitulo:sub(per==="1 HOJE"?"hoje é parcial":"dia fechado"),tipo:"rosca",unidade:"R$",itens:rr.filter(x=>!/TOTAL/.test(x.canal)).map(x=>({rotulo:gNome(x.canal),valor:gN(x.v)})),destaques:[{rotulo:"Hoje",valor:tot("1 HOJE")},{rotulo:"Ontem",valor:tot("2 ONTEM")},{rotulo:"Mês",valor:tot("3 MÊS ATUAL")}]}; }
+  return null;
+}
+function tentarGrafico(texto){
+  try{ const g=graficoPara(texto); if(g && (g.itens||[]).length){ mostrarGrafico(g); graficoDoTurno=true; return true; } }catch(e){ console.warn("grafico falhou", e); }
+  return false;
+}
+window.graficoPara = graficoPara; window.__painelDados = () => painelDados; window.__setPainel = d => { painelDados = d; };
+
+// ---------- Controles ----------
+async function start(){
+  if(!$("key").value.trim() && !srv()){ $("cfg").open = true; document.body.classList.add("cfg"); $("server").focus(); note("Configure o Servidor MIX (ou cole a chave do Google AI Studio) para começar.","err"); return; }
+  savePrefs(); note(""); ensureOut(); outCtx.resume();
+  setState("connecting"); caption("Conectando…");
+  $("mic").classList.add("on"); $("mic").innerHTML=STOP_ICON; $("mic").setAttribute("aria-label","Encerrar"); $("mic").setAttribute("aria-pressed","true");
+  try{
+    caption("Carregando os dados do dia…");
+    const pp = carregarPainel().catch(e=>{ console.warn("painel", e); return ""; });
+    await startMic();
+    await Promise.race([pp, new Promise(r=>setTimeout(r,12000))]);
+    resumeHandle = null; token = null;
+    try{ await connect(); }
+    catch(e){
+      // Plano grátis do Google: os modelos novos dão "cota excedida". Cai para o modelo que funciona sem faturamento.
+      if($("model").value !== FREE_MODEL && /limite de uso|não está disponível|quota|exhausted|429/i.test(e.message||"")){
+        $("model").value = FREE_MODEL; savePrefs(); token = null;
+        await connect();
+        note("O modelo escolhido está sem cota na sua chave. Troquei para o modelo do plano grátis.");
+      } else throw e;
+    }
+    try{ wakeLock = await navigator.wakeLock.request("screen"); }catch{}
+    live = true; setState("listening"); caption("Pode falar. Me interrompa quando quiser.");
+    if(pendente){ const v=pendente; pendente=""; setTimeout(()=>enviarTexto(v), 300); }
+    if(!window.__checou && painelTxt){ window.__checou = true; setTimeout(()=>{ if(window.__ouviu || !ws || ws.readyState!==1) return; try{ ws.send(JSON.stringify({realtimeInput:{text:"[ABERTURA AUTOMÁTICA, não é fala dele] Faça a ABERTURA descrita nas instruções, sem consultar."}})); }catch{} }, 1200); }
+    secs = 0; secTimer = setInterval(()=>{ secs++; $("mMin").textContent=(secs/60).toFixed(1).replace(".",","); },1000);
+  }catch(e){
+    note(e && e.name==="NotAllowedError" ? "O microfone foi bloqueado. Libere o microfone para o app nas configurações do celular e tente de novo." : (e.message||String(e)), "err");
+    stop();
+  }
+}
+const FREE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025";
+let wakeLock = null;
+function stop(){
+  live = false; clearInterval(secTimer); try{ pendente = ""; }catch{}
+  try{ wakeLock && wakeLock.release(); }catch{} wakeLock = null;
+  try{ ws && ws.close(); }catch{} ws = null;
+  stopMic(); flushAudio();
+  $("mic").classList.remove("on"); $("mic").innerHTML=MIC_ICON; $("mic").setAttribute("aria-label","Conversar"); $("mic").setAttribute("aria-pressed","false");
+  setState("idle"); if(!$("note").hidden && $("note").dataset.kind==="err") caption("Conversa encerrada.","flash"); else caption("Conversa encerrada.");
+}
+let pressT=null, longPress=false, cfgAt=0;
+$("mic").addEventListener("pointerdown", () => { longPress=false; pressT=setTimeout(()=>{ longPress=true; cfgAt=Date.now(); document.body.classList.toggle("cfg"); $("cfg").open=true; }, 1500); });
+["pointerup","pointerleave","pointercancel"].forEach(ev => $("mic").addEventListener(ev, () => clearTimeout(pressT)));
+document.addEventListener("click", e => { if(Date.now()-cfgAt > 800 && document.body.classList.contains("cfg") && !$("cfg").contains(e.target)) document.body.classList.remove("cfg"); });
+if(window.MIX_CONFIG && window.MIX_CONFIG.autostart) setTimeout(()=>start(), 1500);
+$("mic").addEventListener("click", () => { if(longPress){ longPress=false; return; } live || state==="connecting" ? stop() : start(); });
+let pendente = "";
+function enviarTexto(v){
+  v = String(v||"").trim(); if(!v) return;
+  if(!ws || ws.readyState!==1 || !live){
+    pendente = v; window.__ouviu = true;
+    if(!live && state!=="connecting") start();
+    return;
+  }
+  flushAudio(); bubble("user", v); ultimaPergunta = v; $("lgVoce").lastChild.textContent = v; window.__ouviu = true;
+  tSpeechEnd = performance.now(); waitingFirstAudio = true;
+  ws.send(JSON.stringify({realtimeInput:{text:v}}));
+}
+$("typed").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const v = $("typedIn").value.trim(); if(!v) return;
+  $("typedIn").value = ""; enviarTexto(v);
+});
+const RAPIDAS = ["Vendas de hoje","Como fechou ontem?","Meta do mês","O que vai acabar?","Descontos altos","Promoções acabando","Caixa de ontem","Contas a pagar","Kits vendidos","Ideia para vender mais"];
+RAPIDAS.forEach(t => { const b=document.createElement("button"); b.type="button"; b.textContent=t; b.addEventListener("click", ()=>enviarTexto(t)); $("chips").appendChild(b); });
+$("dadosEm").addEventListener("click", () => { note(painelErros.length ? "Falhas ao carregar: "+painelErros.join(" · ") : (painelEm ? "Dados do VR carregados, "+PAINEL.length+" consultas ok." : "Os dados do VR carregam quando você toca no microfone.")); if(!live && painelEm) { painelEm = 0; carregarPainel().catch(()=>{}); } });
+$("gear").addEventListener("click", () => { cfgAt=Date.now(); document.body.classList.toggle("cfg"); $("cfg").open = true; });
+
+// ---------- Anel animado com o volume real ----------
+const cv=$("ring"), cx=cv.getContext("2d"), tmp=new Uint8Array(256); let phase=0;
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function level(an){ if(!an) return 0; an.getByteTimeDomainData(tmp); let s=0; for(let i=0;i<tmp.length;i++){ const v=(tmp[i]-128)/128; s+=v*v; } return Math.min(1,Math.sqrt(s/tmp.length)*4); }
+function cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+let smooth=0, loudFrames=0, muteT=null;
+// Corte local: se ele começar a falar enquanto ela fala, ela para na hora (sem esperar o servidor).
+function localBargeIn(){
+  if(state!=="speaking" || !micAnalyser){ loudFrames=0; return; }
+  const v = level(micAnalyser), eco = level(outAnalyser);
+  // Voz dele: acima do limite e bem mais forte que o eco da própria voz dela no alto-falante.
+  loudFrames = (v > Math.max(0.3, eco*0.8)) ? loudFrames+1 : Math.max(0, loudFrames-1);
+  if(loudFrames >= 7){
+    loudFrames = 0; flushAudio(); muteBot = true; clearTimeout(muteT); muteT = setTimeout(()=>{ muteBot=false; }, 2500);
+    if(botBubble){ botBubble.el.classList.add("cut"); }
+    cuts++; $("mCuts").textContent = cuts; setState("listening");
+  }
+}
+function draw(){
+  localBargeIn();
+  const W=cv.width, C=W/2, N=72, r0=W*0.32;
+  cx.clearRect(0,0,W,W);
+  const col = {idle:"#FF7A1A",connecting:"#FFC83C",listening:"#FF3B30",thinking:"#FFC83C",speaking:"#22C55E"}[state];
+  const lv = state==="speaking" ? level(outAnalyser) : state==="listening" ? level(micAnalyser) : state==="connecting" ? 0.3 : 0.05;
+  smooth += (lv-smooth)*0.25; phase += reduce?0:0.04;
+  cx.lineCap="round"; cx.strokeStyle=col; cx.lineWidth=W*0.012;
+    cx.save(); for(let j=0;j<3;j++){ const sp=j%2?-0.5:0.35; cx.globalAlpha=0.32-j*0.08; cx.lineWidth=W*0.004; cx.setLineDash(j===1?[W*0.006,W*0.016]:[]); cx.beginPath(); cx.arc(C,C,W*(0.47-j*0.02),phase*sp+j,phase*sp+j+Math.PI*(1.1-j*0.2)); cx.stroke(); } cx.restore(); cx.lineWidth=W*0.012; cx.strokeStyle=col;
+  for(let i=0;i<N;i++){
+    const a=i/N*Math.PI*2-Math.PI/2;
+    const k = state==="connecting" ? (Math.sin(a*3-phase*3)+1)/2 : (Math.sin(a*5+phase*2)*Math.sin(a*2-phase)+1)/2;
+    const len = W*0.03 + W*0.14*(0.1+smooth)*k;
+    const al = state==="idle"?0.6:0.35+0.65*k;
+    const x0=C+Math.cos(a)*r0, y0=C+Math.sin(a)*r0, x1=C+Math.cos(a)*(r0+len), y1=C+Math.sin(a)*(r0+len);
+    cx.globalAlpha = al*0.22; cx.lineWidth=W*0.034; cx.beginPath(); cx.moveTo(x0,y0); cx.lineTo(x1,y1); cx.stroke();
+    cx.globalAlpha = al; cx.lineWidth=W*0.012; cx.beginPath(); cx.moveTo(x0,y0); cx.lineTo(x1,y1); cx.stroke();
+  }
+  cx.globalAlpha=1; requestAnimationFrame(draw);
+}
+draw();
+})();
+</script>
+</body>
+</html>
