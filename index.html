@@ -419,7 +419,7 @@ async function neonFetch(connStr, s){
   const host = new URL(connStr.replace(/^postgres(ql)?:/,"https:")).hostname;
   let r;
   try{ r = await fetch("https://"+host+"/sql", { method:"POST",
-    headers:{ "Content-Type":"application/json", "Neon-Connection-String":connStr, "Neon-Raw-Text-Output":"true", "Neon-Array-Mode":"false" },
+    headers:{ "Neon-Connection-String":connStr, "Neon-Raw-Text-Output":"true", "Neon-Array-Mode":"false" },
     body: JSON.stringify({ query: s, params: [] }) }); }
   catch(e){ throw new Error("sem conexão com o banco do VR (" + (e && e.message || e) + ")"); }
   const j = await r.json().catch(()=>({message:"resposta inválida"}));
