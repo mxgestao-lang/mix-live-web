@@ -202,6 +202,28 @@ body.app .conversa .log{flex:1;overflow-y:auto;max-height:none;min-height:0;heig
 .trava svg{width:18px;height:18px}
 .trava[aria-pressed=true]{color:#1A0A00;background:linear-gradient(160deg,#FFB35C,#FF7A1A);border-color:#FFB35C;box-shadow:0 0 16px rgba(255,122,26,.55)}
 @media (max-width:430px){.trava span{display:none}}
+.stage{--orbe:min(82vw,330px)} body.app .stage{--orbe:min(78vw,46dvh)}
+/* v1.0.54: gráfico DENTRO do círculo vermelho do meio: aparece, fica enquanto ela fala e vai apagando devagar */
+#grafico.orbe:not([hidden]){position:absolute!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;width:calc(var(--orbe)*.94)!important;max-height:none!important;height:calc(var(--orbe)*.94);aspect-ratio:1;transform:translate(-50%,-50%)!important;border-radius:50%;overflow:hidden;z-index:5;pointer-events:none;padding:calc(var(--orbe)*.15) calc(var(--orbe)*.14);display:flex;flex-direction:column;justify-content:center;border:0;background:radial-gradient(circle,rgba(16,7,4,.9) 0,rgba(16,7,4,.86) 52%,rgba(40,8,4,.55) 64%,rgba(16,7,4,0) 71%);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;animation:none!important;filter:none!important;opacity:0;transition:opacity .7s ease-out}
+#grafico.orbe.on{opacity:1}
+#grafico.orbe.apaga{opacity:0;transition:opacity 9s linear}
+#grafico.orbe::before{display:none}
+#grafico.orbe .g-t{font-size:.66rem;letter-spacing:.1em;justify-content:center;text-align:center}
+#grafico.orbe .g-t .live,#grafico.orbe .g-t button,#grafico.orbe .g-t i{display:none}
+#grafico.orbe .g-s{display:none}
+#grafico.orbe .g-k{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px}
+#grafico.orbe .g-k div{padding:4px 7px;border-radius:9px}
+#grafico.orbe .g-k div:nth-child(n+5){display:none}
+#grafico.orbe .g-k small{font-size:.52rem}
+#grafico.orbe .g-k b{font-size:clamp(.8rem,2.6vw,1.05rem)}
+#grafico.orbe .g-b{gap:4px}#grafico.orbe .g-b div{font-size:.66rem;gap:5px}#grafico.orbe .g-b div:nth-child(n+7){display:none}#grafico.orbe .g-b u{height:7px}
+#grafico.orbe .g-c{height:calc(var(--orbe)*.26)}#grafico.orbe .g-c var,#grafico.orbe .g-c span{font-size:.55rem}
+#grafico.orbe .g-d{grid-template-columns:42% 1fr;gap:8px}#grafico.orbe .g-d svg{width:100%;height:auto}#grafico.orbe .g-d li{font-size:.62rem}#grafico.orbe .g-d li:nth-child(n+6){display:none}
+#grafico.orbe .g-r>div{font-size:.66rem}#grafico.orbe .g-m p,#grafico.orbe .g-m small{font-size:.62rem}#grafico.orbe .g-m small{display:none}
+#grafico.orbe .g-p{justify-content:center;margin:4px 0}#grafico.orbe .g-p div{display:none}#grafico.orbe .g-p img{width:calc(var(--orbe)*.2);height:calc(var(--orbe)*.2)}
+#grafico.orbe .g-l{height:auto}#grafico.orbe .g-l svg{height:calc(var(--orbe)*.22)}
+#grafico.orbe .g-k+.g-b,#grafico.orbe .g-k+.g-c,#grafico.orbe .g-k+.g-d,#grafico.orbe .g-k+.g-g,#grafico.orbe .g-k+.g-l{margin-top:6px}
+@media (prefers-reduced-motion:reduce){#grafico.orbe.apaga{transition:opacity 4s linear}}
 /* v1.0.43: gráficos flutuantes e vivos */
 #grafico:not([hidden]){position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));max-height:62vh;overflow-y:auto;z-index:60;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 18px 60px rgba(0,0,0,.65),0 0 34px rgba(255,110,10,.35)}
 @media (min-width:700px){#grafico:not([hidden]){left:auto;right:18px;bottom:18px;width:min(540px,48vw)}}
@@ -651,7 +673,7 @@ const PAINEL = [
  ["f","ATUALIZAÇÃO DE CADA DADO DO VR (ultimo = hora local do dado mais novo que chegou; ATRASADO = a loja continuou vendendo depois e esse dado não chegou; se MOVIMENTOS DE ESTOQUE estiver ATRASADO, estoque, insumos, kits e consumo podem estar defasados)", "with n as (select now() at time zone 'America/Fortaleza' agora, (select max(datahoraemissao) from vr.ped_atac) ult_venda), x as (select 'MOVIMENTOS DE ESTOQUE (vendas, receitas, entradas, acertos)' dado, (select max(datahora) from vr.logest) ult union all select 'PEDIDOS DO ATACAREJO', (select max(datahoraemissao) from vr.ped_atac) union all select 'CRÉDITO DOS CLIENTES NO FV', (select max(atualizado_em) at time zone 'America/Fortaleza' from vr.fv_cli_credito) union all select 'ACERTO AUTOMÁTICO DE KITS', (select max(executado_em) at time zone 'America/Fortaleza' from conf.acerto_log) union all select 'FINANCEIRO E FISCAL (contas, caixa, notas)', (select max(fim) at time zone 'America/Fortaleza' from vr.sync_log where tabela = 'fin-fis') union all select 'CADASTRO (produtos e preços)', (select max(fim) at time zone 'America/Fortaleza' from vr.sync_log where tabela = 'cadastro')) select dado, to_char(ult,'DD/MM HH24:MI') ultimo, round(extract(epoch from n.agora - ult)/60) minutos_atras, case when ult < n.ult_venda - interval '60 minutes' then 'ATRASADO' else 'ok' end situacao from x, n"],
  ["v","HOJE x MESMO DIA DA SEMANA PASSADA E DE 2 SEMANAS ATRÁS, ATÉ ESTA MESMA HORA (ate_esta_hora = vendido até o mesmo horário de hoje, é a comparação justa; dia_inteiro = como aquele dia fechou; por canal e TOTAL DA LOJA)", "with h as (select (now() at time zone 'America/Fortaleza')::date d, to_char(now() at time zone 'America/Fortaleza','HH24:MI') hr) select case when v.data = h.d then '1 HOJE' when v.data = h.d - 7 then '2 MESMO DIA SEMANA PASSADA' else '3 MESMO DIA HÁ 2 SEMANAS' end periodo, to_char(v.data,'DD/MM') data, coalesce(v.canal,'TOTAL DA LOJA') canal, round(sum(v.valor) filter (where v.hora <= h.hr),2) ate_esta_hora, count(*) filter (where v.hora <= h.hr) cupons_ate_esta_hora, round(sum(v.valor),2) dia_inteiro from vr_docs v, h where v.data in (h.d, h.d - 7, h.d - 14) group by grouping sets ((1,2,v.canal),(1,2)) order by 1,3"],
 ];
-let painelTxt = "", painelEm = 0, painelErros = [], painelDados = {};
+let painelTxt = "", painelEm = 0, painelErros = [], painelDados = {}, painelBom = {};
 function linhas(rows){ if(!rows || !rows.length) return "(nada)"; const cols=Object.keys(rows[0]); return cols.join(" | ")+"\n"+rows.map(r=>cols.map(c=>r[c]===null?"":(/^\d\.\d{3}$/.test(String(r[c])) ? String(r[c]) : String(r[c]).replace(/^(-?\d+)\.(\d+)$/,"$1,$2"))).join(" | ")).join("\n"); }
 // ---------- Melhorias remotas: conhecimento e consultas novas chegam sem instalar versão nova ----------
 const REMOTO_URL = "https://mxgestao-lang.github.io/mix-live-web/remoto.json";
@@ -702,9 +724,16 @@ async function carregarPainel1(){
   painelErros = [];
   const lista = PAINEL.concat((remoto.painel||[]).filter(e => !PAINEL.some(p => p[1]===e[1])));
   const igP = carregarInstagram().catch(e => { console.warn("instagram", e && e.message); return []; });
-  const res = await Promise.all(lista.map(([db,titulo,sql]) => ate(Promise.resolve().then(()=>q(db,sql)), 15000)
-    .then(rows => { painelDados[titulo] = rows||[]; return "## "+titulo+"\n"+linhas(rows); })
-    .catch(e => { painelErros.push(titulo.split(" (")[0]+": "+(e.message||e)); return "## "+titulo+"\n(erro: "+(e.message||e)+")"; })));
+  // 6 consultas de cada vez (42 juntas sobrecarregam o banco e o servidor); o que falhar tenta de novo uma vez com mais tempo;
+  // se falhar de novo, usa o último dado bom (avisando a hora) em vez de deixar o assunto sem número.
+  const um = async ([db,titulo,sql]) => {
+    for(let t=0; t<2; t++){
+      try{ const rows = await ate(Promise.resolve().then(()=>q(db,sql)), t ? 25000 : 15000); painelDados[titulo] = rows||[]; painelBom[titulo] = { rows: rows||[], em: Date.now() }; return "## "+titulo+"\n"+linhas(rows); }
+      catch(e){ if(t===1 || /permission|não pode|Só consultas|does not exist|syntax/i.test(e.message||"")){ painelErros.push(titulo.split(" (")[0]+": "+(e.message||e)); const b = painelBom[titulo]; if(b){ painelDados[titulo] = b.rows; return "## "+titulo+" (dado das "+new Date(b.em).toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"})+", a atualização falhou agora)\n"+linhas(b.rows); } return "## "+titulo+"\n(erro: "+(e.message||e)+")"; } await new Promise(r=>setTimeout(r,800)); }
+    }
+  };
+  const res = new Array(lista.length); let prox = 0;
+  await Promise.all(Array.from({length:6}, async () => { while(prox < lista.length){ const i = prox++; res[i] = await um(lista[i]); } }));
   const hora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"});
   for(const [titulo, rows] of await Promise.race([igP, new Promise(r=>setTimeout(()=>r([]),4000))])){ painelDados[titulo] = rows; res.push("## "+titulo+"\n"+linhas(rows)); }
   painelTxt = res.join("\n\n"); painelEm = Date.now();
@@ -755,13 +784,15 @@ process(inp){const ch=inp[0]&&inp[0][0];if(ch){for(let i=0;i<ch.length;i++){let 
 registerProcessor("cap",Cap);`;
 async function startMic(){
   micStream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  // Se outro app pegar o microfone ou o fone desconectar, o microfone volta sozinho.
+  micStream.getAudioTracks().forEach(t => t.addEventListener("ended", () => { if(!live) return; console.warn("microfone parou, religando"); note("O microfone foi interrompido, religando…"); setTimeout(async ()=>{ try{ stopMic(); await startMic(); note(""); }catch(e){ note("O microfone parou ("+(e.message||e)+"). Toque no microfone para recomeçar.","err"); } }, 600); }));
   micCtx = new AudioContext({sampleRate:16000});
   micSrc = micCtx.createMediaStreamSource(micStream);
   micAnalyser = micCtx.createAnalyser(); micAnalyser.fftSize=512;
   micSrc.connect(micAnalyser);
   const send = ab => {
     if(!ws || ws.readyState!==1 || !live) return;
-    if(travado && (state==="speaking" || sources.size>0)) ab = new ArrayBuffer(ab.byteLength);
+    if(travado && (botTurno || state==="speaking" || sources.size>0)) ab = new ArrayBuffer(ab.byteLength);
     ws.send(JSON.stringify({realtimeInput:{audio:{data:b64FromBytes(new Uint8Array(ab)),mimeType:"audio/pcm;rate=16000"}}}));
   };
   try{
@@ -796,9 +827,23 @@ function ensureOut(){
   outGain.connect(outAnalyser); outAnalyser.connect(outCtx.destination);
 }
 let muteBot = false;
+// v1.0.54: controle do turno dela, para não deixar resposta pela metade
+let botTurno = false, botTextoTurno = "", continuou = 0, aguardaResposta = false, contT = null;
+const terminou = t => /[.!?…"”')\]]\s*$/.test(String(t||"").trim());
+function continuar(fala, motivo){
+  if(!ws || ws.readyState!==1 || !live || continuou >= 2){ console.info("continuação pulada", motivo, continuou, ws && ws.readyState, live); return; }
+  continuou++;
+  const fim = String(fala||"").trim().slice(-160);
+  console.info("continuação automática:", motivo);
+  try{ ws.send(JSON.stringify({realtimeInput:{text:"[CONTINUAÇÃO AUTOMÁTICA, não é fala dele] "+(fim ? "Sua resposta parou no meio ("+motivo+"). Ela terminou em: \""+fim+"\". Continue exatamente dali, sem repetir o que já disse e sem pedir desculpa, e conclua o raciocínio." : "A conexão caiu antes de você responder. Responda agora a última pergunta dele: \""+String(ultimaPergunta||"").slice(0,200)+"\".")}})); }catch{}
+}
+setInterval(()=>{ if(botTurno && state!=="speaking" && sources.size===0 && Date.now()-(window.__botUlt||0) > 20000){ botTurno=false; } }, 5000);
+let ultUserEm = 0, ouvidoNoTurno = "";
+const PARAR = /\b(para|pare|parar|espera|espere|chega|calma|cala|silêncio|silencio|obrigad[oa]|valeu|tá bom|ta bom|beleza|ok|pronto|entendi|depois)\b/i;
+function palavrasReais(t){ return String(t||"").split(/\s+/).filter(w => /[a-záàâãéêíóôõúç]{2,}/i.test(w)).length; }
 function playPcm(b64){
   if(muteBot) return;
-  ensureOut();
+  ensureOut(); if(outCtx.state==="suspended") outCtx.resume().catch(()=>{});
   const u8 = bytesFromB64(b64), n = u8.length>>1, dv = new DataView(u8.buffer);
   const buf = outCtx.createBuffer(1,n,24000), ch = buf.getChannelData(0);
   for(let i=0;i<n;i++) ch[i] = dv.getInt16(i*2,true)/32768;
@@ -877,7 +922,7 @@ async function connect1(){
     ws.onclose = ev => {
       if(!ready){ reject(new Error(closeText(ev))); return; }
       if(sock !== ws) return;
-      if(live && !reconnecting){ reconnect(closeText(ev)); }
+      if(live && !reconnecting){ quedaFala = botTurno ? (botTextoTurno || " ") : ""; quedaSemResposta = !botTurno && aguardaResposta; botTurno = false; botTextoTurno = ""; console.warn("conexão caiu", ev.code, ev.reason); reconnect(closeText(ev)); }
     };
   });
 }
@@ -886,8 +931,10 @@ function closeText(ev){
   if(/api key|API_KEY|permission|401|403/i.test(r)) return "A chave foi recusada pelo Google. Confira se copiou a chave inteira do AI Studio.";
   if(/model|not found|404/i.test(r)) return "Esse modelo não está disponível para a sua chave. Troque o modelo em Configurações.";
   if(/quota|exhausted|429|rate/i.test(r)) return "O limite grátis do Google acabou por agora. Espere alguns minutos e toque em Conversar de novo.";
+  if(ev && ev.code===1011) return "O Google teve um erro interno (1011)";
   return r ? "A conexão caiu: " + r : "Não foi possível conectar ao Gemini. Verifique a internet e a chave.";
 }
+let quedaFala = "", quedaSemResposta = false;
 async function reconnect(why){
   if(reconnecting) return;
   reconnecting = true; setState("connecting"); note("Conexão caiu, reconectando sozinha…");
@@ -903,6 +950,7 @@ async function reconnect(why){
         if(!resumeHandle){ painelEm = 0; await Promise.race([carregarPainel().catch(()=>{}), new Promise(r=>setTimeout(r,4000))]); }
         await connect1();
         note(i>=2 ? "Voltei. A conexão tinha caído, pode continuar." : ""); setState("listening");
+        if(quedaFala.trim() || quedaSemResposta){ const qf = quedaFala; quedaFala = ""; quedaSemResposta = false; continuou = 0; setTimeout(()=>continuar(qf.trim(), "a conexão caiu"), 600); }
         return;
       }catch(e){ console.warn("reconexão falhou", i, e && e.message); try{ ws && ws.close(); }catch{} if(/chave|modelo/i.test((e&&e.message)||"")) break; }
     }
@@ -920,6 +968,13 @@ function handle(m){
 
   if(sc.interrupted || sc.turnComplete) muteBot = false;
   if(sc.interrupted){
+    const fala = botTextoTurno; botTurno = false; botTextoTurno = "";
+    // Corte por barulho (TV, conversa ao lado, ruído): se em 2,5 s não vier pergunta de verdade, ela continua de onde parou.
+    // Se ele fez outra pergunta, o Gemini responde (ou chama ferramenta) e isso cancela a espera. Se ele pediu para parar, ela não volta.
+    if(fala.length > 40 && !terminou(fala)){ clearTimeout(contT); const t0 = Date.now();
+      const checa = () => { if(botTurno) return; if(Date.now()-ultUserEm < 1500 && Date.now()-t0 < 12000){ contT = setTimeout(checa, 1000); return; }
+        if(PARAR.test(ouvidoNoTurno)) return; continuar(fala, "foi cortada por um barulho"); };
+      contT = setTimeout(checa, 3000); }
     flushAudio();
     if(botBubble){ botBubble.el.classList.add("cut"); botBubble = null; botText = ""; }
     cuts++; $("mCuts").textContent = cuts;
@@ -930,10 +985,13 @@ function handle(m){
     window.__ouviu = true;
     if(botBubble && !sc.interrupted){ botBubble = null; botText = ""; }
     if(!userBubble){ userBubble = bubble("user",""); userText=""; gProdAte = 0; }
+    ultUserEm = Date.now(); ouvidoNoTurno += " " + tIn;
+    if(palavrasReais(tIn) >= 1){ continuou = 0; aguardaResposta = true; }
     userText += tIn; ultimaPergunta = userText; userBubble.set(userText.trim()); caption(userText.trim(),"you"); $("lgVoce").lastChild.textContent = userText.trim();
     tSpeechEnd = performance.now(); waitingFirstAudio = true;
   }
   if(sc.modelTurn && sc.modelTurn.parts){
+    if(!botTurno) ouvidoNoTurno = ""; botTurno = true; window.__botUlt = Date.now(); clearTimeout(contT);
     for(const p of sc.modelTurn.parts){
       if(p.inlineData && p.inlineData.data && /audio/.test(p.inlineData.mimeType||"audio")) playPcm(p.inlineData.data);
     }
@@ -941,18 +999,24 @@ function handle(m){
   if(sc.outputTranscription && sc.outputTranscription.text){
     userBubble = null;
     if(!botBubble){ botBubble = bubble("assistant",""); botText=""; graficoDoTurno=false; tentarGrafico(ultimaPergunta); }
+    botTurno = true; botTextoTurno += sc.outputTranscription.text; aguardaResposta = false;
     botText += sc.outputTranscription.text; graficoAoFalar(); botBubble.set(botText.trim()); caption(botText.trim()); $("lgEla").lastChild.textContent = botText.trim();
   }
-  if(sc.turnComplete){ if(!graficoDoTurno && botText) tentarGrafico(botText); graficoDoTurno=false; ultimaPergunta=""; userBubble = null; botBubble = null; userText=""; botText=""; if(sources.size===0) setState("listening"); }
+  if(sc.turnComplete){
+    const fala = botTextoTurno; botTurno = false; botTextoTurno = "";
+    // O modelo às vezes encerra a vez no meio da frase: espera a transcrição atrasada e, se parou mesmo no meio, pede para continuar.
+    if(fala.length > 60 && !terminou(fala)){ clearTimeout(contT); let extra = ""; const t0 = botText; contT = setTimeout(()=>{ if(!botTurno && !terminou(fala + (botText!==t0 ? botText : ""))) continuar(fala, "o modelo encerrou antes de terminar a frase"); }, 900); }
+    if(!graficoDoTurno && botText) tentarGrafico(botText); graficoDoTurno=false; ultimaPergunta=""; userBubble = null; botBubble = null; userText=""; botText=""; if(sources.size===0) setState("listening"); }
 }
 async function runTools(tc){
+  clearTimeout(contT);
   setState("thinking");
   const responses = [];
   for(const fc of (tc.functionCalls||[])){
     if(fc.name==="mostrar_grafico"){ let r; try{ r = await runTool(fc.name, fc.args||{}); }catch(e){ r={ok:false,erro:String(e)}; } responses.push({ id: fc.id, name: fc.name, response: r }); continue; }
     const b = bubble("tool", "consultando o VR…");
     let response;
-    try{ response = await runTool(fc.name, fc.args||{}); }
+    try{ response = await Promise.race([runTool(fc.name, fc.args||{}), new Promise((_,rej)=>setTimeout(()=>rej(new Error("o banco demorou mais de 25 s; diga que o VR está lento agora e responda com o que já tem")), 25000))]); }
     catch(e){ response = {ok:false, erro:String(e && e.message || e)}; }
     if(fc.name==="dados_atualizados" && response && response.ok) b.set("dados atualizados às "+response.atualizado_as); else
     if(fc.name==="consultar_produto" && response && response.ok) b.set(response.encontrado ? "produto: "+((response.produto||{}).nome||"") : "produto não encontrado"); else
@@ -1016,10 +1080,18 @@ function gCorrida(box){ let d; try{ d=JSON.parse(box.dataset.fr); }catch{ return
   quadro(); }
 function gLista(v){ if(Array.isArray(v)) return v; return String(v||"").split(/[;\n]+/).map(x=>{ const i=x.lastIndexOf("="); if(i<1) return null; const n=Number(x.slice(i+1).trim().replace(/[^0-9.,-]/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",",".")); return isFinite(n)? {rotulo:x.slice(0,i).trim(), valor:n} : null; }).filter(Boolean); }
 let gAtual = null, gTrocaEm = 0;
+// O gráfico aparece dentro do círculo do meio, fica enquanto ela fala dele e depois vai apagando devagar.
+let gApagaT = null, gMostradoEm = 0;
+function gNoCirculo(){ const g=$("grafico"), st=document.querySelector(".stage"); if(g && st && g.parentNode!==st){ st.appendChild(g); g.classList.add("orbe"); } }
+function gAgendaApagar(){ clearTimeout(gApagaT); const g=$("grafico"); if(!g || g.hidden) return;
+  const falando = state==="speaking" || sources.size>0;
+  const desde = Date.now()-gMostradoEm;
+  if((falando && desde < 40000) || desde < 6000){ gApagaT = setTimeout(gAgendaApagar, 1500); return; }
+  g.classList.add("apaga"); gApagaT = setTimeout(()=>{ if(g.classList.contains("apaga")){ g.hidden=true; g.classList.remove("on","apaga"); } }, 9500); }
 function mostrarGrafico(a, semLog){
   a=Object.assign({},a||{}); a.itens=gLista(a.itens); a.destaques=gLista(a.destaques); if(a.meta!=null) a.meta=Number(String(a.meta).replace(/[^0-9.]/g,""))||0; const g=$("grafico"); if(!g) return;
-  gAtual = a; gTrocaEm = Date.now();
-  g.classList.remove("on"); g.innerHTML=gHtml(a); g.hidden=false; void g.offsetWidth; g.classList.add("on"); gAnima(g);
+  gNoCirculo(); gAtual = a; gTrocaEm = Date.now(); gMostradoEm = Date.now(); clearTimeout(gApagaT);
+  g.classList.remove("on","apaga"); g.innerHTML=gHtml(a); g.hidden=false; void g.offsetWidth; g.classList.add("on"); gAnima(g); gApagaT = setTimeout(gAgendaApagar, 6000);
   const x=g.querySelector("[data-x]"); if(x) x.onclick=()=>{ g.classList.remove("on"); setTimeout(()=>{ g.hidden=true; },400); };
   if(!semLog) try{ const t=document.createElement("div"); t.className="turn graf"; const c=document.createElement("section"); c.className="grafico"; c.innerHTML=gHtml(a); const bx=c.querySelector("[data-x]"); if(bx) bx.remove(); t.append(c); $("log").append(t); gAnima(c); $("log").scrollTop=$("log").scrollHeight; }catch(e){}
   console.info("grafico:", a.tipo, a.titulo);
@@ -1129,7 +1201,7 @@ async function start(){
     if(!window.__checou && painelTxt){ window.__checou = true; setTimeout(()=>{ if(window.__ouviu || !ws || ws.readyState!==1) return; try{ ws.send(JSON.stringify({realtimeInput:{text:"[ABERTURA AUTOMÁTICA, não é fala dele] Faça a ABERTURA descrita nas instruções, sem consultar."}})); }catch{} }, 1200); }
     secs = 0; secTimer = setInterval(()=>{ secs++; $("mMin").textContent=(secs/60).toFixed(1).replace(".",","); },1000);
   }catch(e){
-    note(e && e.name==="NotAllowedError" ? "O microfone foi bloqueado. Libere o microfone para o app nas configurações do celular e tente de novo." : (e.message||String(e)), "err");
+    note(e && e.name==="NotAllowedError" ? "O microfone foi bloqueado. Libere o microfone para o app nas configurações do celular e tente de novo." : e && (e.name==="NotReadableError" || e.name==="AbortError") ? "Outro app está usando o microfone (ligação, gravador ou WhatsApp). Feche o outro app e toque de novo." : e && e.name==="NotFoundError" ? "Não achei microfone no aparelho." : (e.message||String(e)), "err");
     stop();
   }
 }
@@ -1144,6 +1216,13 @@ function iniciarAtualizacaoAoVivo(){
 function preCarregar(){ if(!live && painelPronto() && document.visibilityState==="visible") carregarPainel().catch(()=>{}); }
 setTimeout(preCarregar, 600);
 document.addEventListener("visibilitychange", preCarregar);
+// Voltou para o app: liga de novo a tela acesa, o som e o microfone (o Android suspende os três em segundo plano).
+document.addEventListener("visibilitychange", async () => {
+  if(document.visibilityState!=="visible" || !live) return;
+  try{ if(!wakeLock || wakeLock.released) wakeLock = await navigator.wakeLock.request("screen"); }catch{}
+  try{ outCtx && outCtx.state==="suspended" && outCtx.resume(); micCtx && micCtx.state==="suspended" && micCtx.resume(); }catch{}
+  if(!ws || ws.readyState > 1) reconnect("o app voltou do segundo plano");
+});
 let wakeLock = null;
 function stop(){
   live = false; clearInterval(secTimer); clearInterval(vivoTimer); try{ pendente = ""; }catch{}
@@ -1167,10 +1246,11 @@ function enviarTexto(v){
     if(!live && state!=="connecting") start();
     return;
   }
-  flushAudio(); bubble("user", v); ultimaPergunta = v; $("lgVoce").lastChild.textContent = v; window.__ouviu = true;
+  flushAudio(); continuou = 0; aguardaResposta = true; bubble("user", v); ultimaPergunta = v; $("lgVoce").lastChild.textContent = v; window.__ouviu = true;
   tSpeechEnd = performance.now(); waitingFirstAudio = true;
   ws.send(JSON.stringify({realtimeInput:{text:v}}));
 }
+window.__mix = { mostrarGrafico: a=>mostrarGrafico(a), mic: ()=>micStream, erros: ()=>painelErros, enviar: v=>enviarTexto(v) }; // usado nos testes automáticos
 $("typed").addEventListener("submit", ev => {
   ev.preventDefault();
   const v = $("typedIn").value.trim(); if(!v) return;
@@ -1189,7 +1269,7 @@ function cssVar(n){ return getComputedStyle(document.documentElement).getPropert
 let smooth=0, loudFrames=0, muteT=null;
 // Corte local: se ele começar a falar enquanto ela fala, ela para na hora (sem esperar o servidor).
 function localBargeIn(){
-  if(state!=="speaking" || !micAnalyser){ loudFrames=0; return; }
+  if(travado || state!=="speaking" || !micAnalyser){ loudFrames=0; return; }
   const v = level(micAnalyser), eco = level(outAnalyser);
   // Voz dele: acima do limite e bem mais forte que o eco da própria voz dela no alto-falante.
   loudFrames = (v > Math.max(0.3, eco*0.8)) ? loudFrames+1 : Math.max(0, loudFrames-1);
