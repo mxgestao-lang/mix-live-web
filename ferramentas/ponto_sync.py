@@ -1,7 +1,7 @@
 # Lê o ponto no Secullum (integração externa) e grava no Neon (schema rh).
 # SÓ LEITURA no Secullum: usa apenas GET e as rotas de cálculo (Calcular), que não alteram nada.
 # Não imprime dados no log (o repositório é público). Não guarda CPF, PIS nem dados pessoais.
-import json, os, re, sys, urllib.request, urllib.parse, datetime as dt
+import json, os, re, sys, urllib.request, urllib.parse, urllib.error, datetime as dt
 import psycopg
 
 cfg = json.loads(os.environ["PONTO_CFG"])
@@ -45,6 +45,9 @@ try:
     banco = next((b for b in bancos if str(achar(b, "id")) == str(cfg.get("banco", ""))), bancos[0])
     H = {"Authorization": "Bearer " + tok, "secullumidbancoselecionado": str(achar(banco, "id"))}
     log("login", True, "%d banco(s)" % len(bancos))
+except urllib.error.HTTPError as e:
+    corpo = e.read().decode("utf-8", "replace")[:200]
+    log("login", False, "HTTP %s %s" % (e.code, corpo)); sys.exit(1)
 except Exception as e:
     log("login", False, type(e).__name__ + ": " + str(e)[:200]); sys.exit(1)
 
