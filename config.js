@@ -1,7 +1,7 @@
 /* Mix Live web: as chaves ficam cifradas (AES-256-GCM) e só abrem com a senha. */
 (function(){
-var B={"s":"CV07ldiFasPxY31eyyn7Eg==","i":"WGLbMLtxncQ64EBd","c":"XZu5MPIKVkubddC2BhkkvjZC5EPUOXSJY2+vYmA502K6eF9LSzhZEp6h72boIXASXBB3+eJuChxJEZIp5sQ2kNkelK5YT48eNmJBoxR1prfuKr/LpLsDhbWNAbqU7Eh2xy2aZg9ZAxlgVFZ3FFFusBxM0bpTnDEMJRF97FBChbGvV/wwP1fqxg6r8OyBmcwL8ws7H5iDuDZIWmNvSP2Z+DW8j/iFqXhoBTEYB3wmZR1/8yLa3W80bhVcWtjRCcAUmP5btYp2GbdqMw2ysfPPPCd5Cvx7yB8Svr8OIX61V3b4OKUDjSVUoVO6+MfQnO50D4GNCB5Ro6IWtIO1Y99FxOJmM+RXXDL6gVUY3FR9uAXaYrhoawQelovBosxvjuGg90ppiTM29sWcrR1OaUfGSX41JjYXP3QWEDWNpEpVBspMVl210Pe/BceVk/ubpNGNbnhZLz5q8+ez759iQIAurJoovKbLTVKnObzfdwiokDZE9e+r3LtbMX9+DKktIK+ZBygtskhvePdBl/ye9Wg9it3XYx7cy0YUh6sPmz0ZIZJCW2/PTzJGOKoH","n":310000};
-try{var c=localStorage.getItem("mixCfgWeb");if(c){window.MIX_CONFIG=JSON.parse(c);return;}}catch(e){}
+var B={"s":"B7qWdIkfADyeHFDs7Gra+Q==","i":"lFIR4yXgucFj1rx0","c":"T+6boqRRkc31Ri3vMpbxyguxlxZP/IPHsM80L7ldSVii8GeO0SSrwossx5INv+EwcmC71oJDcfJdChvvw2YZFSGLRMUdyYe8w+SZ8Et2geZ14nhRcb/ewAY1Sf9HewktytNFWRTfOqjaBfujV3xTDJLkPjzxuM+HqvlW/fXZ/MrPN0GvyiDU0l13I/hS/7XSwMsg0/q2mNuwQSz5JULgfCX8ldvyum5skKpJWPTvKRzZdDAFQzAJFdFYdSh1W+kqSJj4ROKoCrge1AogIzatFciUKi/qzbIWNMknKY3aCO7mKkR3dSGsC5q62XtL9QYakLKo0h2xiwWvi2dT2Zl2iUh80jhdfCj1rRszeCW0krf0f1BWiPT0LmW8ZQsXjkORF70jJDMAzGb1gz/zlzizzPBO0cu07nwVgppird5uop6IGL+wzqthNIUR8jRbJmMoOr/7LASHF+Q1gk9f30jbEm4xMRs8M6AlOsS6XKpI9MAciMgCg7KdQVWjt+CuTlndGkGKNRxHhEsxRMfdHCPUF0sqcjChXFiHdqAlNU51/kv2WHPsGWFZDcuui2sZAij18NgrI0afNOp1CF0JH7sTqaTPXDr6Cicvn7LWt7CZC6dVuQYDvqHX8+hfH1sQBc3N6Pjm","n":310000};
+var CK="mixCfgWeb:"+B.c.slice(0,16);try{var c=localStorage.getItem(CK);if(c){window.MIX_CONFIG=JSON.parse(c);return;}}catch(e){}
 window.MIX_CONFIG={};window.MIX_TRANCADO=true;
 function b(x){return Uint8Array.from(atob(x),function(ch){return ch.charCodeAt(0);});}
 async function abrir(senha){var k=await crypto.subtle.importKey("raw",new TextEncoder().encode(senha),"PBKDF2",false,["deriveKey"]);
@@ -12,7 +12,7 @@ d.innerHTML='<form style="max-width:340px;width:100%;display:flex;flex-direction
 d.style.cssText="position:fixed;inset:0;z-index:99999;background:#06080B;display:flex;align-items:center;justify-content:center;padding:24px";
 document.body.appendChild(d);var f=d.querySelector("form"),m=d.querySelector("#trancaMsg"),i=d.querySelector("#trancaSenha");
 f.addEventListener("submit",function(ev){ev.preventDefault();m.style.color="#cbb8a6";m.textContent="Abrindo…";
-abrir(i.value.trim().toLowerCase()).then(function(t){try{localStorage.setItem("mixCfgWeb",t);}catch(e){}location.reload();})
+abrir(i.value.trim().toLowerCase()).then(function(t){try{localStorage.setItem(CK,t);localStorage.removeItem("mixCfgWeb");}catch(e){}location.reload();})
 .catch(function(){m.style.color="#ff8f7a";m.textContent="Senha errada. Confira e tente de novo.";});});i.focus();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",tela);else tela();
 })();
