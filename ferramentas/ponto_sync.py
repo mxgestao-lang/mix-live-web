@@ -39,15 +39,18 @@ def log(etapa, ok, msg=""):
     db.execute("insert into rh.ponto_carga (etapa, ok, msg) values (%s,%s,%s)", (etapa, ok, str(msg)[:500]))
     print(etapa, "ok" if ok else "ERRO")
 
+EMAIL = str(cfg.get("email", "")).strip().lower(); SENHA = str(cfg.get("senha", "")).strip()
+# diagnóstico sem expor a senha: só tipo e tamanho
+DIAG = "email=%s*** tipo_senha=%s tam_senha=%d" % (EMAIL[:3], type(cfg.get("senha")).__name__, len(SENHA))
 try:
-    tok = req(AUT + "/Token", "POST", {"grant_type": "password", "username": cfg["email"], "password": cfg["senha"], "client_id": "3"}, form=True)["access_token"]
+    tok = req(AUT + "/Token", "POST", {"grant_type": "password", "username": EMAIL, "password": SENHA, "client_id": "3"}, form=True)["access_token"]
     bancos = req(AUT + "/ContasSecullumExterno/ListarBancos/", cab={"Authorization": "Bearer " + tok})
     banco = next((b for b in bancos if str(achar(b, "id")) == str(cfg.get("banco", ""))), bancos[0])
     H = {"Authorization": "Bearer " + tok, "secullumidbancoselecionado": str(achar(banco, "id"))}
     log("login", True, "%d banco(s)" % len(bancos))
 except urllib.error.HTTPError as e:
     corpo = e.read().decode("utf-8", "replace")[:200]
-    log("login", False, "HTTP %s %s" % (e.code, corpo)); sys.exit(1)
+    log("login", False, "HTTP %s %s | %s" % (e.code, corpo, DIAG)); sys.exit(1)
 except Exception as e:
     log("login", False, type(e).__name__ + ": " + str(e)[:200]); sys.exit(1)
 
