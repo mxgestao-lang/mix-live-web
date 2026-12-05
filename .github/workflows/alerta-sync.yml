@@ -33,6 +33,7 @@ jobs:
         run: |
           set -u
           mkdir -p estado && touch estado/.ok
+          if [ -z "$CFG" ]; then echo "sem configuracao ainda"; exit 0; fi
           V=$(jq -r .v <<<"$CFG"); F=$(jq -r .f <<<"$CFG"); TOPIC=$(jq -r .topic <<<"$CFG")
           echo "::add-mask::$TOPIC"
           avisa(){ curl -s -o /dev/null -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "https://ntfy.sh/$TOPIC"; }
