@@ -1,5 +1,5 @@
 {
-  "versao": "2026-12-05",
-  "texto": "Este bloco é atualizado à distância quando a MIX cria algo novo (tabelas, regras, sistemas). Por enquanto: os mapas das tabelas no painel mostram tudo que existe nos dois bancos; se aparecer tabela nova de outro sistema da MIX (Lara, FV, M5, conferência, compras), consulte as colunas dela em information_schema.columns antes de responder.",
-  "painel": []
+ "versao": "2026-12-05 00:35",
+ "texto": "Este bloco é atualizado à distância quando a MIX cria algo novo (tabelas, regras, sistemas). Por enquanto: os mapas das tabelas no painel mostram tudo que existe nos dois bancos; se aparecer tabela nova de outro sistema da MIX (Lara, FV, M5, conferência, compras), consulte as colunas dela em information_schema.columns antes de responder. Regra (teste de 05/12): 'atendimentos passados à equipe' = número da tabela public.atendimentos (painel LARA: ATENDIMENTOS PASSADOS À EQUIPE); as situações das conversas no painel LARA HOJE são outra contagem (conversas por situação). Se ele perguntar quantos atendimentos a Lara passou, use o número da tabela atendimentos e, se a contagem pelas conversas for diferente, diga as duas.",
+ "painel": []
 }
