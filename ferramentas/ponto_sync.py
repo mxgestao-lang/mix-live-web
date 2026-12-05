@@ -19,7 +19,11 @@ def req(url, metodo="GET", corpo=None, cab=None, form=False):
         else: dados = json.dumps(corpo).encode(); h["Content-Type"] = "application/json"
     assert metodo in ("GET", "POST")
     if metodo == "POST": assert url.startswith(AUT + "/Token") or url.startswith(API + "Calcular"), "POST só para login e cálculo"
-    r = urllib.request.urlopen(urllib.request.Request(url, data=dados, headers=h, method=metodo), timeout=60)
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, data=dados, headers=h, method=metodo), timeout=60)
+    except urllib.error.HTTPError as e:
+        corpo_err = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError("HTTP %s em %s: %s" % (e.code, url.split("?")[0].rsplit("/", 1)[-1], corpo_err)) from None
     t = r.read().decode("utf-8")
     return json.loads(t) if t.strip() else None
 
@@ -39,15 +43,22 @@ def log(etapa, ok, msg=""):
     db.execute("insert into rh.ponto_carga (etapa, ok, msg) values (%s,%s,%s)", (etapa, ok, str(msg)[:500]))
     print(etapa, "ok" if ok else "ERRO")
 
+def _gancho(tipo, valor, tb):
+    try: log("erro", False, "%s: %s" % (tipo.__name__, valor))
+    except Exception: pass
+    sys.__excepthook__(tipo, valor, tb)
+sys.excepthook = _gancho
+
 EMAIL = str(cfg.get("email", "")).strip().lower(); SENHA = str(cfg.get("senha", "")).strip()
 # diagnóstico sem expor a senha: só tipo e tamanho
 DIAG = "email=%s*** tipo_senha=%s tam_senha=%d" % (EMAIL[:3], type(cfg.get("senha")).__name__, len(SENHA))
 try:
     tok = req(AUT + "/Token", "POST", {"grant_type": "password", "username": EMAIL, "password": SENHA, "client_id": "3"}, form=True)["access_token"]
     bancos = req(AUT + "/ContasSecullumExterno/ListarBancos/", cab={"Authorization": "Bearer " + tok})
-    banco = next((b for b in bancos if str(achar(b, "id")) == str(cfg.get("banco", ""))), bancos[0])
+    ponto = [b for b in bancos if str(achar(b, "clienteId")) == "3"] or bancos
+    banco = next((b for b in ponto if str(achar(b, "id")) == str(cfg.get("banco", ""))), ponto[0])
     H = {"Authorization": "Bearer " + tok, "secullumidbancoselecionado": str(achar(banco, "id"))}
-    log("login", True, "%d banco(s)" % len(bancos))
+    log("login", True, "%d banco(s); clienteIds=%s; chaves=%s" % (len(bancos), [achar(b, "clienteId") for b in bancos], sorted(banco.keys()) if isinstance(banco, dict) else type(banco).__name__))
 except urllib.error.HTTPError as e:
     corpo = e.read().decode("utf-8", "replace")[:200]
     log("login", False, "HTTP %s %s | %s" % (e.code, corpo, DIAG)); sys.exit(1)
