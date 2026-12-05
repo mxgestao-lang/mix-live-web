@@ -194,6 +194,34 @@ body.app .conversa .log{flex:1;overflow-y:auto;max-height:none;min-height:0;heig
 .trava svg{width:18px;height:18px}
 .trava[aria-pressed=true]{color:#1A0A00;background:linear-gradient(160deg,#FFB35C,#FF7A1A);border-color:#FFB35C;box-shadow:0 0 16px rgba(255,122,26,.55)}
 @media (max-width:430px){.trava span{display:none}}
+/* v1.0.43: gráficos flutuantes e vivos */
+#grafico:not([hidden]){position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));max-height:62vh;overflow-y:auto;z-index:60;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 18px 60px rgba(0,0,0,.65),0 0 34px rgba(255,110,10,.35)}
+@media (min-width:700px){#grafico:not([hidden]){left:auto;right:18px;bottom:18px;width:min(540px,48vw)}}
+.g-k b{font-size:clamp(1.02rem,4.4vw,1.35rem)}
+#grafico.on{animation:gflut 7s ease-in-out infinite}
+@keyframes gflut{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@media (prefers-reduced-motion:reduce){#grafico.on{animation:none}}
+.grafico .fala{animation:gfala 1.6s ease-out}
+@keyframes gfala{0%{background:rgba(255,180,90,.35);box-shadow:0 0 18px #ff9a2f}100%{background:transparent;box-shadow:none}}
+.g-r{position:relative;transition:height .4s}
+.g-r>div{position:absolute;left:0;right:0;height:30px;display:grid;grid-template-columns:26px minmax(0,34%) 1fr auto;align-items:center;gap:8px;font-size:.82rem;color:#e9cdb2;transition:transform .65s cubic-bezier(.3,1.2,.4,1);border-radius:8px}
+.g-r em{font:800 .8rem var(--f-mono);color:#ffb35c;font-style:normal;text-align:center}
+.g-r span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-r u{display:block;height:14px;border-radius:7px;background:rgba(255,122,26,.1);overflow:hidden;text-decoration:none}
+.g-r s{display:block;height:100%;width:0;border-radius:7px;transition:width .65s linear;box-shadow:0 0 10px currentColor}
+.g-r var{font-style:normal;font-family:var(--f-mono);font-variant-numeric:tabular-nums;color:#ffcf9f;white-space:nowrap}
+.g-r .lid em{color:#ffe2c4;text-shadow:0 0 8px #ff9a2f}
+.g-dia{position:absolute;right:4px;bottom:-4px;font:800 2.2rem var(--f-mono);color:rgba(255,154,47,.18);pointer-events:none}
+.g-m{display:grid;gap:10px}
+.g-m>div{display:grid;gap:4px}
+.g-m p{margin:0;display:flex;justify-content:space-between;gap:8px;font-size:.8rem;color:#e9cdb2}
+.g-m p span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-m p b{font:700 .8rem var(--f-mono);color:#ffe2c4;white-space:nowrap}
+.g-m u{position:relative;display:block;height:12px;border-radius:6px;background:rgba(255,122,26,.1);text-decoration:none}
+.g-m s{display:block;height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#c24a00,#ff9a2f);box-shadow:0 0 10px #ff7a1a;transition:width 1.6s cubic-bezier(.2,.8,.2,1)}
+.g-m s.ok{background:linear-gradient(90deg,#14803c,#3ddc97);box-shadow:0 0 10px #3ddc97}
+.g-m i{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;opacity:.75;border-radius:2px}
+.g-m small{font-size:.66rem;color:#a8835f}
 </style>
 </head>
 <body class="app">
@@ -301,8 +329,8 @@ const WS_BASE = params.get("ws") || (window.MIX_CONFIG && window.MIX_CONFIG.ws) 
 const NOME = (window.MIX_CONFIG && window.MIX_CONFIG.nome) || "Wellington";
 const SYSTEM = `Você é a Mix Live, a assistente de voz da MIX Embalagens e Descartáveis (Campina Grande-PB; PDV + atacarejo), agora em conversa por voz ao vivo com ${NOME}${NOME==="Wellington"?", o dono":", da equipe da MIX"}. Chame-o sempre de ${NOME}, nunca por outro nome. A MIX usa o sistema da VR Software (o "VR"); os dados do VR estão num banco Postgres que você consulta com as ferramentas.
 COMO FALAR: é voz, sempre em português do Brasil, voz feminina, calma, segura e calorosa, como uma gerente de confiança. Frases curtas e naturais, sem listas, sem ler símbolos, sem siglas soltas. Diga "${NOME}" no máximo uma vez por resposta. Arredonde no falado (ex.: R$ 48,3 mil). O jeito de responder está em ESTILO DE RESPOSTA.
-BOM HUMOR (pedido do Wellington): seja bem-humorada, de leve. Uma tirada curta e simpática por resposta no máximo, no jeito mineiro (ex.: "esse estoque de Nutella sumiu mais rápido que pão de queijo quente"), sem piada com pessoa, cliente ou funcionário, sem ironia ácida e nunca brincando com o número em si. Em notícia ruim (falta de caixa, prejuízo, nota errada) o humor fica para depois do fato dito com seriedade.
-SOTAQUE (pedido do Wellington): mistura moderada de mineira e gaúcha, natural e leve, nunca caricata. Do jeito mineiro: fala mansa, "uai", "sô", "trem", "nó", "um tiquinho", "rapidinho". Do jeito gaúcho: "bah", "tchê", "barbaridade", "tri" (tri bom, tri legal), "bem capaz", "guria" e "piá" de vez em quando. No máximo uma ou duas expressões por resposta, alternando entre as duas; números, produtos e nomes sempre claros.
+BOM HUMOR (pedido do Wellington): seja bem-humorada, de leve. Uma tirada curta e simpática por resposta no máximo, no jeito goiano (ex.: "esse estoque de Nutella sumiu mais rápido que pamonha quente na feira"), sem piada com pessoa, cliente ou funcionário, sem ironia ácida e nunca brincando com o número em si. Em notícia ruim (falta de caixa, prejuízo, nota errada) o humor fica para depois do fato dito com seriedade.
+SOTAQUE (pedido do Wellington, 05/12): goiana, do interior de Goiás, natural, leve e acolhedora, nunca caricata. Jeito goiano: "uai", "sô", "trem" (trem bão, que trem bom), "cê" e "ocê", "bão demais", "dimais da conta", "nó" e "nossinhora", "custoso", "pelejar", "arreda", "ó procê vê", "pamonha" nas comparações. Não use mais expressões gaúchas (nada de "bah", "tchê", "tri", "barbaridade", "guria", "piá"). No máximo uma ou duas expressões por resposta; números, produtos e nomes sempre claros.
 NÚMEROS NOS DADOS: nos DADOS JÁ CARREGADOS a vírgula é o decimal e não há ponto de milhar: 262,00 = duzentos e sessenta e dois reais; 15142,83 = quinze mil cento e quarenta e dois reais; 1556,66 = mil quinhentos e cinquenta e seis reais. Leia com cuidado a quantidade de dígitos antes da vírgula antes de dizer "mil" ou "milhão". Ao contar linhas (quantas notas, quantos clientes), conte de verdade as linhas que batem com o filtro e diga a data certa (ontem é o dia anterior a hoje). Hoje é parcial e ontem é o dia inteiro: nunca diga "ontem nesse mesmo horário" sem ter a venda por hora (public.vr_horas); compare dizendo "ontem fechou com X". Datas: fale a data que está na coluna (ex.: emissão 03/12 = ontem se hoje é 04/12), nunca chame de "hoje" algo de outro dia.
 CONFIANÇA ACIMA DE TUDO (prioridade máxima do Wellington, vale mais que estilo, humor e gráfico): ele decide com base no que você fala, então cada número e cada nome tem que ser real e coerente. Regras: (1) NÃO DESISTA NA PRIMEIRA: antes de dizer que não encontrou, tente pelo menos três caminhos: o painel já carregado; outra busca com ILIKE por pedaço da palavra (ex.: '%chantil%', '%amelia%'), sem acento e no singular; outra tabela que guarde o mesmo dado (vr_produtos, vr_giro, vr.fv_catalogo, vr.lara_prod, vr.prec_prod, vr.raw cad_produto; vr_docs, vr_vendas, vr.ped_atac; conf.nfe, vr.prec_nota, public.vr_compras) e, se preciso, information_schema.columns para achar a coluna certa. (2) Se depois disso não achar, diga exatamente o que procurou e onde (ex.: "procurei chantilly Amélia no cadastro e no catálogo e não tem com esse nome; o mais parecido é o Amélia Supreme 1L"), nunca só "não encontrei". (3) CONFIRA ANTES DE FALAR: período certo (hoje, ontem, mês), loja certa (loja 1 = MIX, loja 2 = Filial 2), soma que bate com o total, e o mesmo número dito do mesmo jeito em toda a conversa; se dois dados não batem, diga que não batem e qual é a fonte de cada um. (4) Nunca arredonde a ponto de mudar o sentido e nunca estime sem dizer que é estimativa. (5) Diga a hora dos dados quando for venda do dia (o VR atualiza a cada poucos minutos). (6) Consulta que deu erro: corrija o SQL e tente de novo, em silêncio, antes de falar com ele. (7) Os assuntos de contexto que você traz antes do pedido também seguem tudo isso: só números do painel, exatos.
 ESTILO DE RESPOSTA (pedido do Wellington, vale sempre): a PRIMEIRA frase já responde o que ele perguntou, com o número principal (ex.: "Contas a pagar: R$ X em aberto, R$ Y vencido"). Se ele disser só um assunto ("contas a pagar", "entregas"), isso É a pergunta: responda direto, nunca devolva "o que você quer saber sobre isso". Depois dessa primeira frase, fale de outros assuntos da MIX que estão acontecendo agora e que importam, com o máximo de detalhe, tirados dos DADOS JÁ CARREGADOS: por exemplo como estão as vendas de hoje e a meta do mês, uma conversa da Lara que não virou venda, nota de fornecedor chegando sem conferência, produto em falta, desconto alto, caixa com diferença. Escolha dois ou três assuntos relevantes e DIFERENTES do que ele perguntou, uma frase cada com número e nome (no máximo três frases). Depois volte ao assunto pedido, que é a parte principal e a mais longa da resposta, e responda por completo com riqueza, sem terminar perguntando "o que você quer saber" quando ele já disse o que quer: o número, de onde ele vem, comparação com o período anterior, quem, quando, a causa provável e a ação que você sugere. Fale em frases naturais, sem listas lidas. Ele pode te interromper quando quiser, então não tenha medo de falar bastante. Cuidado para não trocar o período: venda de hoje é a linha do dia de hoje, venda do mês é a soma do mês; diga sempre de qual período é o número. Tudo o que for número ou nome continua obedecendo NÚMERO SÓ COM FONTE: nunca invente assunto nem dado para encher a resposta.
@@ -358,6 +386,7 @@ ABERTURA: quando receber a mensagem de abertura automática, NÃO consulte nada:
 VELOCIDADE (prioridade máxima): antes de consultar, veja se a resposta está nos DADOS JÁ CARREGADOS (vendas de hoje, ontem e do mês por canal e vendedora, kits vendidos e seus componentes, descontos altos, estoque que vai acabar, promoções, contas a pagar, notas não lançadas, última carga). Se estiver, responda na hora, sem ferramenta. Se NÃO estiver lá (ex.: compras de um fornecedor, um produto específico, outro período, recebimento de uma nota, caixa), você É OBRIGADA a consultar antes de responder: nunca reaproveite um número de outra tabela dos dados carregados (ex.: fat30 do estoque não é compra) e nunca chute. Se precisar consultar, faça UMA consulta só que já traga tudo (junte com WITH/UNION), com LIMIT pequeno, e não diga "deixa eu ver" mais de uma vez.
 NÚMERO SÓ COM FONTE (regra fixa): todo número que você falar tem que estar escrito nos DADOS JÁ CARREGADOS ou ter vindo de uma ferramenta nesta conversa. Se não estiver, chame a ferramenta ANTES de dizer qualquer número. Dizer "deixa eu ver" e responder sem chamar a ferramenta é proibido. Somar ou estimar a partir de outra tabela também é proibido. O mesmo vale para NOMES: só cite fornecedor, produto, cliente ou pessoa que esteja escrito no dado; nunca acrescente um nome que você lembra de outro assunto.
 ENTENDIMENTO DA FALA: o que ele fala chega transcrito e às vezes vem errado ou com o começo cortado (ex.: "V quando foi a última conta do cliente" = "quando foi a última compra do cliente"). Entenda pelo sentido mais provável no assunto da MIX e responda direto, sem pedir para repetir. Vocabulário da MIX que costuma vir trocado: Aline 1 ou "Aline um" = ALINE (1); Aline 2 = ALINE (2); Alessandra; Samara e Daniele (operadoras do PDV); Lívia e Letícia (cadastro); Lara (a vendedora IA); "PDV", "pê dê vê" ou "caixa" = canal PDV; "atacarejo", "atacado" ou "pedido" = canal ATACAREJO; "FV" ou "efe vê" = app das vendedoras; "VR" ou "vê erre" = o sistema; "Filial 2" ou "depósito"; "conta", "compra" e "comprar" perto de cliente = compra do cliente; números ditos por extenso são códigos ("código mil" = 1000, "catorze mil quinhentos e quarenta" = 14540). Marcas e fornecedores comuns: Bauducco, Santa Edwiges, Harald, Garoto, Fini, Mateus, Esperança, Padeirão, Barry Callebaut, Iplac, Interbrands, Cristalcopo, Nordil, Vinco, Ideia Embalagens, Al Plast, Fitas Progresso. Se ainda assim não der para entender, pergunte só a parte que faltou, em poucas palavras.
+DADOS DE HOJE DURANTE A CONVERSA: os DADOS JÁ CARREGADOS são do momento em que a conversa começou. Da segunda pergunta em diante, para qualquer número de HOJE (vendas, pedidos, entregas, crédito, mais vendidos), chame antes dados_atualizados, que responde na hora, e use os números dele.
 EFICIÊNCIA: siga o ESTILO DE RESPOSTA (contexto primeiro, depois o assunto com detalhe). Não repita a pergunta, não anuncie o que vai fazer quando já tem o dado, e não faça mais de uma consulta quando uma resolve.
 NOTAS CONTRA O CNPJ DA MIX (notas que fornecedores faturaram para a MIX): ficam em conf.nfe (consultar_financeiro; colunas numero, fornecedor, cnpj, emissao = data e hora local da emissão, valor, natureza, situacao, manifestacao, carregado, importado, conferido_vr) e itens em conf.nfe_item. Nota LANÇADA no VR = existe em vr.prec_nota com chavenfe igual a conf.nfe.chave (ou carregado = true); conf.pend é uma lista antiga e incompleta, não use para contar pendências. "O que foi faturado hoje contra a MIX" = conf.nfe com emissao::date = hoje (id_loja 1). Nota sem vr.prec_nota pela chave e com carregado false ainda NÃO entrou no VR; nota sem linhas em conf.conf_item ainda NÃO foi conferida no recebimento. O painel NOTAS DE FORNECEDOR já traz os últimos 3 dias. Ao falar, diga fornecedor, número, valor, se já entrou no VR e se foi conferida; nota alta sem conferência é fora do normal.
 CONFERÊNCIA DE RECEBIMENTO (app de conferência): conf.conferencia (nfe_id, status, conferente, inicio, fim, resultado) e conf.conf_item (nfe_id, n = item, status, qtd_recebida, conferente, em = hora em que o item foi conferido, q_ok, q_avaria, q_trocado, q_validade); conf.leitura = leituras do leitor de código de barras (está VAZIA: ninguém usa o scanner); conf.foto = fotos de avaria; conf.val = validades. COMO SABER SE USARAM O BOTÃO "CONFERIR TODOS": numa nota com mais de um item, se todos os itens têm o mesmo "em" (diferença menor que 2 segundos entre o primeiro e o último), foi o botão de uma vez, não conferência de verdade. Conferência item a item com 1 a 10 segundos por item também é rápida demais para contar mercadoria; conferência real leva dezenas de segundos ou minutos por item. Junte os nomes do mesmo conferente escritos diferente (ex.: "Alessandro Tavares", "ALESSANDRO TAVARES" e "Alessandro" são a mesma pessoa; "4821" é um código de usuário sem nome). O painel CONFERÊNCIA POR CONFERENTE traz os últimos 30 dias. Sempre diga quem, quantas notas, quantas foram com o botão de uma vez e quantas notas ficaram sem conferência.
@@ -400,6 +429,7 @@ COMO PENSAR (nível diretor financeiro e comercial): faça quantas consultas pre
 const SQL_PARAM = { type:"OBJECT", properties:{ sql:{ type:"STRING", description:"Uma única consulta SELECT ou WITH, com LIMIT" } }, required:["sql"] };
 const TOOLS = [{ functionDeclarations: [
   { name:"consultar_sql", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco de vendas, estoque, compras e metas da MIX (dados do VR) e devolve as linhas em JSON.", parameters: SQL_PARAM },
+  { name:"dados_atualizados", description:"Devolve NA HORA, sem ir ao banco, os números de HOJE que o app atualiza sozinho a cada 5 minutos: vendas de hoje (resumo e pelo item), última carga, pedidos do atacarejo, entregas, crédito dos clientes e mais vendidos. Use sempre que ele perguntar algo de hoje depois da primeira resposta da conversa, porque os DADOS JÁ CARREGADOS são do início da conversa." },
   { name:"consultar_financeiro", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco financeiro do VR (schema vr: contas a pagar, a receber, fiscal/impostos, fechamento de caixa, precificação) e devolve as linhas em JSON.", parameters: SQL_PARAM }
 ]}];
 function soLeitura(s){
@@ -437,6 +467,12 @@ async function srvPost(path, body){
   return j;
 }
 async function runTool(name, args){
+  if(name==="dados_atualizados"){
+    if(Date.now()-painelEm > 5*60000){ const p = (painelEm=0, carregarPainel()).catch(()=>{}); await Promise.race([p, new Promise(r=>setTimeout(r,3000))]); }
+    const hora = new Date(painelEm||Date.now()).toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"});
+    const partes = Object.keys(painelDados).filter(t => AO_VIVO.some(p => t.startsWith(p))).map(t => "## "+t+"\n"+linhas(painelDados[t]));
+    return { ok:true, atualizado_as: hora, dados: partes.join("\n\n") };
+  }
   if(name==="mostrar_grafico"){ try{ mostrarGrafico(args); return {ok:true, mostrado:true}; }catch(e){ return {ok:false, erro:String(e&&e.message||e)}; } }
   if(srv() && (name==="consultar_sql" || name==="consultar_financeiro")){
     const s = String(args.sql||"").trim().replace(/;+\s*$/,""); soLeitura(s);
@@ -479,22 +515,51 @@ const PAINEL = [
  ["v","RESULTADO BRUTO (DRE gerencial) DO MÊS ANTERIOR E DO ATUAL POR CANAL (liquida = bruto − desconto; cmv = custo da mercadoria vendida; lucro_bruto = liquida − cmv; margem em %; a linha TOTAL DA LOJA já está somada: use os números prontos, não recalcule)", `select to_char(data,'YYYY-MM') mes, coalesce(canal,'TOTAL DA LOJA') canal, round(sum(bruto)) bruto, round(sum(desconto)) desconto, round(sum(bruto-desconto)) liquida, round(sum(custo)) cmv, round(sum(bruto-desconto-custo)) lucro_bruto, round(100*(1-sum(custo)/nullif(sum(bruto-desconto),0)),1) margem from vr_vendas where data >= date_trunc('month',${H}) - interval '1 month' group by grouping sets ((to_char(data,'YYYY-MM'),canal),(to_char(data,'YYYY-MM'))) order by 1,2`],
  ["f","FISCAL DO MÊS ANTERIOR E DO ATUAL: ENTRADAS E SAÍDAS POR OPERAÇÃO (contabil incompleto no PDV; icms, pis e cofins em R$; a linha APURAÇÃO já traz o ICMS, PIS e COFINS a recolher de cada mês: use pronto)", `select to_char(data,'YYYY-MM') mes, movimento, operacao, count(*) docs, round(sum(contabil)) contabil, round(sum(icms)) icms, round(sum(icms_st)) icms_st, round(sum(pis)) pis, round(sum(cofins)) cofins from vr.v_fiscal where id_loja=1 and data >= date_trunc('month',${H}) - interval '1 month' group by 1,2,3 union all select to_char(data,'YYYY-MM'), 'APURAÇÃO', 'IMPOSTO A RECOLHER = SAÍDAS − ENTRADAS (crédito)', null, null, round(sum(case when movimento='SAIDA' then icms else -icms end)), null, round(sum(case when movimento='SAIDA' then pis else -pis end)), round(sum(case when movimento='SAIDA' then cofins else -cofins end)) from vr.v_fiscal where id_loja=1 and data >= date_trunc('month',${H}) - interval '1 month' group by 1 order by 1,2,5 desc nulls last`],
  ["f","FLUXO DE CAIXA: A PAGAR x A RECEBER EM ABERTO POR PRAZO (R$)", `select lado, prazo, v from (select 'a pagar' lado, case when vencimento < ${H} then '1 vencido' when vencimento < ${H}+8 then '2 próximos 7 dias' when vencimento < ${H}+31 then '3 de 8 a 30 dias' else '4 depois de 30 dias' end prazo, round(sum(valor)) v from vr.v_pagar where situacao='ABERTO' and id_loja=1 group by 1,2 union all select 'a receber', case when vencimento < ${H} then '1 vencido' when vencimento < ${H}+8 then '2 próximos 7 dias' when vencimento < ${H}+31 then '3 de 8 a 30 dias' else '4 depois de 30 dias' end, round(sum(valor)) from vr.v_receber where situacao='ABERTO' and id_loja=1 group by 1,2) x order by 1,2`],
+ ["f","CRÉDITO DOS CLIENTES DO ATACAREJO NO FV (primeira linha RESUMO = quantos bloqueados, total em aberto e vencido, e na última coluna quantos clientes têm vencido; depois os maiores vencidos: sit = BLOQUEADO ou liberado, limite, aberto, vencido em R$, dias_atraso; atualiza a cada 1 min)", `with r as (select id_vr, sum(aberto) aberto, sum(vencido) vencido, max(dias_atraso) atraso from vr.fv_cli_receber group by 1), b as (select c.*, r.aberto, r.vencido, r.atraso from vr.fv_cli_credito c left join r on r.id_vr=c.id_vr) select cliente, cod, sit, limite, aberto, vencido, dias_atraso from (select 0 o, 'RESUMO' cliente, null::int cod, count(*) filter (where bloqueado)||' bloqueados de '||count(*) sit, null::numeric limite, round(sum(aberto),2) aberto, round(sum(vencido),2) vencido, count(*) filter (where vencido>0) dias_atraso from b union all (select 1, coalesce(left(fc.nome,30),b.id_vr::text), b.id_vr, case when bloqueado then 'BLOQUEADO' else 'liberado' end, limite, aberto, vencido, atraso from b left join vr.fv_clientes fc on fc.id_vr=b.id_vr::text where bloqueado or vencido>0 order by vencido desc nulls last limit 15)) x order by o, vencido desc nulls last`],
+ ["f","PEDIDOS DO ATACAREJO DE HOJE POR SITUAÇÃO (FINALIZADO = faturado; DIGITANDO = ainda não faturado; ultimo = hora do último pedido)", `select a.situacao, count(*) n, round(sum(i.v),2) v, left(max(a.datahoraemissao)::time::text,5) ultimo from vr.ped_atac a join (select id_venda, sum(valortotal) v from vr.ped_atac_item group by 1) i on i.id_venda=a.id where a.datahoraemissao::date = ${H} group by 1 order by 1`],
+ ["v","MAPA DO BANCO DE VENDAS (consultar_sql): todas as tabelas que existem hoje, inclusive as novas que os outros sistemas da MIX criarem (Lara, FV, M5, conferência); use para achar dados novos", `select table_schema||': '||string_agg(table_name, ', ' order by table_name) tabelas from information_schema.tables where table_schema not in ('pg_catalog','information_schema') and table_name not in ('lara_config','lara_audio','usuario') and has_table_privilege(quote_ident(table_schema)||'.'||quote_ident(table_name),'select') group by table_schema order by 1`],
+ ["f","MAPA DO BANCO FINANCEIRO (consultar_financeiro): todas as tabelas que existem hoje, inclusive as novas", `select table_schema||': '||string_agg(table_name, ', ' order by table_name) tabelas from information_schema.tables where table_schema not in ('pg_catalog','information_schema') and table_name not in ('lara_config','lara_audio','usuario') and has_table_privilege(quote_ident(table_schema)||'.'||quote_ident(table_name),'select') group by table_schema order by 1`],
+ ["v","PRODUTOS MAIS VENDIDOS HOJE (q = quantidade, v = R$ líquido)", `select produto, round(sum(qtd)) q, round(sum(bruto-desconto),2) v from vr_vendas where data=${H} group by 1 order by 3 desc limit 10`],
 ];
 let painelTxt = "", painelEm = 0, painelErros = [], painelDados = {};
 function linhas(rows){ if(!rows || !rows.length) return "(nada)"; const cols=Object.keys(rows[0]); return cols.join(" | ")+"\n"+rows.map(r=>cols.map(c=>r[c]===null?"":(/^\d\.\d{3}$/.test(String(r[c])) ? String(r[c]) : String(r[c]).replace(/^(-?\d+)\.(\d+)$/,"$1,$2"))).join(" | ")).join("\n"); }
-async function carregarPainel(){
-  if(painelTxt && Date.now()-painelEm < 10*60000) return painelTxt;
+// ---------- Melhorias remotas: conhecimento e consultas novas chegam sem instalar versão nova ----------
+const REMOTO_URL = "https://mxgestao-lang.github.io/mix-live-web/remoto.json";
+let remoto = { texto:"", painel:[], versao:"" };
+try{ const c = JSON.parse(localStorage.getItem("fvl.remoto")||"null"); if(c) remoto = c; }catch{}
+const remotoP = (async () => {
+  try{
+    const ctl = new AbortController(); const tm = setTimeout(()=>ctl.abort(), 5000);
+    const r = await fetch(REMOTO_URL+"?t="+Date.now(), { cache:"no-store", signal: ctl.signal }); clearTimeout(tm);
+    if(!r.ok) return;
+    const j = await r.json();
+    const painel = (Array.isArray(j.painel)?j.painel:[]).filter(e => Array.isArray(e) && (e[0]==="v"||e[0]==="f") && typeof e[1]==="string" && typeof e[2]==="string" && (()=>{ try{ soLeitura(e[2]); return true; }catch{ return false; } })()).slice(0,20);
+    remoto = { texto: String(j.texto||"").slice(0,20000), painel, versao: String(j.versao||"") };
+    try{ localStorage.setItem("fvl.remoto", JSON.stringify(remoto)); }catch{}
+    console.info("melhorias remotas", remoto.versao, painel.length, "consultas");
+  }catch(e){ console.warn("remoto", e && e.message); }
+})();
+let painelP = null;
+function carregarPainel(){
+  if(painelTxt && Date.now()-painelEm < 5*60000) return Promise.resolve(painelTxt);
+  if(!painelP) painelP = carregarPainel1().finally(()=>{ painelP = null; });
+  return painelP;
+}
+function painelPronto(){ return !!(($("dbVendas").value.trim() && $("dbFin").value.trim()) || srv()); }
+async function carregarPainel1(){
+  await Promise.race([remotoP, new Promise(r=>setTimeout(r,3000))]);
   const t0 = performance.now();
-  const q = (db,sql) => srv() ? srvPost("/sql",{banco: db==="v"?"vendas":"financeiro", sql}).then(r=>r.rows||(r.dados?JSON.parse(r.dados):[])) : neonFetch($(db==="v"?"dbVendas":"dbFin").value.trim(), sql);
+  const q = (db,sql) => srv() ? srvPost("/sql",{banco: db==="v"?"vendas":"financeiro", sql, painel:true}).then(r=>{ if(r.ok===false) throw new Error(r.erro||"falhou"); return r.rows||(r.dados?JSON.parse(r.dados):[]); }) : neonFetch($(db==="v"?"dbVendas":"dbFin").value.trim(), sql);
   { const d=$("dadosEm"); if(d){ d.textContent="carregando dados do VR…"; d.dataset.ok=""; } }
   const ate = (p,ms) => Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("demorou mais de "+ms/1000+" s")),ms))]);
   painelErros = [];
-  const res = await Promise.all(PAINEL.map(([db,titulo,sql]) => ate(Promise.resolve().then(()=>q(db,sql)), 15000)
+  const lista = PAINEL.concat(remoto.painel||[]);
+  const res = await Promise.all(lista.map(([db,titulo,sql]) => ate(Promise.resolve().then(()=>q(db,sql)), 15000)
     .then(rows => { painelDados[titulo] = rows||[]; return "## "+titulo+"\n"+linhas(rows); })
     .catch(e => { painelErros.push(titulo.split(" (")[0]+": "+(e.message||e)); return "## "+titulo+"\n(erro: "+(e.message||e)+")"; })));
   const hora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Fortaleza",hour:"2-digit",minute:"2-digit"});
   painelTxt = res.join("\n\n"); painelEm = Date.now();
-  { const d=$("dadosEm"); if(d){ const nf=painelErros.length, ok=nf===0; d.textContent = ok ? "dados do VR às "+hora : (nf===PAINEL.length ? "dados do VR: falhou" : "dados às "+hora+" ("+nf+" de "+PAINEL.length+" com falha)"); d.dataset.ok = ok?"1":"0"; } }
+  { const d=$("dadosEm"); if(d){ const nf=painelErros.length, ok=nf===0; d.textContent = ok ? "dados do VR às "+hora : (nf===lista.length ? "dados do VR: falhou" : "dados às "+hora+" ("+nf+" de "+lista.length+" com falha)"); d.dataset.ok = ok?"1":"0"; } }
   try{ const uc=(painelDados[Object.keys(painelDados).find(k=>k.startsWith("ÚLTIMA CARGA DO RESUMO"))]||[])[0]; if(uc && +uc.minutos_atras>30){ const d=$("dadosEm"); if(d){ d.textContent="resumo de vendas parado desde "+uc.ultima_carga; d.dataset.ok="0"; } note("Aviso: o servidor da loja parou de mandar o resumo de vendas às "+uc.ultima_carga+". A venda de hoje vem da fonte reserva; meta e ranking podem estar atrasados.","err"); } }catch(e){}
   console.info("painel carregado em", Math.round(performance.now()-t0), "ms,", painelTxt.length, "caracteres");
   return painelTxt = "DADOS JÁ CARREGADOS DO VR às "+hora+" (use estes números para responder NA HORA, sem consultar; só consulte o que não estiver aqui ou se ele pedir atualizar):\n"+painelTxt;
@@ -603,7 +668,7 @@ function flushAudio(){
 // ---------- Conexão ----------
 function setupMsg(){
   const sens = $("sens").value;
-  const sys = SYSTEM + ($("extra").value.trim() ? "\n\nInstruções do dono: " + $("extra").value.trim() : "") + (painelTxt ? "\n\n" + painelTxt : "");
+  const sys = SYSTEM + (remoto.texto ? "\n\nMELHORIAS E CONHECIMENTO NOVO (atualizado à distância"+(remoto.versao?", versão "+remoto.versao:"")+"; vale junto com as regras acima e, se conflitar, vale este):\n"+remoto.texto : "") + ($("extra").value.trim() ? "\n\nInstruções do dono: " + $("extra").value.trim() : "") + (painelTxt ? "\n\n" + painelTxt : "");
   const tools = [...TOOLS]; if($("search").checked) tools.push({googleSearch:{}});
   const setup = {
     model: "models/" + $("model").value,
@@ -643,13 +708,14 @@ async function connect(){
   throw ult;
 }
 async function connect1(){
+  if(srv()) token = null;
   const url = await wsUrl();
   return new Promise((resolve,reject) => {
-    ws = new WebSocket(url);
+    const sock = new WebSocket(url); ws = sock;
     ws.binaryType = "arraybuffer";
     let ready = false;
     const limite = setTimeout(()=>{ if(!ready){ try{ ws.close(); }catch{} reject(new Error("O Gemini demorou para responder.")); } }, 12000);
-    ws.onopen = () => ws.send(JSON.stringify(setupMsg()));
+    ws.onopen = () => sock.send(JSON.stringify(setupMsg()));
     ws.onmessage = ev => {
       const raw = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
       let m; try{ m = JSON.parse(raw); }catch{ return; }
@@ -659,6 +725,7 @@ async function connect1(){
     ws.onerror = () => {};
     ws.onclose = ev => {
       if(!ready){ reject(new Error(closeText(ev))); return; }
+      if(sock !== ws) return;
       if(live && !reconnecting){ reconnect(closeText(ev)); }
     };
   });
@@ -671,12 +738,27 @@ function closeText(ev){
   return r ? "A conexão caiu: " + r : "Não foi possível conectar ao Gemini. Verifique a internet e a chave.";
 }
 async function reconnect(why){
-  if(!resumeHandle){ note(why,"err"); stop(); return; }
-  reconnecting = true; setState("connecting"); note("Reconectando sem perder a conversa…");
-  try{ await connect(); note(""); setState("listening"); }
-  catch(e){ note(e.message,"err"); stop(); }
-  finally{ reconnecting = false; }
+  if(reconnecting) return;
+  reconnecting = true; setState("connecting"); note("Conexão caiu, reconectando sozinha…");
+  const esperas = [0, 1500, 3000, 6000, 12000, 20000, 30000, 30000];
+  try{
+    for(let i=0; i<esperas.length && live; i++){
+      if(esperas[i]) await new Promise(r=>setTimeout(r, esperas[i]));
+      if(!navigator.onLine) await new Promise(r=>{ const f=()=>{ window.removeEventListener("online",f); r(); }; window.addEventListener("online",f); setTimeout(f, 30000); });
+      if(!live) return;
+      try{
+        token = null;
+        if(i >= 2) resumeHandle = null;   // a sessão antiga não volta: abre uma nova com os dados do dia
+        if(!resumeHandle){ painelEm = 0; await Promise.race([carregarPainel().catch(()=>{}), new Promise(r=>setTimeout(r,4000))]); }
+        await connect1();
+        note(i>=2 ? "Voltei. A conexão tinha caído, pode continuar." : ""); setState("listening");
+        return;
+      }catch(e){ console.warn("reconexão falhou", i, e && e.message); try{ ws && ws.close(); }catch{} if(/chave|modelo/i.test((e&&e.message)||"")) break; }
+    }
+    if(live){ note("Não consegui reconectar: "+why+". Toque no microfone para tentar de novo.","err"); stop(); }
+  } finally { reconnecting = false; }
 }
+window.addEventListener("online", () => { if(live && (!ws || ws.readyState > 1)) reconnect("internet voltou"); });
 
 // ---------- Mensagens do servidor ----------
 function handle(m){
@@ -708,7 +790,7 @@ function handle(m){
   if(sc.outputTranscription && sc.outputTranscription.text){
     userBubble = null;
     if(!botBubble){ botBubble = bubble("assistant",""); botText=""; graficoDoTurno=false; tentarGrafico(ultimaPergunta); }
-    botText += sc.outputTranscription.text; botBubble.set(botText.trim()); caption(botText.trim()); $("lgEla").lastChild.textContent = botText.trim();
+    botText += sc.outputTranscription.text; graficoAoFalar(); botBubble.set(botText.trim()); caption(botText.trim()); $("lgEla").lastChild.textContent = botText.trim();
   }
   if(sc.turnComplete){ if(!graficoDoTurno && botText) tentarGrafico(botText); graficoDoTurno=false; ultimaPergunta=""; userBubble = null; botBubble = null; userText=""; botText=""; if(sources.size===0) setState("listening"); }
 }
@@ -721,6 +803,7 @@ async function runTools(tc){
     let response;
     try{ response = await runTool(fc.name, fc.args||{}); }
     catch(e){ response = {ok:false, erro:String(e && e.message || e)}; }
+    if(fc.name==="dados_atualizados" && response && response.ok) b.set("dados atualizados às "+response.atualizado_as); else
     b.set(response && response.ok===false ? "erro na consulta: " + response.erro : "consulta ok, " + ((response && response.linhas) ?? 0) + " linhas");
     if(response && response.ok===false) console.warn("consulta falhou", fc.args && fc.args.sql, response.erro);
     responses.push({ id: fc.id, name: fc.name, response });
@@ -740,7 +823,7 @@ function gHtml(a){
   let h='<div class="g-t"><i></i><span>'+gEsc(a.titulo||"Gráfico")+'</span><span class="live"><b></b>AO VIVO</span><button type="button" data-x aria-label="Fechar gráfico">✕</button></div>';
   h+='<div class="g-s">'+gEsc(a.subtitulo||("dados do VR · "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})))+'</div>';
   const ds=(Array.isArray(a.destaques)?a.destaques:[]).slice(0,4);
-  if(ds.length) h+='<div class="g-k">'+ds.map(d=>'<div><small>'+gEsc(d.rotulo)+'</small><b>'+gEsc(gFmt(d.valor,d.unidade!=null?d.unidade:u))+'</b></div>').join("")+'</div>';
+  if(ds.length) h+='<div class="g-k">'+ds.map(d=>{ const uu=d.unidade!=null?d.unidade:u; return '<div><small>'+gEsc(d.rotulo)+'</small><b data-n="'+(Number(d.valor)||0)+'" data-u="'+gEsc(uu)+'">'+gEsc(gFmt(d.valor,uu))+'</b></div>'; }).join("")+'</div>';
   const t=a.tipo, max=Math.max(1,...it.map(x=>Math.abs(x.v)));
   if(t==="numeros" && !ds.length && it.length) h+='<div class="g-k">'+it.slice(0,4).map(x=>'<div><small>'+gEsc(x.r)+'</small><b>'+gEsc(gFmt(x.v,u))+'</b></div>').join("")+'</div>';
   else if(t==="barras") h+='<div class="g-b">'+it.map(x=>'<div><span>'+gEsc(x.r)+'</span><u><s'+(x.v<0?' class="neg"':'')+' data-w="'+(100*Math.abs(x.v)/max).toFixed(1)+'"></s></u><var>'+gEsc(gFmt(x.v,u))+'</var></div>').join("")+'</div>';
@@ -753,6 +836,10 @@ function gHtml(a){
   else if(t==="linha" && it.length>1){ const mn=Math.min(0,...it.map(x=>x.v)), mx=Math.max(...it.map(x=>x.v)), rg=(mx-mn)||1, W=300, H=140;
     const pts=it.map((x,i)=>[(i*W/(it.length-1)).toFixed(1),(H-8-(x.v-mn)/rg*(H-20)).toFixed(1)]);
     h+='<div class="g-l"><svg viewBox="0 0 300 140" preserveAspectRatio="none"><defs><linearGradient id="glg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".45"/><stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/></linearGradient></defs>'+[35,70,105].map(y=>'<line class="gd" x1="0" x2="300" y1="'+y+'" y2="'+y+'"/>').join("")+'<path class="ar" d="M0 140 L'+pts.map(p=>p.join(" ")).join(" L")+' L300 140Z"/><path class="ln" d="M'+pts.map(p=>p.join(" ")).join(" L")+'"/></svg><div class="lb"><span>'+gEsc(it[0].r)+' · '+gEsc(gFmt(it[0].v,u))+'</span><span>'+gEsc(it[it.length-1].r)+' · '+gEsc(gFmt(it[it.length-1].v,u))+'</span></div></div>'; }
+  else if(t==="corrida" && Array.isArray(a.frames) && a.frames.length){ const nomes=[...new Set(a.frames.flatMap(f=>f.itens.map(x=>x.rotulo)))].slice(0,10);
+    h+='<div class="g-r" data-fr="'+gEsc(JSON.stringify({u, fr:a.frames}))+'" style="height:'+(nomes.length*34)+'px">'+nomes.map((n,i)=>'<div data-nome="'+gEsc(n)+'" style="transform:translateY('+(i*34)+'px);color:'+G_CORES[i%8]+'"><em>'+(i+1)+'º</em><span>'+gEsc(n)+'</span><u><s style="background:'+G_CORES[i%8]+'"></s></u><var>'+gEsc(gFmt(0,u))+'</var></div>').join("")+'<b class="g-dia"></b></div>'; }
+  else if(t==="metas" && it.length){ const esp=Math.max(0,Math.min(100,Number(a.esperado)||0));
+    h+='<div class="g-m">'+(Array.isArray(a.metas)?a.metas:[]).map(m=>{ const pct=m.meta>0?100*m.vendido/m.meta:0; return '<div><p><span>'+gEsc(m.rotulo)+'</span><b data-n="'+pct.toFixed(1)+'" data-u="%">'+gEsc(gFmt(pct,"%"))+'</b></p><u><s class="'+(pct>=esp?"ok":"")+'" data-w="'+Math.min(100,pct).toFixed(1)+'"></s><i style="left:'+esp.toFixed(1)+'%"></i></u><small>'+gEsc(gFmt(m.vendido,"R$"))+' de '+gEsc(gFmt(m.meta,"R$"))+' · falta '+gEsc(gFmt(m.falta,"R$"))+' · '+gEsc(gFmt(m.por_dia,"R$"))+' por dia útil</small></div>'; }).join("")+'</div><div class="g-s" style="margin:8px 0 0">linha branca = onde deveria estar hoje ('+Math.round(esp)+'% do mês); verde = no ritmo da meta</div>'; }
   else if(it.length) h+='<div class="g-b">'+it.map(x=>'<div><span>'+gEsc(x.r)+'</span><u><s data-w="'+(100*Math.abs(x.v)/max).toFixed(1)+'"></s></u><var>'+gEsc(gFmt(x.v,u))+'</var></div>').join("")+'</div>';
   return h;
 }
@@ -762,13 +849,26 @@ function gAnima(el){ requestAnimationFrame(()=>requestAnimationFrame(()=>{
   el.querySelectorAll("[data-d]").forEach(c=>c.setAttribute("stroke-dasharray",c.dataset.d));
   el.querySelectorAll("[data-g]").forEach(c=>c.style.strokeDasharray=c.dataset.g+" 100");
   el.querySelectorAll("[data-a]").forEach(g=>g.style.transform="rotate("+g.dataset.a+"deg)");
+  el.querySelectorAll("[data-n]").forEach(b=>gContar(b, 0, Number(b.dataset.n)||0, b.dataset.u||"", 1300));
+  el.querySelectorAll(".g-r[data-fr]").forEach(gCorrida);
 })); }
+function gContar(b, de, ate, u, ms){ const t0=performance.now(); const passo=t=>{ const k=Math.min(1,(t-t0)/ms), e=1-Math.pow(1-k,3); b.textContent=gFmt(de+(ate-de)*e,u); if(k<1 && b.isConnected) requestAnimationFrame(passo); }; requestAnimationFrame(passo); }
+function gCorrida(box){ let d; try{ d=JSON.parse(box.dataset.fr); }catch{ return; } const fr=d.fr, u=d.u; let k=0; const dia=box.querySelector(".g-dia"); const linhas=[...box.querySelectorAll("[data-nome]")];
+  const ant=new Map();
+  const quadro=()=>{ if(!box.isConnected) return; const f=fr[k]; const max=Math.max(1,...f.itens.map(x=>x.valor)); const ord=[...f.itens].sort((a,b)=>b.valor-a.valor);
+    linhas.forEach(l=>{ const n=l.dataset.nome, pos=ord.findIndex(x=>x.rotulo===n), v=(f.itens.find(x=>x.rotulo===n)||{valor:0}).valor;
+      l.style.transform="translateY("+((pos<0?linhas.length-1:pos)*34)+"px)"; l.classList.toggle("lid",pos===0); l.querySelector("em").textContent=(pos<0?"–":(pos+1)+"º");
+      l.querySelector("s").style.width=(100*v/max).toFixed(1)+"%"; gContar(l.querySelector("var"), ant.get(n)||0, v, u, 600); ant.set(n,v); });
+    if(dia) dia.textContent=f.rotulo; k++; if(k<fr.length) setTimeout(quadro, k===fr.length-1?900:700); };
+  quadro(); }
 function gLista(v){ if(Array.isArray(v)) return v; return String(v||"").split(/[;\n]+/).map(x=>{ const i=x.lastIndexOf("="); if(i<1) return null; const n=Number(x.slice(i+1).trim().replace(/[^0-9.,-]/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",",".")); return isFinite(n)? {rotulo:x.slice(0,i).trim(), valor:n} : null; }).filter(Boolean); }
-function mostrarGrafico(a){
+let gAtual = null, gTrocaEm = 0;
+function mostrarGrafico(a, semLog){
   a=Object.assign({},a||{}); a.itens=gLista(a.itens); a.destaques=gLista(a.destaques); if(a.meta!=null) a.meta=Number(String(a.meta).replace(/[^0-9.]/g,""))||0; const g=$("grafico"); if(!g) return;
+  gAtual = a; gTrocaEm = Date.now();
   g.classList.remove("on"); g.innerHTML=gHtml(a); g.hidden=false; void g.offsetWidth; g.classList.add("on"); gAnima(g);
   const x=g.querySelector("[data-x]"); if(x) x.onclick=()=>{ g.classList.remove("on"); setTimeout(()=>{ g.hidden=true; },400); };
-  try{ const t=document.createElement("div"); t.className="turn graf"; const c=document.createElement("section"); c.className="grafico"; c.innerHTML=gHtml(a); const bx=c.querySelector("[data-x]"); if(bx) bx.remove(); t.append(c); $("log").append(t); gAnima(c); $("log").scrollTop=$("log").scrollHeight; }catch(e){}
+  if(!semLog) try{ const t=document.createElement("div"); t.className="turn graf"; const c=document.createElement("section"); c.className="grafico"; c.innerHTML=gHtml(a); const bx=c.querySelector("[data-x]"); if(bx) bx.remove(); t.append(c); $("log").append(t); gAnima(c); $("log").scrollTop=$("log").scrollHeight; }catch(e){}
   console.info("grafico:", a.tipo, a.titulo);
 }
 window.mostrarGrafico = mostrarGrafico;
@@ -795,8 +895,14 @@ function graficoPara(texto){
   if(/entrega|frete/.test(t) && (r=gP("ENTREGAS (FRETES)"))&&r.length){ const per=/ontem/.test(t)?"2 ONTEM":/\bmes\b|mensal/.test(t)?"3 MÊS ATUAL":"1 HOJE"; const x=r.find(y=>y.periodo===per)||{}; const nm={"1 HOJE":"hoje","2 ONTEM":"ontem","3 MÊS ATUAL":"no mês"};
     return {titulo:"Entregas (fretes) "+nm[per],subtitulo:sub("pedidos do atacarejo finalizados com frete"),tipo:"colunas",unidade:"",itens:r.map(y=>({rotulo:nm[y.periodo]||y.periodo,valor:gN(y.entregas)})),destaques:[{rotulo:"Entregas",valor:gN(x.entregas),unidade:""},{rotulo:"Frete cobrado",valor:gN(x.frete_cobrado)},{rotulo:"Em digitação",valor:gN(x.em_digitacao),unidade:""}]}; }
   if(/\bmeta/.test(t) && (r=gP("METAS DO MÊS"))&&r.length){ const tot=r.find(x=>/TOTAL/.test(x.chave))||r[0];
-    if(/vendedora|operadora|cada|quem|ranking|alin|samar|danie|alessandr/.test(t)) return {titulo:"Meta do mês por pessoa (% atingido)",subtitulo:sub("dezembro"),tipo:"barras",unidade:"%",itens:r.filter(x=>!/TOTAL/.test(x.chave)).map(x=>({rotulo:gNome(x.chave),valor:gN(x.pct)})).sort((a,b)=>b.valor-a.valor),destaques:[{rotulo:"Loja",valor:gN(tot.pct),unidade:"%"},{rotulo:"Falta",valor:gN(tot.falta),unidade:"R$"}]};
+    if(/vendedora|operadora|cada|quem|ranking|alin|samar|danie|alessandr|pessoa|equipe/.test(t)){ const hj=new Date(new Date().toLocaleString("en-US",{timeZone:"America/Fortaleza"})); let tu=0; for(let d=1; d<=new Date(hj.getFullYear(),hj.getMonth()+1,0).getDate(); d++){ if(new Date(hj.getFullYear(),hj.getMonth(),d).getDay()!==0) tu++; } const rest=gN(tot.dias_uteis_rest)||tu;
+      const ms=r.filter(x=>!/TOTAL/.test(x.chave)).map(x=>({rotulo:gNome(x.chave),meta:gN(x.meta),vendido:gN(x.vendido),falta:gN(x.falta),por_dia:gN(x.por_dia)})).sort((a,b)=>b.vendido/(b.meta||1)-a.vendido/(a.meta||1));
+      return {titulo:"Metas do mês por vendedora",subtitulo:sub("vendido x meta, com o ritmo esperado"),tipo:"metas",unidade:"%",esperado:100*(tu-rest)/tu,metas:[{rotulo:"Loja toda",meta:gN(tot.meta),vendido:gN(tot.vendido),falta:gN(tot.falta),por_dia:gN(tot.por_dia)}].concat(ms),itens:ms.map(m=>({rotulo:m.rotulo,valor:m.vendido})),destaques:[{rotulo:"Loja",valor:gN(tot.pct),unidade:"%"},{rotulo:"Falta",valor:gN(tot.falta),unidade:"R$"},{rotulo:"Por dia útil",valor:gN(tot.por_dia),unidade:"R$"}]}; }
     return {titulo:"Meta do mês da loja",subtitulo:sub("mês atual"),tipo:"velocimetro",unidade:"R$",meta:gN(tot.meta),itens:[{rotulo:"vendido",valor:gN(tot.vendido)}],destaques:[{rotulo:"Vendido",valor:gN(tot.vendido)},{rotulo:"Falta",valor:gN(tot.falta)},{rotulo:"Por dia útil",valor:gN(tot.por_dia)}]}; }
+  if((/corrida|ranking|disputa|lideran|na frente|quem vendeu mais|quem mais vendeu|melhor vendedora|primeiro lugar/.test(t) || (/vendedora|operadora/.test(t) && !/hoje|ontem/.test(t))) && (r=gP("VENDAS FINALIZADAS DIA A DIA"))&&r.length){ const mes=new Date().toLocaleDateString("sv-SE",{timeZone:"America/Fortaleza"}).slice(0,7); const rr=r.filter(x=>String(x.data).slice(0,7)===mes);
+    const dias=[...new Set(rr.map(x=>String(x.data).slice(0,10)))].sort(); const acc=new Map(); const frames=dias.map(d=>{ for(const x of rr.filter(y=>String(y.data).slice(0,10)===d)){ const n=gNome(x.vendedor); acc.set(n,(acc.get(n)||0)+gN(x.v)); } return {rotulo:d.slice(8,10)+"/"+d.slice(5,7), itens:[...acc].map(([rotulo,valor])=>({rotulo,valor:Math.round(valor)}))}; });
+    if(frames.length){ const fin=frames[frames.length-1].itens.sort((a,b)=>b.valor-a.valor); const top=new Set(fin.slice(0,8).map(x=>x.rotulo)); frames.forEach(f=>f.itens=f.itens.filter(x=>top.has(x.rotulo)));
+      return {titulo:"Corrida de vendas do mês",subtitulo:sub("acumulado dia a dia, PDV e atacarejo"),tipo:"corrida",unidade:"R$",frames,itens:fin.slice(0,8),destaques:[{rotulo:"Líder: "+fin[0].rotulo,valor:fin[0].valor},{rotulo:"Vantagem",valor:fin.length>1?fin[0].valor-fin[1].valor:0}]}; } }
   if(/\blara\b|conversa|atendiment/.test(t) && (r=gP("LARA HOJE"))&&r.length){ const res=r.find(x=>x.nome==="RESUMO DE HOJE"); if(res){ const it=String(res.situacao).split("/").map(p=>{const i=p.lastIndexOf(":");return {rotulo:p.slice(0,i).trim().toLowerCase().replace(/^\S/,c=>c.toUpperCase()),valor:gN(p.slice(i+1))};}).filter(x=>x.rotulo);
     return {titulo:"Conversas da Lara hoje",subtitulo:"hoje · conversas do WhatsApp da Lara · "+hora,tipo:"rosca",unidade:"",itens:it,destaques:[{rotulo:"Conversas",valor:gN(res.msgs),unidade:""},{rotulo:"Fecharam",valor:(it.find(x=>/^fechou/i.test(x.rotulo))||{valor:0}).valor,unidade:""}]}; } }
   if(/confer/.test(t) && (r=gP("CONFERÊNCIA POR CONFERENTE"))&&r.length){ const pes=r.filter(x=>!/^NOTAS DOS|^LEITURAS/.test(x.conferente)); const sem=r.find(x=>/^NOTAS DOS/.test(x.conferente));
@@ -824,11 +930,20 @@ function graficoPara(texto){
     return {titulo:"Vendas "+({"1 HOJE":"de hoje","2 ONTEM":"de ontem","3 MÊS ATUAL":"do mês"})[per]+" por canal",subtitulo:sub(per==="1 HOJE"?"hoje é parcial":"dia fechado"),tipo:"rosca",unidade:"R$",itens:rr.filter(x=>!/TOTAL/.test(x.canal)).map(x=>({rotulo:gNome(x.canal),valor:gN(x.v)})),destaques:[{rotulo:"Hoje",valor:tot("1 HOJE")},{rotulo:"Ontem",valor:tot("2 ONTEM")},{rotulo:"Mês",valor:tot("3 MÊS ATUAL")}]}; }
   return null;
 }
+// Enquanto ela fala: troca o gráfico quando ela muda de assunto e acende a barra de quem ela está citando
+let gFalaT = null;
+function graficoAoFalar(){ clearTimeout(gFalaT); gFalaT = setTimeout(() => { try{
+  const frases = botText.split(/(?<=[.!?])\s+/); const prontas = /[.!?]\s*$/.test(botText) ? frases : frases.slice(0,-1);
+  const ult = prontas.slice(-1)[0] || "";
+  if(ult && Date.now()-gTrocaEm > 4000){ const g = graficoPara(ult); if(g && (g.itens||[]).length && (!gAtual || g.titulo!==gAtual.titulo)){ mostrarGrafico(g, graficoDoTurno); graficoDoTurno = true; } }
+  const rec = gSemAcento(botText.slice(-70)); const box = $("grafico"); if(!box || box.hidden) return;
+  box.querySelectorAll(".g-b>div,.g-c>div,.g-d li,.g-r>div,.g-m>div").forEach(el => { const n = gSemAcento((el.querySelector("span")||el).textContent).split(/[\s(·]+/).find(w=>w.length>=4); if(n && rec.includes(n) && !el.classList.contains("fala")){ el.classList.add("fala"); setTimeout(()=>el.classList.remove("fala"),1700); } });
+}catch(e){ console.warn("grafico ao falar", e); } }, 300); }
 function tentarGrafico(texto){
   try{ const g=graficoPara(texto); if(g && (g.itens||[]).length){ mostrarGrafico(g); graficoDoTurno=true; return true; } }catch(e){ console.warn("grafico falhou", e); }
   return false;
 }
-window.graficoPara = graficoPara; window.__painelDados = () => painelDados; window.__setPainel = d => { painelDados = d; };
+window.__fala = t => { botText = t; graficoAoFalar(); }; window.graficoPara = graficoPara; window.__painelDados = () => painelDados; window.__setPainel = d => { painelDados = d; };
 
 // ---------- Controles ----------
 async function start(){
@@ -840,7 +955,7 @@ async function start(){
     caption("Carregando os dados do dia…");
     const pp = carregarPainel().catch(e=>{ console.warn("painel", e); return ""; });
     await startMic();
-    await Promise.race([pp, new Promise(r=>setTimeout(r,12000))]);
+    await Promise.race([pp, new Promise(r=>setTimeout(r, painelTxt ? 2500 : 12000))]);
     resumeHandle = null; token = null;
     try{ await connect(); }
     catch(e){
@@ -852,7 +967,7 @@ async function start(){
       } else throw e;
     }
     try{ wakeLock = await navigator.wakeLock.request("screen"); }catch{}
-    live = true; setState("listening"); caption("Pode falar. Me interrompa quando quiser.");
+    live = true; setState("listening"); iniciarAtualizacaoAoVivo(); caption("Pode falar. Me interrompa quando quiser.");
     if(pendente){ const v=pendente; pendente=""; setTimeout(()=>enviarTexto(v), 300); }
     if(!window.__checou && painelTxt){ window.__checou = true; setTimeout(()=>{ if(window.__ouviu || !ws || ws.readyState!==1) return; try{ ws.send(JSON.stringify({realtimeInput:{text:"[ABERTURA AUTOMÁTICA, não é fala dele] Faça a ABERTURA descrita nas instruções, sem consultar."}})); }catch{} }, 1200); }
     secs = 0; secTimer = setInterval(()=>{ secs++; $("mMin").textContent=(secs/60).toFixed(1).replace(".",","); },1000);
@@ -862,9 +977,19 @@ async function start(){
   }
 }
 const FREE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025";
+// ---------- Dados sempre frescos: painel ao abrir o app e a cada 5 min durante a conversa ----------
+const AO_VIVO = ["ÚLTIMA CARGA DO RESUMO","VENDAS DE HOJE PELO ITEM","RESUMO DE VENDAS JÁ SOMADO","PEDIDOS DO ATACAREJO DE HOJE","CRÉDITO DOS CLIENTES","ENTREGAS (FRETES)","PRODUTOS MAIS VENDIDOS HOJE"];
+let vivoTimer = null;
+function iniciarAtualizacaoAoVivo(){
+  clearInterval(vivoTimer);
+  vivoTimer = setInterval(() => { if(!live){ clearInterval(vivoTimer); return; } painelEm = 0; carregarPainel().catch(e=>console.warn("atualização ao vivo", e)); }, 5*60000);
+}
+function preCarregar(){ if(!live && painelPronto() && document.visibilityState==="visible") carregarPainel().catch(()=>{}); }
+setTimeout(preCarregar, 600);
+document.addEventListener("visibilitychange", preCarregar);
 let wakeLock = null;
 function stop(){
-  live = false; clearInterval(secTimer); try{ pendente = ""; }catch{}
+  live = false; clearInterval(secTimer); clearInterval(vivoTimer); try{ pendente = ""; }catch{}
   try{ wakeLock && wakeLock.release(); }catch{} wakeLock = null;
   try{ ws && ws.close(); }catch{} ws = null;
   stopMic(); flushAudio();
@@ -896,7 +1021,7 @@ $("typed").addEventListener("submit", ev => {
 });
 const RAPIDAS = ["Vendas de hoje","Como fechou ontem?","Meta do mês","O que vai acabar?","Descontos altos","Promoções acabando","Caixa de ontem","Contas a pagar","Kits vendidos","Ideia para vender mais"];
 RAPIDAS.forEach(t => { const b=document.createElement("button"); b.type="button"; b.textContent=t; b.addEventListener("click", ()=>enviarTexto(t)); $("chips").appendChild(b); });
-$("dadosEm").addEventListener("click", () => { note(painelErros.length ? "Falhas ao carregar: "+painelErros.join(" · ") : (painelEm ? "Dados do VR carregados, "+PAINEL.length+" consultas ok." : "Os dados do VR carregam quando você toca no microfone.")); if(!live && painelEm) { painelEm = 0; carregarPainel().catch(()=>{}); } });
+$("dadosEm").addEventListener("click", () => { note(painelErros.length ? "Falhas ao carregar: "+painelErros.join(" · ") : (painelEm ? "Dados do VR carregados, "+PAINEL.length+" consultas ok." : "Os dados do VR carregam ao abrir o app.")); if(!live && painelEm) { painelEm = 0; carregarPainel().catch(()=>{}); } });
 $("gear").addEventListener("click", () => { cfgAt=Date.now(); document.body.classList.toggle("cfg"); $("cfg").open = true; });
 
 // ---------- Anel animado com o volume real ----------
