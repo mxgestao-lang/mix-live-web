@@ -1,0 +1,33 @@
+name: ponto-sync
+# Lê o ponto no Secullum (só leitura) e grava no banco para a Mix Live. Grátis (repositório público).
+# Não imprime dados no log. Segredo PONTO_CFG = {"email": "...", "senha": "...", "db": "postgresql://..."}
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      forcar_calculo:
+        description: "Calcular agora (horas, extras, banco)"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ponto-sync
+  cancel-in-progress: false
+jobs:
+  ler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ferramentas
+      - name: Ler ponto
+        env:
+          PONTO_CFG: ${{ secrets.PONTO_CFG }}
+          FORCAR_CALCULO: ${{ inputs.forcar_calculo }}
+        run: |
+          if [ -z "$PONTO_CFG" ]; then echo "sem PONTO_CFG ainda"; exit 0; fi
+          pip install -q "psycopg[binary]" >/dev/null 2>&1
+          python3 ferramentas/ponto_sync.py
