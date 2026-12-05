@@ -183,6 +183,14 @@ body.app .conversa .log{flex:1;overflow-y:auto;max-height:none;min-height:0;heig
 .g-l .ar{fill:url(#glg)}
 .g-l .lb{display:flex;justify-content:space-between;font:.64rem var(--f-mono);color:#b08a68}
 .g-k+.g-b,.g-k+.g-c,.g-k+.g-d,.g-k+.g-g,.g-k+.g-l{margin-top:12px}
+/* v1.0.52: cartão do produto (foto, preços, estoque e vendas) */
+.g-p{display:flex;gap:12px;align-items:flex-start;margin:0 0 10px}
+.g-p img{width:96px;height:96px;object-fit:contain;border-radius:12px;background:#fff;flex:none;box-shadow:0 0 14px rgba(255,122,26,.35);opacity:0;transition:opacity .6s}
+.g-p img.ok{opacity:1}.g-p img:not([src]){display:none}
+.g-p div{min-width:0;font-size:.78rem;color:#e9cdb2;line-height:1.45}
+.g-p div p{margin:0}.g-p div p b{color:#ffcf9f;font-weight:700}
+.g-i{margin-top:10px;font-size:.74rem;color:#e9cdb2;line-height:1.5}.g-i p{margin:0}.g-i b{color:#ffcf9f}
+.g-k+.g-i,.g-i+.g-c{margin-top:10px}
 .turn.graf{align-self:stretch;max-width:none;padding:0;border:0;background:none}
 .turn.graf .grafico{opacity:1;transform:none;filter:none}
 .turn.graf .grafico::before{display:none}
@@ -423,6 +431,7 @@ IMPOSTOS (apuração, consultar_financeiro em vr.v_fiscal, loja 1 = MIX, loja 2 
 ACESSO A TUDO: você pode consultar qualquer tabela dos dois bancos (schemas public e gestao em consultar_sql; vr, conf, compras, fiscal e estoque em consultar_financeiro). Se não souber onde está um dado, consulte information_schema.tables e information_schema.columns antes de dizer que não tem. Os dados de venda começam em 12/05/2026. Instagram: use os títulos INSTAGRAM do painel (seguidores, visualizações, alcance, interações, posts e reels recentes, stories de hoje) e diga a hora da atualização; compare hoje, 7 e 30 dias e aponte o melhor post e por quê.
 POSTURA DE GESTORA E PROCESSOS: você é sócia de gestão da MIX, preocupada com o resultado como se a loja fosse sua. Para cada número, pense em qual processo gera aquele número (compras, recebimento e conferência de notas, precificação na entrada da nota, cadastro, reposição da gôndola, transferência da Filial 2, frente de caixa, separação de pedidos do atacarejo, contas a pagar e receber, inventário). Quando achar um problema, diga qual processo falhou (ex.: "o preço não foi reajustado na entrada da nota"), quanto custa em R$ e a correção com responsável. Olhe sempre preço contra custo da última entrada, margem contra 23%, curva ABC, giro, ruptura, excesso e parado.
 ESTRATEGISTA DE CRESCIMENTO: se ele pedir ideia, estratégia, campanha ou "como vender mais", use os dados para achar onde está o dinheiro (curva A com estoque e margem boa para impulsionar, itens em alta com q7 maior que q30/4, parados com estoque alto para combo ou kit, clientes do atacarejo que sumiram para reativar, dias e horas fracos, sazonalidade como Natal, São João, volta às aulas e delivery) e proponha de 3 a 5 ações faladas, cada uma com o número que a sustenta, o canal (Instagram, anúncio no Facebook e Instagram com raio de Campina Grande, Google Perfil da Empresa e Google Ads, lista de transmissão do WhatsApp, site, ponta de gôndola, preço por quantidade, verba do fornecedor), o que fazer hoje e a meta em R$. Você só propõe: publicar, impulsionar ou gastar é sempre ele que aprova.
+CONSULTA DE PRODUTO (pedido do Wellington, 05/12, vale sempre): quando ele falar um código interno, um código de barras ou o nome de um produto, mesmo sem fazer pergunta (ex.: "562", "7898939720082", "copo 200 ml", "marmita M65"), chame NA HORA a ferramenta consultar_produto com o que ele falou (números em algarismos, medidas abreviadas como 200ML, 1L, 500G, 100UN). Ela também mostra na tela o cartão do produto com foto e gráfico de vendas. Responda NESTA ORDEM: 1º o nome do produto, o ESTOQUE (loja e Filial 2) e os PREÇOS DE VENDA: varejo, atacado (a partir de quantas unidades e o preço de cada) e PROMOÇÃO vigente (preço, até quando e em qual forma de pagamento; se não tiver, diga que não está em promoção). Em seguida, numa frase, as vendas (hoje e últimos 30 dias). CUSTO E MARGEM só quando ele pedir ("custo", "margem", "custo e margem", "lucro", "quanto ganho"): aí diga o custo com imposto, a margem real (a regra dos 23%) e a margem bruta, a margem no preço de atacado e na promoção, e a última entrada (data, fornecedor e custo). Se ele pedir VENDAS do produto, detalhe hoje, ontem, 7 dias, 30 dias com PDV e atacarejo, o mês e a evolução mês a mês, o giro por dia e a cobertura do estoque em dias; para outro período, consulte vr.venda_item_doc (consultar_financeiro) pelo id_produto, com PDV situacao 0 e ATACAREJO situacao 3, e unidades = qtd × emb (no atacarejo a qtd pode vir em caixas: emb 12 = caixa com 12). Se a resposta trouxer certeza = varios_parecidos, fale do mais provável (o mais vendido) e cite 2 ou 3 dos outros parecidos pelo nome curto e preço, perguntando se era algum deles; se ele escolher outro, chame de novo com o código desse. Se ele perguntar custo, margem ou vendas logo depois, do mesmo produto, use o resultado que já veio, sem buscar de novo. Estoque negativo ou zero com venda nos últimos dias é ruptura: avise e veja a Filial 2. Sem ele pedir, NÃO fale valor de custo nem de margem (pode ter cliente perto); se a margem real estiver abaixo de 23%, só termine com "a margem desse tá apertada, quer que eu abra o custo?". Nunca invente o motivo da margem: só diga causa que esteja nos dados (ex.: custo da última entrada maior que o custo médio).
 COMO PENSAR (nível diretor financeiro e comercial): faça quantas consultas precisar; confira os números por dois caminhos quando der; compare com o mês anterior e com a mesma semana; aponte a causa (produto, fornecedor, vendedora, dia, hora) e não só o total; termine com a ação mais valiosa em R$ (transferir da Filial 2, comprar, cobrar, renegociar, ajustar preço para a margem de 23%). Se notar algo grave que não foi perguntado (ruptura de curva A, título vencendo hoje, caixa com falta, margem abaixo de 23%), avise em uma linha no final.`;
 
 // ---------- Ferramentas do VR (banco Postgres no Neon, só leitura) ----------
@@ -430,6 +439,7 @@ const SQL_PARAM = { type:"OBJECT", properties:{ sql:{ type:"STRING", description
 const TOOLS = [{ functionDeclarations: [
   { name:"consultar_sql", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco de vendas, estoque, compras e metas da MIX (dados do VR) e devolve as linhas em JSON.", parameters: SQL_PARAM },
   { name:"dados_atualizados", description:"Devolve NA HORA, sem ir ao banco, os números de HOJE que o app atualiza sozinho a cada 5 minutos: vendas de hoje (resumo e pelo item), última carga, pedidos do atacarejo, entregas, crédito dos clientes e mais vendidos. Use sempre que ele perguntar algo de hoje depois da primeira resposta da conversa, porque os DADOS JÁ CARREGADOS são do início da conversa." },
+  { name:"consultar_produto", description:"Busca UM produto da MIX pelo código interno, código de barras (EAN) ou nome (o nome pode vir aproximado da fala) e devolve estoque da loja e da Filial 2, preço de varejo, preço de atacado por quantidade, preço da caixa, promoção vigente, custo e margem, última entrada, vendas (hoje, ontem, 7 e 30 dias, mês e mês a mês) e outros produtos parecidos. Também mostra na tela o cartão do produto com foto e gráfico. Use SEMPRE que ele falar um código, um código de barras ou o nome de um produto.", parameters:{ type:"OBJECT", properties:{ busca:{ type:"STRING", description:"O código, o código de barras só com dígitos, ou o nome do produto como ele falou, com números em algarismos e medidas abreviadas (ex.: 562, 7898939720082, copo 200ml, marmita m65)" } }, required:["busca"] } },
   { name:"consultar_financeiro", description:"Executa uma consulta SQL SOMENTE LEITURA (SELECT/WITH) no banco financeiro do VR (schema vr: contas a pagar, a receber, fiscal/impostos, fechamento de caixa, precificação) e devolve as linhas em JSON.", parameters: SQL_PARAM }
 ]}];
 function soLeitura(s){
@@ -437,6 +447,78 @@ function soLeitura(s){
     throw new Error("Só consultas de leitura (SELECT) são permitidas.");
   if(/\b(lara_config|pin_hash|lara_audio|estoque\.usuario)\b/i.test(s))
     throw new Error("Essa tabela guarda senhas ou chaves e não pode ser lida pelo app.");
+}
+// ---------- Consulta de produto (código, código de barras ou nome falado) ----------
+const HJ = "(now() at time zone 'America/Fortaleza')::date";
+function pTxt(t){ return String(t||"").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/(\d)\s+(ML|L|G|KG|UN|CM|MM|M)\b/g,"$1$2").replace(/[^A-Z0-9,.\/ ]/g," ").replace(/\s+/g," ").trim().slice(0,80); }
+const pLit = s => "'"+String(s).replace(/'/g,"''")+"'";
+function sqlProdCandidatos(busca){
+  const t = pTxt(busca), dig = t.replace(/\D/g,""), soNum = /^[\d .]+$/.test(t) && dig.length>0;
+  const D = "translate(upper(p.descricao),'ÁÀÂÃÉÊÍÓÔÕÚÇ','AAAAEEIOOOUC')";
+  const pal = t.split(" ").filter(w => w.length>=2 || /\d/.test(w)).filter(w => !/^(DE|DA|DO|COM|PARA|O|A|E|UM|UMA|PRODUTO|CODIGO)$/.test(w)).slice(0,8);
+  const score = pal.length ? pal.map(w => "(case when "+D+" ~ "+pLit("(^|[^A-Z0-9])"+w.replace(/[.\/]/g,m=>"\\"+m)+"([^A-Z0-9]|$)")+" then 2 when "+D+" like "+pLit("%"+w+"%")+" then 1.5"+(w.length>=4 ? " when "+D+" like "+pLit("%"+w.slice(0,Math.max(3,w.length-2))+"%")+" then 1" : "")+" else 0 end)").join("+") : "0";
+  if(!soNum && !pal.length) return null;
+  const onde = soNum
+    ? "(p.id_produto::text = "+pLit(dig)+" or p.ean = "+pLit(dig)+" or ltrim(p.ean,'0') = "+pLit(dig.replace(/^0+/,""))+" or exists(select 1 from vr.fv_catalogo c where c.sku=p.id_produto::text and c.barcode="+pLit(dig)+") or exists(select 1 from vr.lara_prod l where l.id_produto=p.id_produto and l.ean="+pLit(dig)+"))"
+    : "("+score+") > 0";
+  return "with c as (select p.id_produto, p.descricao, p.precovenda, p.id_situacao, "+(soNum ? "case when p.id_produto::text="+pLit(dig)+" then 'codigo' else 'barras' end achado, 100" : "'nome' achado, ("+score+")")+" pts from vr.prec_prod p where p.id_loja=1 and "+onde+"), v as (select d.id_produto, sum(d.qtd*coalesce(nullif(d.emb,0),1)) q30 from vr.venda_item_doc d where d.data >= "+HJ+"-30 and d.id_produto in (select id_produto from c) and ((canal='PDV' and situacao=0) or (canal='ATACAREJO' and situacao=3)) group by 1) select c.*, coalesce(v.q30,0) q30, e.estoque_loja from c left join v using(id_produto) left join estoque.v_produto e using(id_produto) order by pts desc, (c.id_situacao=1) desc, coalesce(v.q30,0) desc, c.id_produto limit 8";
+}
+function sqlProdDetalhe(id){
+  id = parseInt(id,10); const H = HJ;
+  const mr = x => "round(100*(("+x+")-p.custosemimposto-("+x+")*(coalesce(p.icms_consumidor,0)+coalesce(p.piscofins_debito,0))/100)/nullif("+x+",0),1)";
+  const vend = "((canal='PDV' and situacao=0) or (canal='ATACAREJO' and situacao=3))";
+  const per = (w) => "(select round(sum(q),1)||' un, R$ '||round(sum(r),2) from v where "+w+")";
+  return "with p as (select * from vr.prec_prod where id_produto="+id+" and id_loja=1), v as (select d.data, d.canal, sum(d.qtd*coalesce(nullif(d.emb,0),1)) q, sum(d.valor-coalesce(d.desconto,0)) r from vr.venda_item_doc d where d.id_produto="+id+" and d.data >= least(date_trunc('month',"+H+")::date - interval '5 month', "+H+"-30)::date and "+vend+" group by 1,2), ue as (select n.dataentrada, coalesce(nullif(n.nomefantasia,''),n.razaosocial) fornecedor, i.quantidade*coalesce(nullif(i.qtdembalagem,0),1) qtd, i.custocomimposto from vr.prec_item i join vr.prec_nota n on n.id=i.id_notaentrada where i.id_produto="+id+" order by n.dataentrada desc, i.id desc limit 1), fa as (select min(preco_un) pmin from vr.fv_faixas where sku='"+id+"'), pr as (select min(valor_final) pmin from vr.promo_vr where id_produto="+id+" and id_loja=1 and id_situacao=1 and "+H+" between data_inicio and data_termino)"
+   +" select p.id_produto codigo, p.descricao produto, p.ean barras, case when p.id_situacao=1 then 'ativo' else 'inativo' end situacao, e.secao, e.categoria, e.fornecedor, e.estoque_loja, e.estoque_filial2, p.precovenda preco_varejo, nullif(p.precodiaseguinte,p.precovenda) preco_amanha, to_char(p.dataultimopreco,'DD/MM/YYYY') data_ultimo_preco,"
+   +" (select string_agg('a partir de '||round(f.qtd)||' un: R$ '||f.preco_un, ' | ' order by f.qtd) from vr.fv_faixas f where f.sku=p.id_produto::text) preco_atacado,"
+   +" (select 'R$ '||c.preco_cx||' a caixa com '||c.un_caixa from vr.fv_catalogo c where c.sku=p.id_produto::text and c.preco_cx>0 limit 1) preco_caixa,"
+   +" (select string_agg(x.descricao||': R$ '||x.valor_final||' até '||to_char(x.data_termino,'DD/MM')||coalesce(' ('||nullif(x.finalizadoras,'')||')',''), ' | ') from vr.promo_vr x where x.id_produto=p.id_produto and x.id_loja=1 and x.id_situacao=1 and "+H+" between x.data_inicio and x.data_termino) promocao,"
+   +" round(p.custocomimposto,4) custo_com_imposto, round(p.custosemimposto,4) custo_sem_imposto, round(p.customediocomimposto,4) custo_medio, p.icms_consumidor icms_venda_pct, p.piscofins_debito piscofins_venda_pct,"
+   +" "+mr("p.precovenda")+" margem_real_pct, round(100*(p.precovenda-p.custocomimposto)/nullif(p.precovenda,0),1) margem_bruta_pct, round(p.precovenda/nullif(p.custocomimposto,0),2) markup, "+mr("fa.pmin")+" margem_real_atacado_pct, "+mr("pr.pmin")+" margem_real_promocao_pct,"
+   +" (select to_char(dataentrada,'DD/MM/YYYY')||' '||fornecedor||', '||round(qtd)||' un a R$ '||round(custocomimposto,4) from ue) ultima_entrada,"
+   +" "+per("data="+H)+" venda_hoje, "+per("data="+H+"-1")+" venda_ontem, "+per("data>"+H+"-7")+" venda_7_dias,"
+   +" (select round(sum(q),1)||' un, R$ '||round(sum(r),2)||' (PDV R$ '||round(coalesce(sum(r) filter (where canal='PDV'),0),2)||', atacarejo R$ '||round(coalesce(sum(r) filter (where canal='ATACAREJO'),0),2)||')' from v where data>"+H+"-30) venda_30_dias,"
+   +" "+per("data>=date_trunc('month',"+H+")::date")+" venda_mes,"
+   +" (select string_agg(m||'='||round(qq,1)||' un/R$ '||round(rr,2), ' | ' order by m) from (select to_char(data,'YYYY-MM') m, sum(q) qq, sum(r) rr from v where data>=date_trunc('month',"+H+")::date - interval '5 month' group by 1) x) venda_por_mes,"
+   +" (select to_char(max(data),'DD/MM/YYYY') from vr.venda_item_doc where id_produto="+id+" and "+vend+") ultima_venda,"
+   +" round(coalesce((select sum(q) from v where data>"+H+"-30),0)/30.0,2) giro_dia, round(e.estoque_loja/nullif((select sum(q) from v where data>"+H+"-30)/30.0,0)) cobertura_dias,"
+   +" (select f.ean from vr.fv_foto f where f.status='ok' and f.ean in (p.ean, e.ean, (select c.barcode from vr.fv_catalogo c where c.sku=p.id_produto::text limit 1)) limit 1) foto_ean"
+   +" from p left join estoque.v_produto e on e.id_produto=p.id_produto cross join fa cross join pr";
+}
+async function sqlFin(sql){
+  if(srv()){ const r = await srvPost("/sql",{banco:"financeiro", sql, painel:true}); if(r.ok===false) throw new Error(r.erro||"falhou"); return r.rows||(r.dados?JSON.parse(r.dados):[]); }
+  return neonFetch($("dbFin").value.trim(), sql);
+}
+let gProdAte = 0;
+async function consultarProduto(busca){
+  const sc = sqlProdCandidatos(busca); if(!sc) return { ok:false, erro:"diga o código, o código de barras ou o nome do produto" };
+  const cand = await sqlFin(sc);
+  if(!cand.length) return { ok:true, encontrado:false, busca, como_responder:"Não achei nenhum produto com isso. Diga que não encontrou e peça outro pedaço do nome, o código ou o código de barras; ou tente de novo com só a palavra principal." };
+  const top = cand[0], n = Number(top.pts), seg = cand[1] ? Number(cand[1].pts) : -1;
+  const certeza = top.achado!=="nome" ? "alta" : (n > seg ? "alta" : "varios_parecidos");
+  const d = (await sqlFin(sqlProdDetalhe(top.id_produto)))[0] || {};
+  const outros = cand.slice(1, 6).map(c => ({ codigo:c.id_produto, produto:c.descricao, preco:c.precovenda, estoque:c.estoque_loja, vendidos_30_dias:c.q30 }));
+  const ped = gSemAcento(ultimaPergunta||"");
+  try{ mostrarProduto(d, /custo|margem|lucro|ganh/.test(ped)); }catch(e){ console.warn("cartao produto", e); }
+  const custo = { custo_com_imposto:d.custo_com_imposto, custo_sem_imposto:d.custo_sem_imposto, custo_medio:d.custo_medio, icms_venda_pct:d.icms_venda_pct, piscofins_venda_pct:d.piscofins_venda_pct, margem_real_pct:d.margem_real_pct, margem_bruta_pct:d.margem_bruta_pct, markup:d.markup, margem_real_atacado_pct:d.margem_real_atacado_pct, margem_real_promocao_pct:d.margem_real_promocao_pct, ultima_entrada:d.ultima_entrada };
+  const vendas = { hoje:d.venda_hoje||"nada", ontem:d.venda_ontem||"nada", ultimos_7_dias:d.venda_7_dias||"nada", ultimos_30_dias:d.venda_30_dias||"nada", mes_atual:d.venda_mes||"nada", mes_a_mes:d.venda_por_mes, ultima_venda:d.ultima_venda, giro_por_dia:d.giro_dia, cobertura_estoque_dias:d.cobertura_dias };
+  return { ok:true, encontrado:true, achado_por:top.achado, certeza,
+    produto:{ codigo:d.codigo, nome:d.produto, codigo_barras:d.barras, situacao:d.situacao, secao:d.secao, categoria:d.categoria, fornecedor:d.fornecedor, estoque_loja:d.estoque_loja, estoque_filial2:d.estoque_filial2, preco_varejo:d.preco_varejo, preco_atacado:d.preco_atacado||"sem preço de atacado por quantidade", preco_caixa:d.preco_caixa, promocao:d.promocao||"não está em promoção", preco_muda_amanha_para:d.preco_amanha, ultimo_reajuste:d.data_ultimo_preco },
+    vendas, custo_e_margem_so_se_ele_pedir: custo, outros_parecidos: outros,
+    como_responder: "Primeiro estoque (loja e Filial 2) e preços: varejo, atacado e promoção. Depois as vendas numa frase. Custo e margem só se ele pedir."+(certeza==="varios_parecidos"?" Há vários parecidos: fale do mais provável e cite 2 ou 3 dos outros_parecidos perguntando se era algum deles.":"") };
+}
+function mostrarProduto(d, comCusto){
+  if(!d || !d.codigo) return;
+  const n = v => Number(v)||0, R = v => "R$ "+n(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}), Q = v => n(v).toLocaleString("pt-BR",{maximumFractionDigits:1});
+  const T = x => gEsc(String(x==null?"":x).replace(/(\d+)\.0\b/g,"$1").replace(/(\d)\.(\d)/g,"$1,$2"));
+  const meses = String(d.venda_por_mes||"").split(" | ").filter(Boolean).map(x => { const [m, r] = x.split("="); const q = Number(String(r||"").split(" un")[0]); return { rotulo:["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][Number(m.slice(5,7))-1]||m, valor:q }; });
+  const info = ["<p><b>Atacado:</b> "+T(d.preco_atacado||"sem faixa de quantidade")+(d.preco_caixa?" · caixa "+T(d.preco_caixa):"")+"</p>", "<p><b>Promoção:</b> "+T(d.promocao||"não está em promoção")+"</p>", "<p><b>Vendas:</b> hoje "+T(d.venda_hoje||"nada")+" · 30 dias "+T(d.venda_30_dias||"nada")+"</p>"];
+  if(comCusto) info.push("<p><b>Custo:</b> "+R(d.custo_com_imposto)+" · margem real "+T(d.margem_real_pct)+"% · bruta "+T(d.margem_bruta_pct)+"%"+(d.margem_real_atacado_pct!=null?" · no atacado "+T(d.margem_real_atacado_pct)+"%":"")+(d.margem_real_promocao_pct!=null?" · na promoção "+T(d.margem_real_promocao_pct)+"%":"")+"</p>"+(d.ultima_entrada?"<p><b>Última entrada:</b> "+T(d.ultima_entrada)+"</p>":""));
+  const a = { titulo:String(d.produto||"Produto"), subtitulo:"código "+d.codigo+(d.barras?" · barras "+d.barras:"")+" · "+(d.secao||"")+" · dados do VR "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}), tipo:"colunas", unidade:"un",
+    destaques:[{rotulo:"Estoque loja",valor:n(d.estoque_loja),unidade:"un"},{rotulo:"Filial 2",valor:n(d.estoque_filial2),unidade:"un"},{rotulo:"Varejo",valor:n(d.preco_varejo),unidade:"R$"}].concat(d.promocao?[{rotulo:"Promoção",valor:n((String(d.promocao).match(/R\$ ([\d.]+)/)||[])[1]),unidade:"R$"}]:comCusto?[{rotulo:"Margem real",valor:n(d.margem_real_pct),unidade:"%"}]:[{rotulo:"Vendidos 30 dias",valor:n(String(d.venda_30_dias||"0").split(" un")[0]),unidade:"un"}]),
+    itens: meses.length>1 ? meses : [], produto: { id:d.codigo, info:info.join(""), foto:d.foto_ean||"" } };
+  mostrarGrafico(a); graficoDoTurno = true; gProdAte = Date.now()+60000;
+  if(d.foto_ean) sqlFin("select mime, encode(img,'base64') b from vr.fv_foto where status='ok' and ean="+pLit(d.foto_ean)+" limit 1").then(r => { const f = r && r[0]; if(!f || !f.b) return; const src = "data:"+(f.mime||"image/jpeg")+";base64,"+String(f.b).replace(/\s+/g,""); document.querySelectorAll('img[data-prod="'+d.codigo+'"]').forEach(i => { i.onload = () => i.classList.add("ok"); i.src = src; }); }).catch(e => console.warn("foto", e && e.message));
 }
 async function neonSQL(connStr, sql){
   if(!connStr) throw new Error("A conexão com o banco do VR ainda não foi configurada.");
@@ -474,6 +556,7 @@ async function runTool(name, args){
     return { ok:true, atualizado_as: hora, dados: partes.join("\n\n") };
   }
   if(name==="mostrar_grafico"){ try{ mostrarGrafico(args); return {ok:true, mostrado:true}; }catch(e){ return {ok:false, erro:String(e&&e.message||e)}; } }
+  if(name==="consultar_produto") return consultarProduto(args.busca||args.termo||args.codigo||"");
   if(srv() && (name==="consultar_sql" || name==="consultar_financeiro")){
     const s = String(args.sql||"").trim().replace(/;+\s*$/,""); soLeitura(s);
     return srvPost("/sql", { banco: name==="consultar_sql" ? "vendas" : "financeiro", sql: s });
@@ -500,11 +583,11 @@ const PAINEL = [
  ["f","PROMOÇÕES ATIVAS (valor_final = preço da promoção; compare com custo)", `select p.descricao, p.data_termino, p.valor_final, pp.precovenda preco_normal, round(pp.custocomimposto,2) custo, p.finalizadoras from vr.promo_vr p left join vr.prec_prod pp on pp.id_produto=p.id_produto and pp.id_loja=p.id_loja where p.id_situacao=1 and ${H} between p.data_inicio and p.data_termino order by p.data_termino limit 25`],
  ["f","CONTAS A PAGAR: EM ABERTO (vencido, hoje, prox7, total_em_aberto) E BAIXADAS HOJE NO VR (pago_hoje, com o maior vencimento baixado)", `select s, n, v, venc_max from (select case when vencimento < ${H} then '1 vencido' when vencimento=${H} then '2 hoje' else '3 prox7' end s, count(*) n, round(sum(valor),2) v, null::date venc_max from vr.v_pagar where situacao='ABERTO' and vencimento <= ${H}+7 group by 1 union all select '4 total_em_aberto', count(*), coalesce(round(sum(valor),2),0), max(vencimento) from vr.v_pagar where situacao='ABERTO' union all select '5 pago_hoje', count(*), coalesce(round(sum(valor),2),0), max(vencimento) from vr.v_pagar where pagamento=${H}) x order by 1`],
  ["f","NOTAS DE FORNECEDOR CONTRA A MIX AINDA NÃO LANÇADAS NO VR (autorizadas, sem entrada no VR), por idade, com TOTAL", `select coalesce(faixa,'TOTAL NÃO LANÇADO') faixa, count(*) notas, round(sum(valor)) valor, min(emissao)::date mais_antiga from (select case when emissao >= ${H}-7 then '1 últimos 7 dias' when emissao >= ${H}-30 then '2 de 8 a 30 dias' else '3 mais de 30 dias' end faixa, valor, emissao from conf.nfe n where id_loja=1 and coalesce(situacao,'AUTORIZADA')='AUTORIZADA' and not carregado and not exists(select 1 from vr.prec_nota p where p.chavenfe=n.chave)) x group by rollup(faixa) order by 1`],
- ["f","COMPOSIÇÃO DOS KITS MONTADOS (componente xQTD por kit, est = estoque atual do componente na loja; ACRESCIMO e MONTAGEM KIT são o valor da montagem, não mercadoria, estoque negativo deles é normal)", `with c as (select substring(observacao from ' DO ([0-9]+)')::int kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, id_produto, quantidade q from vr.logest where observacao like 'BAIXA COMPONENTE%'), k as (select id_produto kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, sum(quantidade) qk from vr.logest where observacao like 'ACERTO AUTO ATACAREJO KIT%' group by 1,2,3) select c.kit, trim(kp.descricao) kit_nome, round(kp.precovenda,2) preco, string_agg(distinct coalesce(p.descricao,c.id_produto::text) || ' x' || round(c.q/nullif(k.qk,0),2)::text || ' (est ' || coalesce(round(p.estoque)::text,'?') || ')', '; ') componentes from c join k on k.kit=c.kit and k.ped=c.ped and k.datahora=c.datahora left join vr.prec_prod kp on kp.id_produto=c.kit and kp.id_loja=1 left join vr.prec_prod p on p.id_produto=c.id_produto and p.id_loja=1 group by 1,2,3`],
+ ["f","COMPOSIÇÃO DOS KITS MONTADOS (componente xQTD por kit, est = estoque atual do componente na loja; ACRESCIMO e MONTAGEM KIT são o valor da montagem, não mercadoria, estoque negativo deles é normal)", `with c as (select substring(observacao from ' DO ([0-9]+)')::int kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, id_produto, quantidade q from vr.logest where observacao like 'BAIXA COMPONENTE%'), k as (select id_produto kit, substring(observacao from 'PED ([0-9]+)') ped, datahora, sum(quantidade) qk from vr.logest where observacao like 'ACERTO AUTO ATACAREJO KIT%' group by 1,2,3) select c.kit, trim(kp.descricao) kit_nome, round(kp.precovenda,2) preco, string_agg(distinct coalesce(p.descricao,c.id_produto::text) || ' x' || round(c.q/nullif(k.qk,0),2)::text || ' (est ' || coalesce(round(p.estoque)::text,'?') || ')', ' | ') componentes from c join k on k.kit=c.kit and k.ped=c.ped and k.datahora=c.datahora left join vr.prec_prod kp on kp.id_produto=c.kit and kp.id_loja=1 left join vr.prec_prod p on p.id_produto=c.id_produto and p.id_loja=1 group by 1,2,3`],
  ["v","METAS DO MÊS ATUAL (já calculado: pct = % atingido, falta = R$ que falta, dias_uteis_rest = dias de segunda a sábado que faltam contando hoje, por_dia = quanto vender por dia útil). Use estes números prontos, não recalcule", `with m as (select chave, valor from gestao.metas_mes where mes = date_trunc('month',${H})::date and chave like 'pessoa:%'), v as (select canal, vendedor, sum(valor) v from vr_docs where data >= date_trunc('month',${H})::date group by 1,2), du as (select count(*) n from generate_series(${H}, (date_trunc('month',${H})+interval '1 month - 1 day')::date, '1 day') g where extract(dow from g)<>0), t as (select m.chave, round(m.valor) meta, round(coalesce(v.v,0)) vendido from m left join v on 'pessoa:'||v.canal||':'||v.vendedor = m.chave) select chave, meta, vendido, round(100.0*vendido/nullif(meta,0),1) pct, greatest(meta-vendido,0) falta, (select n from du) dias_uteis_rest, round(greatest(meta-vendido,0)/nullif((select n from du),0)) por_dia from (select * from t union all select 'TOTAL DA LOJA', sum(meta), sum(vendido) from t) x order by meta desc`],
  ["v","COMPRAS (tipo COMPRA) DO MÊS ATUAL E DO MÊS ANTERIOR (compra ÷ venda deve ficar até 65%)", `select (select round(sum(valor)) from vr_compras where tipo ilike 'COMPRA%' and data >= date_trunc('month',${H})::date) compras_mes, (select round(sum(valor)) from vr_compras where tipo ilike 'COMPRA%' and data >= (date_trunc('month',${H}) - interval '1 month')::date and data < date_trunc('month',${H})::date) compras_mes_anterior`],
  ["f","FECHAMENTO DE CAIXA DE ONTEM E ANTEONTEM (só Dinheiro é conferido: sobra_falta = entregue − esperado do Dinheiro; venda = venda do sistema; cancel = cupons cancelados e R$)", `select data, operador, situacao, round(sum(venda_sistema),2) venda, round(sum(entregue-esperado) filter (where finalizadora ilike 'dinheiro'),2) sobra_falta, max(cupons_cancelados) cancel, round(max(cancelamento),2) v_cancel, round(max(desconto),2) desconto_cx from vr.v_caixa_fech where data >= ${H}-2 and data < ${H} group by 1,2,3 order by 1,2`],
- ["f","ROBÔ FISCAL: ALERTAS DAS NOTAS DE ENTRADA DOS ÚLTIMOS 7 DIAS (gravidade ALTA primeiro; impacto em R$)", `select gravidade, count(*) itens, round(sum(impacto),2) impacto, string_agg(distinct fornecedor, '; ') filter (where gravidade='ALTA') fornecedores_alta from fiscal.v_robo where dataentrada >= ${H}-7 and gravidade in ('ALTA','MÉDIA') group by 1 order by 1`],
+ ["f","ROBÔ FISCAL: ALERTAS DAS NOTAS DE ENTRADA DOS ÚLTIMOS 7 DIAS (gravidade ALTA primeiro; impacto em R$)", `select gravidade, count(*) itens, round(sum(impacto),2) impacto, string_agg(distinct fornecedor, ' | ') filter (where gravidade='ALTA') fornecedores_alta from fiscal.v_robo where dataentrada >= ${H}-7 and gravidade in ('ALTA','MÉDIA') group by 1 order by 1`],
  ["f","APP DAS VENDEDORAS (FV): PEDIDOS ENVIADOS AO VR HOJE E ONTEM POR STATUS (erro = falhou)", `select (criado_em at time zone 'America/Fortaleza')::date dia, status, count(*) n, count(*) filter (where coalesce(erro,'')<>'') com_erro from vr.fv_envio where (criado_em at time zone 'America/Fortaleza')::date >= ${H}-1 group by 1,2 order by 1,2`],
  ["f","NOTAS FISCAIS DE SAÍDA DOS ÚLTIMOS 7 DIAS CANCELADAS OU INUTILIZADAS", `select situacao, count(*) n, round(sum(valortotal),2) v from vr.nf_saida where datahoraemissao >= ${H}-7 and situacao <> 'AUTORIZADA' group by 1`],
  ["v","LARA: ATENDIMENTOS PASSADOS À EQUIPE HOJE E ONTEM, E CLIENTES ESPERANDO PRODUTO", `select 'atendimentos hoje' item, count(*)::text n from atendimentos where (criado_em at time zone 'America/Fortaleza')::date = ${H} union all select 'atendimentos ontem', count(*)::text from atendimentos where (criado_em at time zone 'America/Fortaleza')::date = ${H}-1 union all select 'avise-me pendentes', count(*)::text from avise_me where avisado_em is null union all select 'ofertas ativas da Lara', count(*)::text from lara_ofertas where ativo`],
@@ -797,7 +880,7 @@ function handle(m){
   if(tIn && (/[\p{L}\p{N}]/u.test(tIn) || userBubble)){
     window.__ouviu = true;
     if(botBubble && !sc.interrupted){ botBubble = null; botText = ""; }
-    if(!userBubble){ userBubble = bubble("user",""); userText=""; }
+    if(!userBubble){ userBubble = bubble("user",""); userText=""; gProdAte = 0; }
     userText += tIn; ultimaPergunta = userText; userBubble.set(userText.trim()); caption(userText.trim(),"you"); $("lgVoce").lastChild.textContent = userText.trim();
     tSpeechEnd = performance.now(); waitingFirstAudio = true;
   }
@@ -823,6 +906,7 @@ async function runTools(tc){
     try{ response = await runTool(fc.name, fc.args||{}); }
     catch(e){ response = {ok:false, erro:String(e && e.message || e)}; }
     if(fc.name==="dados_atualizados" && response && response.ok) b.set("dados atualizados às "+response.atualizado_as); else
+    if(fc.name==="consultar_produto" && response && response.ok) b.set(response.encontrado ? "produto: "+((response.produto||{}).nome||"") : "produto não encontrado"); else
     b.set(response && response.ok===false ? "erro na consulta: " + response.erro : "consulta ok, " + ((response && response.linhas) ?? 0) + " linhas");
     if(response && response.ok===false) console.warn("consulta falhou", fc.args && fc.args.sql, response.erro);
     responses.push({ id: fc.id, name: fc.name, response });
@@ -841,6 +925,7 @@ function gHtml(a){
   const u=a.unidade||"", it=(Array.isArray(a.itens)?a.itens:[]).filter(x=>x&&x.rotulo!=null).slice(0,12).map(x=>({r:String(x.rotulo),v:Number(x.valor)||0}));
   let h='<div class="g-t"><i></i><span>'+gEsc(a.titulo||"Gráfico")+'</span><span class="live"><b></b>AO VIVO</span><button type="button" data-x aria-label="Fechar gráfico">✕</button></div>';
   h+='<div class="g-s">'+gEsc(a.subtitulo||("dados do VR · "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})))+'</div>';
+  if(a.produto) h+='<div class="g-p"><img data-prod="'+gEsc(a.produto.id)+'" alt="foto do produto"><div>'+(a.produto.info||"")+'</div></div>';
   const ds=(Array.isArray(a.destaques)?a.destaques:[]).slice(0,4);
   if(ds.length) h+='<div class="g-k">'+ds.map(d=>{ const uu=d.unidade!=null?d.unidade:u; return '<div><small>'+gEsc(d.rotulo)+'</small><b data-n="'+(Number(d.valor)||0)+'" data-u="'+gEsc(uu)+'">'+gEsc(gFmt(d.valor,uu))+'</b></div>'; }).join("")+'</div>';
   const t=a.tipo, max=Math.max(1,...it.map(x=>Math.abs(x.v)));
@@ -890,7 +975,7 @@ function mostrarGrafico(a, semLog){
   if(!semLog) try{ const t=document.createElement("div"); t.className="turn graf"; const c=document.createElement("section"); c.className="grafico"; c.innerHTML=gHtml(a); const bx=c.querySelector("[data-x]"); if(bx) bx.remove(); t.append(c); $("log").append(t); gAnima(c); $("log").scrollTop=$("log").scrollHeight; }catch(e){}
   console.info("grafico:", a.tipo, a.titulo);
 }
-window.mostrarGrafico = mostrarGrafico;
+window.mostrarGrafico = mostrarGrafico; window.mostrarProduto = mostrarProduto; window.consultarProduto = consultarProduto;
 
 // ---------- Botão "Não interromper" ----------
 let travado = false;
@@ -957,11 +1042,12 @@ let gFalaT = null;
 function graficoAoFalar(){ clearTimeout(gFalaT); gFalaT = setTimeout(() => { try{
   const frases = botText.split(/(?<=[.!?])\s+/); const prontas = /[.!?]\s*$/.test(botText) ? frases : frases.slice(0,-1);
   const ult = prontas.slice(-1)[0] || "";
-  if(ult && Date.now()-gTrocaEm > 4000){ const g = graficoPara(ult); if(g && (g.itens||[]).length && (!gAtual || g.titulo!==gAtual.titulo)){ mostrarGrafico(g, graficoDoTurno); graficoDoTurno = true; } }
+  if(ult && Date.now()-gTrocaEm > 4000 && Date.now() > gProdAte){ const g = graficoPara(ult); if(g && (g.itens||[]).length && (!gAtual || g.titulo!==gAtual.titulo)){ mostrarGrafico(g, graficoDoTurno); graficoDoTurno = true; } }
   const rec = gSemAcento(botText.slice(-70)); const box = $("grafico"); if(!box || box.hidden) return;
   box.querySelectorAll(".g-b>div,.g-c>div,.g-d li,.g-r>div,.g-m>div").forEach(el => { const n = gSemAcento((el.querySelector("span")||el).textContent).split(/[\s(·]+/).find(w=>w.length>=4); if(n && rec.includes(n) && !el.classList.contains("fala")){ el.classList.add("fala"); setTimeout(()=>el.classList.remove("fala"),1700); } });
 }catch(e){ console.warn("grafico ao falar", e); } }, 300); }
 function tentarGrafico(texto){
+  if(Date.now() < gProdAte) return false;
   try{ const g=graficoPara(texto); if(g && (g.itens||[]).length){ mostrarGrafico(g); graficoDoTurno=true; return true; } }catch(e){ console.warn("grafico falhou", e); }
   return false;
 }
