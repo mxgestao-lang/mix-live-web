@@ -1,0 +1,5 @@
+{
+  "versao": "2026-12-05",
+  "texto": "Este bloco é atualizado à distância quando a MIX cria algo novo (tabelas, regras, sistemas). Por enquanto: os mapas das tabelas no painel mostram tudo que existe nos dois bancos; se aparecer tabela nova de outro sistema da MIX (Lara, FV, M5, conferência, compras), consulte as colunas dela em information_schema.columns antes de responder.",
+  "painel": []
+}
