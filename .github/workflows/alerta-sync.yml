@@ -1,0 +1,85 @@
+name: alerta-sync
+# Confere a cada 15 min se as sincronizações do VR continuam gravando no banco.
+# Só leitura. Não imprime dados nem segredos no log.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: "Mandar notificação de teste"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: alerta-sync
+  cancel-in-progress: false
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Estado anterior
+        uses: actions/cache/restore@v4
+        with:
+          path: estado
+          key: alerta-estado-${{ github.run_id }}
+          restore-keys: alerta-estado-
+      - name: Conferir
+        env:
+          CFG: ${{ secrets.MONITOR_CFG }}
+          TESTE: ${{ inputs.teste }}
+        run: |
+          set -u
+          mkdir -p estado && touch estado/.ok
+          V=$(jq -r .v <<<"$CFG"); F=$(jq -r .f <<<"$CFG"); TOPIC=$(jq -r .topic <<<"$CFG")
+          echo "::add-mask::$TOPIC"
+          avisa(){ curl -s -o /dev/null -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "https://ntfy.sh/$TOPIC"; }
+          if [ ! -f estado/.ligado ]; then touch estado/.ligado; TESTE=true; fi
+          if [ "$TESTE" = "true" ]; then avisa "Mix Live: teste" default white_check_mark "Alerta de sincronização ligado. Se a carga do VR parar mais de 30 min, você recebe aviso aqui."; exit 0; fi
+          q(){ h=$(sed -E 's#.*@([^/:?]+).*#\1#' <<<"$1"); curl -s --max-time 40 "https://$h/sql" -H "Neon-Connection-String: $1" --data-binary "$(jq -cn --arg s "$2" '{query:$s}')"; }
+          RV=$(q "$V" "select round(extract(epoch from now()-(select max(criado_em) from vr_cargas))/60)::int carga, round(extract(epoch from now()-(select max(atualizado_em) from estoque_vr))/60)::int estoque")
+          RF=$(q "$F" "select round(extract(epoch from now()-(select max(atualizado_em) from vr.fv_cli_credito))/60)::int credito, round(extract(epoch from now()-(select max(carregado_em) from vr.raw))/60)::int fin")
+          H=$(TZ=America/Fortaleza date +%-H); AGORA=$(date +%s)
+          DIA=0; [ "$H" -ge 7 ] && [ "$H" -lt 21 ] && DIA=1
+          # nome|minutos|limite|descrição  (limite 0 = não conferir nesse horário)
+          linhas=()
+          v_ok=$(jq -r '.rows[0].carga // empty' <<<"$RV" 2>/dev/null)
+          f_ok=$(jq -r '.rows[0].credito // empty' <<<"$RF" 2>/dev/null)
+          if [ -z "$v_ok" ]; then linhas+=("banco_vendas|999|0|o robô não conseguiu ler o banco de vendas"); else
+            linhas+=("carga|$(jq -r .rows[0].carga <<<"$RV")|$([ $DIA = 1 ] && echo 30 || echo 90)|Resumo de vendas do VR (Relatórios)")
+            linhas+=("estoque|$(jq -r .rows[0].estoque <<<"$RV")|$([ $DIA = 1 ] && echo 30 || echo 0)|Estoque da Lara (Lara - Estoque VR)")
+          fi
+          if [ -z "$f_ok" ]; then linhas+=("banco_fin|999|0|o robô não conseguiu ler o banco financeiro"); else
+            linhas+=("credito|$(jq -r .rows[0].credito <<<"$RF")|30|Crédito e bloqueio de clientes no FV")
+            linhas+=("fin|$(jq -r .rows[0].fin <<<"$RF")|$([ $DIA = 1 ] && echo 45 || echo 120)|Financeiro e Fiscal")
+          fi
+          for l in "${linhas[@]}"; do
+            IFS='|' read -r nome min lim desc <<<"$l"
+            arq="estado/$nome"; antes=$(cat "$arq" 2>/dev/null || echo "")
+            if [[ "$nome" == banco_* ]]; then
+              # falha de leitura: só avisa na 2ª seguida
+              n=$(( ${antes:-0} + 1 )); echo $n > "$arq"
+              [ $n -eq 2 ] && avisa "Mix Live: alerta não consegue ler o banco" high warning "Duas conferências seguidas sem conseguir ler: $desc."
+              continue
+            fi
+            if [ "$lim" -gt 0 ] && [ "$min" -gt "$lim" ]; then
+              if [ -z "$antes" ] || [ $((AGORA - antes)) -ge 7200 ]; then
+                hm=$(TZ=America/Fortaleza date -d "@$((AGORA - min*60))" +%H:%M)
+                avisa "Sincronização parada: $desc" high rotating_light "Sem gravar desde $hm (há $min min). Confira a tarefa no servidor da loja."
+                echo "$AGORA" > "$arq"
+              fi
+            else
+              if [ -n "$antes" ]; then avisa "Voltou: $desc" default white_check_mark "Voltou a gravar (última há $min min)."; fi
+              rm -f "$arq"
+            fi
+          done
+          for b in banco_vendas banco_fin; do printf '%s\n' "${linhas[@]}" | grep -q "^$b|" || rm -f "estado/$b"; done
+          echo "conferido"
+      - name: Guardar estado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: estado
+          key: alerta-estado-${{ github.run_id }}
