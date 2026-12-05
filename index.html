@@ -721,6 +721,15 @@ function carregarPainel(){
   return painelP;
 }
 function painelPronto(){ return !!(($("dbVendas").value.trim() && $("dbFin").value.trim()) || srv()); }
+// Minutos desde que a loja abriu hoje (Fortaleza); 0 = loja fechada agora. Seg a sex 8h-18h, sáb 8h-14h, domingo e 25/12 fechada.
+function minLojaAberta(){
+  const f=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Fortaleza",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",weekday:"short",hourCycle:"h23"}).formatToParts(new Date());
+  const g=t=>(f.find(x=>x.type===t)||{}).value;
+  const dia=g("year")+"-"+g("month")+"-"+g("day"), ds=g("weekday"), m=(+g("hour"))*60+(+g("minute"));
+  if(["2026-12-25"].includes(dia) || ds==="Sun") return 0;
+  const fim=(ds==="Sat"?14:18)*60;
+  return (m>=480 && m<fim) ? m-480 : 0;
+}
 async function carregarPainel1(){
   await Promise.race([remotoP, new Promise(r=>setTimeout(r,3000))]);
   const t0 = performance.now();
@@ -744,7 +753,7 @@ async function carregarPainel1(){
   for(const [titulo, rows] of await Promise.race([igP, new Promise(r=>setTimeout(()=>r([]),4000))])){ painelDados[titulo] = rows; res.push("## "+titulo+"\n"+linhas(rows)); }
   painelTxt = res.join("\n\n"); painelEm = Date.now();
   { const d=$("dadosEm"); if(d){ const nf=painelErros.length, ok=nf===0; d.textContent = ok ? "dados do VR às "+hora : (nf===lista.length ? "dados do VR: falhou" : "dados às "+hora+" ("+nf+" de "+lista.length+" com falha)"); d.dataset.ok = ok?"1":"0"; } }
-  try{ const uc=(painelDados[Object.keys(painelDados).find(k=>k.startsWith("ÚLTIMA CARGA DO RESUMO"))]||[])[0]; if(uc && +uc.minutos_atras>30){ const d=$("dadosEm"); if(d){ d.textContent="resumo de vendas parado desde "+uc.ultima_carga; d.dataset.ok="0"; } note("Aviso: o servidor da loja parou de mandar o resumo de vendas às "+uc.ultima_carga+". A venda de hoje vem da fonte reserva; meta e ranking podem estar atrasados.","err"); } }catch(e){}
+  try{ const uc=(painelDados[Object.keys(painelDados).find(k=>k.startsWith("ÚLTIMA CARGA DO RESUMO"))]||[])[0]; const ab=minLojaAberta(); if(uc && ab>30 && Math.min(+uc.minutos_atras, ab)>30){ const d=$("dadosEm"); if(d){ d.textContent="resumo de vendas parado desde "+uc.ultima_carga; d.dataset.ok="0"; } note("Aviso: o servidor da loja parou de mandar o resumo de vendas às "+uc.ultima_carga+". A venda de hoje vem da fonte reserva; meta e ranking podem estar atrasados.","err"); } }catch(e){}
   console.info("painel carregado em", Math.round(performance.now()-t0), "ms,", painelTxt.length, "caracteres");
   return painelTxt = "DADOS JÁ CARREGADOS DO VR às "+hora+" (use estes números para responder NA HORA, sem consultar; só consulte o que não estiver aqui ou se ele pedir atualizar):\n"+painelTxt;
 }

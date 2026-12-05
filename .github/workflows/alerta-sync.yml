@@ -1,5 +1,5 @@
 name: alerta-sync
-# Confere a cada 15 min se as sincronizações do VR continuam gravando no banco.
+# Confere a cada 15 min, só com a loja aberta, se as sincronizações do VR continuam gravando no banco.
 # Só leitura. Não imprime dados nem segredos no log.
 on:
   schedule:
@@ -43,6 +43,15 @@ jobs:
           RV=$(q "$V" "select round(extract(epoch from now()-(select max(criado_em) from vr_cargas))/60)::int carga, round(extract(epoch from now()-(select max(atualizado_em) from estoque_vr))/60)::int estoque")
           RF=$(q "$F" "select round(extract(epoch from now()-(select max(atualizado_em) from vr.fv_cli_credito))/60)::int credito, round(extract(epoch from now()-(select max(carregado_em) from vr.raw))/60)::int fin, round(extract(epoch from (select max(datahoraemissao) from vr.ped_atac)-(select max(datahora) from vr.logest))/60)::int movs_atraso, round(extract(epoch from (now() at time zone 'America/Fortaleza')-(select max(datahora) from vr.logest))/60)::int movs")
           H=$(TZ=America/Fortaleza date +%-H); AGORA=$(date +%s)
+          # Horário da loja (Fortaleza): seg a sex 8h-18h, sáb 8h-14h; domingo e dias de FECHADA, sem expediente.
+          # Fora dele não avisa nada (parado é normal). Ao reabrir, só avisa se o dado ficou parado o limite inteiro desde a abertura.
+          FECHADA=" 2026-12-25 "
+          DS=$(TZ=America/Fortaleza date +%u); HOJE=$(TZ=America/Fortaleza date +%F)
+          FIM=0; [ "$DS" -le 5 ] && FIM=18; [ "$DS" = 6 ] && FIM=14
+          [[ "$FECHADA" == *" $HOJE "* ]] && FIM=0
+          ABRE=$(TZ=America/Fortaleza date -d "$HOJE 08:00" +%s)
+          if [ "$FIM" = 0 ] || [ "$H" -lt 8 ] || [ "$H" -ge "$FIM" ]; then echo "loja fechada, nada a conferir"; exit 0; fi
+          ABERTA_MIN=$(( (AGORA - ABRE) / 60 ))
           DIA=0; [ "$H" -ge 7 ] && [ "$H" -lt 21 ] && DIA=1
           # nome|minutos|limite|descrição  (limite 0 = não conferir nesse horário)
           linhas=()
@@ -67,6 +76,8 @@ jobs:
               [ $n -eq 2 ] && avisa "Mix Live: alerta não consegue ler o banco" high warning "Duas conferências seguidas sem conseguir ler: $desc."
               continue
             fi
+            # parado só conta a partir da abertura de hoje
+            [ "$nome" != "movs" ] && [ "$min" -gt "$ABERTA_MIN" ] && min=$ABERTA_MIN
             if [ "$lim" -gt 0 ] && [ "$min" -gt "$lim" ]; then
               if [ -z "$antes" ] || [ $((AGORA - antes)) -ge 7200 ]; then
                 hm=$(TZ=America/Fortaleza date -d "@$((AGORA - real*60))" +%H:%M)
