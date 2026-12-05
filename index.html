@@ -606,7 +606,9 @@ const fmtMs = v => v<1000 ? Math.round(v)+" ms" : (v/1000).toFixed(1).replace(".
 
 // ---------- Preferências locais ----------
 const PREFS = ["server","pin","key","model","voice","sens","silence","extra","dbVendas","dbFin"];
-function loadPrefs(){ const C = window.MIX_CONFIG || {}; for(const k of ["key","dbVendas","dbFin","server","pin"]) if(C[k]) $(k).value = C[k]; try{ for(const k of PREFS){ const v=localStorage.getItem("fvl."+k); if(v!==null) $(k).value=v; } const s=localStorage.getItem("fvl.search"); if(s!==null) $("search").checked = s==="1"; }catch{} }
+function loadPrefs(){ const C = window.MIX_CONFIG || {}; for(const k of ["key","dbVendas","dbFin","server","pin"]) if(C[k]) $(k).value = C[k]; try{ for(const k of PREFS){ const v=localStorage.getItem("fvl."+k); if(v!==null) $(k).value=v; } const s=localStorage.getItem("fvl.search"); if(s!==null) $("search").checked = s==="1"; }catch{}
+  // Versão com servidor MIX: o endereço e o PIN do config valem sobre o que ficou salvo, e as chaves antigas saem do aparelho
+  if(C.server){ $("server").value = C.server; if(C.pin) $("pin").value = C.pin; for(const k of ["key","dbVendas","dbFin"]){ $(k).value = C[k]||""; try{ localStorage.removeItem("fvl."+k); }catch{} } } }
 function savePrefs(){ try{ for(const k of PREFS) localStorage.setItem("fvl."+k,$(k).value); localStorage.setItem("fvl.search",$("search").checked?"1":"0"); }catch{} }
 loadPrefs(); if(!$("key").value && !$("server").value){ $("cfg").open = true; document.body.classList.add("cfg"); }
 document.querySelectorAll("#cfg input,#cfg select").forEach(el=>el.addEventListener("change",savePrefs));
