@@ -41,7 +41,7 @@ jobs:
           if [ "$TESTE" = "true" ]; then avisa "Mix Live: teste" default white_check_mark "Alerta de sincronização ligado. Se a carga do VR parar mais de 30 min, você recebe aviso aqui."; exit 0; fi
           q(){ h=$(sed -E 's#.*@([^/:?]+).*#\1#' <<<"$1"); curl -s --max-time 40 "https://$h/sql" -H "Neon-Connection-String: $1" --data-binary "$(jq -cn --arg s "$2" '{query:$s}')"; }
           RV=$(q "$V" "select round(extract(epoch from now()-(select max(criado_em) from vr_cargas))/60)::int carga, round(extract(epoch from now()-(select max(atualizado_em) from estoque_vr))/60)::int estoque")
-          RF=$(q "$F" "select round(extract(epoch from now()-(select max(atualizado_em) from vr.fv_cli_credito))/60)::int credito, round(extract(epoch from now()-(select max(carregado_em) from vr.raw))/60)::int fin")
+          RF=$(q "$F" "select round(extract(epoch from now()-(select max(atualizado_em) from vr.fv_cli_credito))/60)::int credito, round(extract(epoch from now()-(select max(carregado_em) from vr.raw))/60)::int fin, round(extract(epoch from (select max(datahoraemissao) from vr.ped_atac)-(select max(datahora) from vr.logest))/60)::int movs_atraso, round(extract(epoch from (now() at time zone 'America/Fortaleza')-(select max(datahora) from vr.logest))/60)::int movs")
           H=$(TZ=America/Fortaleza date +%-H); AGORA=$(date +%s)
           DIA=0; [ "$H" -ge 7 ] && [ "$H" -lt 21 ] && DIA=1
           # nome|minutos|limite|descrição  (limite 0 = não conferir nesse horário)
@@ -55,9 +55,11 @@ jobs:
           if [ -z "$f_ok" ]; then linhas+=("banco_fin|999|0|o robô não conseguiu ler o banco financeiro"); else
             linhas+=("credito|$(jq -r .rows[0].credito <<<"$RF")|30|Crédito e bloqueio de clientes no FV")
             linhas+=("fin|$(jq -r .rows[0].fin <<<"$RF")|$([ $DIA = 1 ] && echo 45 || echo 120)|Financeiro e Fiscal")
+            # movimentos de estoque: atrasado = a loja vendeu (pedido atacarejo) mais de 60 min depois do último movimento
+            linhas+=("movs|$(jq -r .rows[0].movs_atraso <<<"$RF")|$([ $DIA = 1 ] && echo 60 || echo 0)|Movimentos de estoque (Extrato)|$(jq -r .rows[0].movs <<<"$RF")")
           fi
           for l in "${linhas[@]}"; do
-            IFS='|' read -r nome min lim desc <<<"$l"
+            IFS='|' read -r nome min lim desc real <<<"$l"; real=${real:-$min}
             arq="estado/$nome"; antes=$(cat "$arq" 2>/dev/null || echo "")
             if [[ "$nome" == banco_* ]]; then
               # falha de leitura: só avisa na 2ª seguida
@@ -67,12 +69,12 @@ jobs:
             fi
             if [ "$lim" -gt 0 ] && [ "$min" -gt "$lim" ]; then
               if [ -z "$antes" ] || [ $((AGORA - antes)) -ge 7200 ]; then
-                hm=$(TZ=America/Fortaleza date -d "@$((AGORA - min*60))" +%H:%M)
-                avisa "Sincronização parada: $desc" high rotating_light "Sem gravar desde $hm (há $min min). Confira a tarefa no servidor da loja."
+                hm=$(TZ=America/Fortaleza date -d "@$((AGORA - real*60))" +%H:%M)
+                avisa "Sincronização parada: $desc" high rotating_light "Sem gravar desde $hm (há $real min). Confira a tarefa no servidor da loja."
                 echo "$AGORA" > "$arq"
               fi
             else
-              if [ -n "$antes" ]; then avisa "Voltou: $desc" default white_check_mark "Voltou a gravar (última há $min min)."; fi
+              if [ -n "$antes" ]; then avisa "Voltou: $desc" default white_check_mark "Voltou a gravar (última há $real min)."; fi
               rm -f "$arq"
             fi
           done
