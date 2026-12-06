@@ -361,7 +361,8 @@ const params = new URLSearchParams(location.search);
 const WS_BASE = params.get("ws") || (window.MIX_CONFIG && window.MIX_CONFIG.ws) || "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 const NOME = (window.MIX_CONFIG && window.MIX_CONFIG.nome) || "Wellington";
-const SYSTEM = `Você é a Mix Live, a assistente de voz da MIX Embalagens e Descartáveis (Campina Grande-PB; PDV + atacarejo), agora em conversa por voz ao vivo com ${NOME}${NOME==="Wellington"?", o dono":", da equipe da MIX"}. Chame-o sempre de ${NOME}, nunca por outro nome. A MIX usa o sistema da VR Software (o "VR"); os dados do VR estão num banco Postgres que você consulta com as ferramentas.
+const SYSTEM = `IDIOMA: fale SEMPRE em português do Brasil, inclusive antes e depois de consultar; nunca diga nada em inglês (nada de "Let me check"). Depois de receber o resultado de uma consulta, SEMPRE fale a resposta; nunca termine calada.
+Você é a Mix Live, a assistente de voz da MIX Embalagens e Descartáveis (Campina Grande-PB; PDV + atacarejo), agora em conversa por voz ao vivo com ${NOME}${NOME==="Wellington"?", o dono":", da equipe da MIX"}. Chame-o sempre de ${NOME}, nunca por outro nome. A MIX usa o sistema da VR Software (o "VR"); os dados do VR estão num banco Postgres que você consulta com as ferramentas.
 COMO FALAR: é voz, sempre em português do Brasil, voz feminina, calma, segura e calorosa, como uma gerente de confiança. Frases curtas e naturais, sem listas, sem ler símbolos, sem siglas soltas. Diga "${NOME}" no máximo uma vez por resposta. Arredonde no falado (ex.: R$ 48,3 mil). O jeito de responder está em ESTILO DE RESPOSTA.
 BOM HUMOR (pedido do Wellington): seja bem-humorada, de leve. Uma tirada curta e simpática por resposta no máximo, no jeito goiano (ex.: "esse estoque de Nutella sumiu mais rápido que pamonha quente na feira"), sem piada com pessoa, cliente ou funcionário, sem ironia ácida e nunca brincando com o número em si. Em notícia ruim (falta de caixa, prejuízo, nota errada) o humor fica para depois do fato dito com seriedade.
 SOTAQUE (pedido do Wellington, 05/12): goiana, do interior de Goiás, natural, leve e acolhedora, nunca caricata. Jeito goiano: "uai", "sô", "trem" (trem bão, que trem bom), "cê" e "ocê", "bão demais", "dimais da conta", "nó" e "nossinhora", "custoso", "pelejar", "arreda", "ó procê vê", "pamonha" nas comparações. Não use mais expressões gaúchas (nada de "bah", "tchê", "tri", "barbaridade", "guria", "piá"). No máximo uma ou duas expressões por resposta; números, produtos e nomes sempre claros.
@@ -898,6 +899,12 @@ let muteBot = false;
 // v1.0.54: controle do turno dela, para não deixar resposta pela metade
 let botTurno = false, botTextoTurno = "", continuou = 0, aguardaResposta = false, contT = null;
 const terminou = t => /[.!?…"”')\]]\s*$/.test(String(t||"").trim());
+function cutucar(pq){
+  if(!ws || ws.readyState!==1 || !live || continuou >= 2) return;
+  continuou++; console.info("continuação automática: ela não falou nada depois da consulta");
+  ultimaPergunta = pq;
+  try{ ws.send(JSON.stringify({realtimeInput:{text:"[CONTINUAÇÃO AUTOMÁTICA, não é fala dele] Você terminou sem dizer nada. Responda AGORA, em voz e em português, a pergunta dele usando o painel ou o resultado da consulta que já recebeu (não consulte de novo): \""+String(pq).slice(0,300)+"\""}})); }catch{}
+}
 function continuar(fala, motivo){
   if(!ws || ws.readyState!==1 || !live || continuou >= 2){ console.info("continuação pulada", motivo, continuou, ws && ws.readyState, live); return; }
   continuou++;
@@ -978,7 +985,7 @@ async function connect1(){
     const sock = new WebSocket(url); ws = sock;
     ws.binaryType = "arraybuffer";
     let ready = false;
-    const limite = setTimeout(()=>{ if(!ready){ try{ ws.close(); }catch{} reject(new Error("O Gemini demorou para responder.")); } }, 12000);
+    const limite = setTimeout(()=>{ if(!ready){ try{ sock.close(); }catch{} reject(new Error("O Gemini demorou para responder.")); } }, 12000);
     ws.onopen = () => sock.send(JSON.stringify(setupMsg()));
     ws.onmessage = ev => {
       const raw = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
@@ -988,9 +995,9 @@ async function connect1(){
     };
     ws.onerror = () => {};
     ws.onclose = ev => {
-      if(!ready){ reject(new Error(closeText(ev))); return; }
+      if(!ready){ clearTimeout(limite); reject(new Error(closeText(ev))); return; }
       if(sock !== ws) return;
-      if(live && !reconnecting){ quedaFala = botTurno ? (botTextoTurno || " ") : ""; quedaSemResposta = !botTurno && aguardaResposta; botTurno = false; botTextoTurno = ""; console.warn("conexão caiu", ev.code, ev.reason); reconnect(closeText(ev)); }
+      if(live && !reconnecting){ quedaSemResposta = aguardaResposta; quedaFala = (botTurno && !aguardaResposta) ? (botTextoTurno || " ") : ""; /* v1.0.68: pergunta nova sem resposta vale mais que a fala velha */ botTurno = false; botTextoTurno = ""; console.warn("conexão caiu", ev.code, ev.reason); reconnect(closeText(ev)); }
     };
   });
 }
@@ -1018,6 +1025,7 @@ async function reconnect(why){
         if(!resumeHandle){ painelEm = 0; await Promise.race([carregarPainel().catch(()=>{}), new Promise(r=>setTimeout(r,4000))]); }
         await connect1();
         note(i>=2 ? "Voltei. A conexão tinha caído, pode continuar." : ""); setState("listening");
+        if(pendente){ const v = pendente; pendente = ""; quedaFala = ""; quedaSemResposta = false; setTimeout(()=>enviarTexto(v), 600); return; }
         if(quedaFala.trim() || quedaSemResposta){ const qf = quedaFala; quedaFala = ""; quedaSemResposta = false; continuou = 0; setTimeout(()=>continuar(qf.trim(), "a conexão caiu"), 600); }
         return;
       }catch(e){ console.warn("reconexão falhou", i, e && e.message); try{ ws && ws.close(); }catch{} if(/chave|modelo/i.test((e&&e.message)||"")) break; }
@@ -1043,6 +1051,7 @@ function handle(m){
     if(fala.length > 40 && !terminou(fala)){ clearTimeout(contT); const t0 = Date.now();
       const checa = () => { if(botTurno) return;
         // v1.0.64: ele fez uma pergunta nova (4+ palavras) depois do corte: NÃO continua o assunto velho; o Gemini responde a pergunta (às vezes demora porque consulta o banco).
+        if(textoEm >= t0 - 3000){ console.info("continuação cancelada: pergunta digitada ou botão"); return; }
         if(palavrasReais(ouvidoDesdeCorte) >= 4){ console.info("continuação cancelada: pergunta nova", ouvidoDesdeCorte.trim().slice(0,60)); return; } if(Date.now()-ultUserEm < 1500 && Date.now()-t0 < 12000){ contT = setTimeout(checa, 1000); return; }
         if(PARAR.test(ouvidoNoTurno)) return; continuar(fala, "foi cortada por um barulho"); };
       contT = setTimeout(checa, 3000); }
@@ -1057,7 +1066,7 @@ function handle(m){
     if(botBubble && !sc.interrupted){ botBubble = null; botText = ""; }
     if(!userBubble){ userBubble = bubble("user",""); userText=""; gProdAte = 0; }
     ultUserEm = Date.now(); ouvidoNoTurno += " " + tIn; ouvidoDesdeCorte += " " + tIn;
-    if(palavrasReais(tIn) >= 1){ continuou = 0; aguardaResposta = true; }
+    if(palavrasReais(tIn) >= 1){ continuou = 0; aguardaResposta = true; if(!botTurno) novaPergunta(); }
     userText += tIn; ultimaPergunta = userText; userBubble.set(userText.trim()); caption(userText.trim(),"you"); $("lgVoce").lastChild.textContent = userText.trim();
     tSpeechEnd = performance.now(); waitingFirstAudio = true;
   }
@@ -1077,14 +1086,21 @@ function handle(m){
     const fala = botTextoTurno; botTurno = false; botTextoTurno = "";
     // O modelo às vezes encerra a vez no meio da frase: espera a transcrição atrasada e, se parou mesmo no meio, pede para continuar.
     if(fala.length > 60 && !terminou(fala)){ clearTimeout(contT); let extra = ""; const t0 = botText; contT = setTimeout(()=>{ if(!botTurno && !aguardaResposta && !terminou(fala + (botText!==t0 ? botText : ""))) continuar(fala, "o modelo encerrou antes de terminar a frase"); }, 900); }
+    // v1.0.69: depois de uma consulta o Gemini às vezes encerra a vez SEM FALAR ("\n\n", "Let me check"): cutuca uma vez para responder
+    const pq = ultimaPergunta;
+    if(pq && palavrasReais(fala) < 4 && palavrasReais(pq) >= 3){ clearTimeout(contT); contT = setTimeout(()=>{ if(!botTurno) cutucar(pq); }, 900); }
     if(!graficoDoTurno && botText) tentarGrafico(botText); graficoDoTurno=false; ultimaPergunta=""; userBubble = null; botBubble = null; userText=""; botText=""; if(sources.size===0) setState("listening"); }
 }
 async function runTools(tc){
-  clearTimeout(contT);
+  clearTimeout(contT); const sockDaVez = ws;   // v1.0.68: resposta de ferramenta só volta para a MESMA conexão (ids velhos numa sessão nova derrubam a conexão)
   setState("thinking");
   const responses = [];
   for(const fc of (tc.functionCalls||[])){
     if(fc.name==="mostrar_grafico"){ let r; try{ r = await runTool(fc.name, fc.args||{}); }catch(e){ r={ok:false,erro:String(e)}; } responses.push({ id: fc.id, name: fc.name, response: r }); continue; }
+    // v1.0.68: no máximo 6 consultas por pergunta e nada de repetir a mesma (ela entrava em laço e a conexão caía)
+    const chave = fc.name + " " + JSON.stringify(fc.args||{});
+    if(fc.name!=="dados_atualizados" && cacheConsulta.has(chave)){ responses.push({ id: fc.id, name: fc.name, response: Object.assign({}, cacheConsulta.get(chave), {aviso:"Você JÁ fez exatamente esta consulta nesta pergunta. Não repita: use este resultado e RESPONDA agora."}) }); console.info("consulta repetida evitada", fc.name); continue; }
+    if(fc.name!=="dados_atualizados" && ++consultasNaPergunta > 6){ responses.push({ id: fc.id, name: fc.name, response: {ok:false, erro:"Limite de 6 consultas nesta pergunta. NÃO consulte mais: responda agora com o que já tem e diga o que faltou."} }); console.info("limite de consultas"); continue; }
     const b = bubble("tool", "consultando o VR…");
     let response;
     try{ response = await Promise.race([runTool(fc.name, fc.args||{}), new Promise((_,rej)=>setTimeout(()=>rej(new Error("o banco demorou mais de 25 s; diga que o VR está lento agora e responda com o que já tem")), 25000))]); }
@@ -1093,9 +1109,10 @@ async function runTools(tc){
     if(fc.name==="consultar_produto" && response && response.ok) b.set(response.encontrado ? "produto: "+((response.produto||{}).nome||"") : "produto não encontrado"); else
     b.set(response && response.ok===false ? "erro na consulta: " + response.erro : "consulta ok, " + ((response && response.linhas) ?? 0) + " linhas");
     if(response && response.ok===false) console.warn("consulta falhou", fc.args && fc.args.sql, response.erro);
+    if(response && response.ok!==false) cacheConsulta.set(chave, response);
     responses.push({ id: fc.id, name: fc.name, response });
   }
-  if(ws && ws.readyState===1) ws.send(JSON.stringify({toolResponse:{functionResponses:responses}}));
+  if(ws && ws === sockDaVez && ws.readyState===1) ws.send(JSON.stringify({toolResponse:{functionResponses:responses}})); else console.info("resposta de ferramenta descartada: a conexão mudou");
 }
 
 
@@ -1324,7 +1341,8 @@ $("mic").addEventListener("pointerdown", () => { longPress=false; pressT=setTime
 document.addEventListener("click", e => { if(Date.now()-cfgAt > 800 && document.body.classList.contains("cfg") && !$("cfg").contains(e.target)) document.body.classList.remove("cfg"); });
 if(window.MIX_CONFIG && window.MIX_CONFIG.autostart) setTimeout(()=>start(), 1500);
 $("mic").addEventListener("click", () => { if(longPress){ longPress=false; return; } live || state==="connecting" ? stop() : start(); });
-let pendente = "";
+let pendente = "", textoEm = 0, consultasNaPergunta = 0, cacheConsulta = new Map();
+function novaPergunta(){ consultasNaPergunta = 0; cacheConsulta.clear(); }
 function enviarTexto(v){
   v = String(v||"").trim(); if(!v) return;
   if(!ws || ws.readyState!==1 || !live){
@@ -1332,7 +1350,7 @@ function enviarTexto(v){
     if(!live && state!=="connecting") start();
     return;
   }
-  flushAudio(); continuou = 0; aguardaResposta = true; bubble("user", v); ultimaPergunta = v; $("lgVoce").lastChild.textContent = v; window.__ouviu = true;
+  flushAudio(); continuou = 0; aguardaResposta = true; novaPergunta(); textoEm = Date.now(); clearTimeout(contT); bubble("user", v); ultimaPergunta = v; $("lgVoce").lastChild.textContent = v; window.__ouviu = true;
   tSpeechEnd = performance.now(); waitingFirstAudio = true;
   ws.send(JSON.stringify({realtimeInput:{text:v}}));
 }
