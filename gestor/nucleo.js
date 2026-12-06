@@ -209,7 +209,11 @@
       const x = r[f], v = f === "pix" || f === "outro" ? Number(e.valor_recebido || e.total || e.valor_pedido || 0) : valorPrestar(e);
       x.qtd++; x.valor += v;
       if (!precisaPrestar(e)) return;
-      if (e.acerto_em) { x.recQtd++; x.recValor += e.acerto_valor != null && e.acerto_valor !== "" ? Number(e.acerto_valor) : v; }
+      if (e.acerto_em) {
+        const pago = e.acerto_valor != null && e.acerto_valor !== "" ? Number(e.acerto_valor) : v;
+        x.recQtd++; x.recValor += pago;
+        if (v - pago > 0.009) { x.faltaQtd++; x.faltaValor += v - pago; falta.push(e); } // prestou a menos
+      }
       else { x.faltaQtd++; x.faltaValor += v; falta.push(e); }
     });
     Object.values(r).forEach(x => ["valor", "recValor", "faltaValor"].forEach(k => x[k] = Math.round(x[k] * 100) / 100));

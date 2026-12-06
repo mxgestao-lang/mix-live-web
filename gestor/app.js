@@ -767,7 +767,7 @@ function novoMapa(id) {
   const m = L.map(id, { zoomControl: true, maxZoom: 19 }).setView([N.LOJA.lat, N.LOJA.lng], 13);
   mapaLocal().then(p => {
     if (p && window.protomapsL) protomapsL.leafletLayer({ url: p, flavor: "light", lang: "pt", maxDataZoom: 15, attribution: "© OpenStreetMap" }).addTo(m);
-    else L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO" }).addTo(m);
+    else L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(m);
   });
   return m;
 }
@@ -938,7 +938,7 @@ function dialogPrestar(e) {
     <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
     ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
-      : e.acerto_em ? `<p class="st entregue">✅ Já prestado ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>`
+      : e.acerto_em ? `<p class="st entregue">✅ Já prestado ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${e.acerto_valor != null && v - Number(e.acerto_valor) > 0.009 ? `<p class="aviso">Faltou ${N.brl(v - Number(e.acerto_valor))}: o certo era ${N.brl(v)}. Toque em Desfazer e preste de novo com o valor certo.</p>` : ""}`
       : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
          <p class="aviso" id="jDif"></p>`}
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
