@@ -110,3 +110,6 @@ body { padding-top: env(safe-area-inset-top); }
 .rel-filtro .bt { padding:6px 10px; font-size:14px; }
 .tab.rel td, .tab.rel th { text-align:right; white-space:nowrap; }
 .tab.rel td:first-child, .tab.rel th:first-child, .tab.rel td:nth-child(2) { text-align:left; }
+
+#telaMotoboy.pausado .placar { opacity:.5; }
+#btAlmoco.pri { background:#e65100; border-color:#e65100; }
