@@ -942,13 +942,15 @@ async function atualizaLoja() {
       and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
     MOTOBOYS = mbs;
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
-    LOJA.pend = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao }));
+    // retiradas não entram em Aguardando rota (só se o motoboy bipar)
+    LOJA.pend = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao })).filter(d => !d.retirada);
     LOJA.pos = pos; LOJA.trilha = trilha;
     avisaMudancas(dia);
     await carregaLocais(LOJA.ents.concat(LOJA.pend));
     geocodificaFaltando(LOJA.pend.filter(d => !d.retirada));
     $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s";
     desenhaLoja();
+    if (dia === hojeLocal()) rotasAutomaticas();
   } catch (e) { $("lojaAtual").textContent = "⚠️ " + e.message; log("loja", e.message); }
 }
 // Aviso no painel quando o motoboy finaliza, ou marca fechado / devolução (em tempo real, a cada 15 s)
@@ -1109,7 +1111,7 @@ function desenhaLoja() {
   $("qtPend").textContent = "(" + pend.length + ")";
   $("lojaPend").innerHTML = pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${pend.map(d => `<tr>
     <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div></td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
-    <td>${MOTOBOYS.map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
+    <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
     : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
   desenhaRotas();
   // lista do dia
@@ -1249,10 +1251,7 @@ $("btMontar").onclick = async () => {
     c.querySelector("#jSim").onclick = async () => {
       fechaJanela();
       try {
-        for (const r of rotas) {
-          const lista = r.pedidos.map((p, n) => ({ pedido: p.pedido, ordem: n + 1, pag: p.pag || null, total: p.total || null, troco: p.trocoLevar || null }));
-          await sql("insert into entregas.rota(dia, numero, pedidos, km, bairros) values ($1::date, $2, $3::jsonb, $4, $5)", [diaLoja(), r.numero, JSON.stringify(lista), r.km || null, r.bairros.join(", ")]);
-        }
+        for (const r of rotas) await salvaRota(r);
         await sql("insert into entregas.evento(tipo, dados) values ('rotas_montadas', $1::jsonb)", [JSON.stringify({ rotas: rotas.map(r => ({ numero: r.numero, pedidos: r.pedidos.map(p => p.pedido) })) })]);
         toast("✅ " + rotas.length + " rota(s) prontas. Os motoboys pegam no app."); atualizaLoja();
       } catch (e) { toast("Erro: " + e.message); }
@@ -1272,7 +1271,8 @@ async function pegaRota(id, mb, por) {
 }
 function desenhaRotas() {
   const rs = LOJA.rotas || [];
-  $("qtRotas").textContent = "(" + rs.filter(r => r.status === "aberta").length + " para pegar)";
+  $("qtRotas").innerHTML = "(" + rs.filter(r => r.status === "aberta").length + ` para pegar) <button class="bt sec" id="btAuto" style="padding:3px 8px;font-size:12px;float:right">${rotasAutoLigadas() ? "⚡ Automático: ligado" : "Automático: desligado"}</button>`;
+  $("btAuto").onclick = () => { localStorage.setItem("ent_rotas_auto", rotasAutoLigadas() ? "0" : "1"); toast(rotasAutoLigadas() ? `Rotas automáticas ligadas: monta com 7 pedidos ou ${ROTA_ESPERA_MIN} min de espera` : "Rotas automáticas desligadas"); desenhaRotas(); };
   $("lojaRotas").innerHTML = rs.length ? rs.map(r => {
     const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
     return `<div class="mbcard"><div class="tit"><span>Rota ${r.numero} · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}</span>
@@ -1280,7 +1280,7 @@ function desenhaRotas() {
       <div class="mini">${esc(r.bairros || "")} · pedidos ${l.map(x => x.pedido).join(", ")}</div>
       ${r.status === "aberta" ? `<div class="linha">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-rpass="${r.id}" data-mb="${esc(m.nome)}">Passar p/ ${esc(m.nome)}</button>`).join("")}
         <button class="bt sec" style="padding:4px 8px;font-size:12px;color:#c62828" data-rcanc="${r.id}">Desfazer rota</button></div>` : ""}</div>`;
-  }).join("") : `<div class="mini">Nenhuma rota montada. Use "Montar rotas" abaixo.</div>`;
+  }).join("") : `<div class="mini">Nenhuma rota pronta. ${rotasAutoLigadas() ? `O sistema monta sozinho quando juntar 7 pedidos ou quando um pedido esperar ${ROTA_ESPERA_MIN} min.` : 'Use "Montar rotas" abaixo.'}</div>`;
   document.querySelectorAll("[data-rpass]").forEach(b => b.onclick = async () => {
     try { const x = await pegaRota(Number(b.dataset.rpass), b.dataset.mb, "loja"); toast(`Rota ${x.numero} com ${b.dataset.mb}`); atualizaLoja(); } catch (e) { toast(e.message, 4000); atualizaLoja(); }
   });
@@ -1512,3 +1512,40 @@ async function alternaPausa() {
 }
 $("btAlmoco").onclick = () => alternaPausa();
 desenhaPausa();
+
+// Grava uma rota pronta. Não grava se algum pedido já estiver em outra rota (dois painéis abertos não duplicam). Número = próximo do dia.
+async function salvaRota(r) {
+  const lista = r.pedidos.map((p, n) => ({ pedido: p.pedido, ordem: n + 1, pag: p.pag || null, total: p.total || null, troco: p.trocoLevar || null }));
+  const x = await sql(`insert into entregas.rota(dia, numero, pedidos, km, bairros)
+    select $1::date, coalesce((select max(numero) from entregas.rota where dia = $1::date), 0) + 1, $2::jsonb, $3, $4
+    where not exists (select 1 from entregas.rota r, jsonb_array_elements($2::jsonb) v where r.status <> 'cancelada'
+      and r.pedidos @> jsonb_build_array(jsonb_build_object('pedido', (v->>'pedido')::int)))
+      and not exists (select 1 from entregas.entrega e, jsonb_array_elements($2::jsonb) v where e.status <> 'cancelada' and e.pedido = (v->>'pedido')::int)
+    returning numero`, [diaLoja(), JSON.stringify(lista), r.km || null, r.bairros.join(", ")]);
+  return x[0] ? Number(x[0].numero) : null;
+}
+function hojeLocal() { return new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10); }
+// Rotas automáticas: o sistema monta sozinho quando junta pedido suficiente (7 vagas) ou quando o pedido mais antigo
+// já espera 20 min. O primeiro motoboy que chegar pega a rota pronta; o gestor só aponta quem leva.
+const ROTA_ESPERA_MIN = 20;
+let autoRodando = false;
+function rotasAutoLigadas() { return localStorage.getItem("ent_rotas_auto") !== "0"; }
+async function rotasAutomaticas() {
+  if (autoRodando || !rotasAutoLigadas() || !LOJA.pend.length) return;
+  autoRodando = true;
+  try {
+    // espera = desde quando o pedido apareceu como finalizado no painel (a emissão é de quando começou a ser digitado)
+    const visto = JSON.parse(localStorage.getItem("ent_visto") || "{}"), agora = Date.now(), vivo = {};
+    LOJA.pend.forEach(p => vivo[p.pedido] = visto[p.pedido] || agora); localStorage.setItem("ent_visto", JSON.stringify(vivo));
+    const idade = p => (agora - vivo[p.pedido]) / 60000;
+    const rotas = N.montarRotasInteligentes(LOJA.pend.slice().sort((a, c) => String(a.emissao).localeCompare(String(c.emissao))));
+    const prontas = rotas.filter(r => r.vagas >= N.VAGAS_ROTA || Math.max(...r.pedidos.map(idade)) >= ROTA_ESPERA_MIN);
+    const feitas = [];
+    for (const r of prontas) { const n = await salvaRota(r); if (n) feitas.push(n); }
+    if (feitas.length) {
+      await sql("insert into entregas.evento(tipo, dados) values ('rotas_automaticas', $1::jsonb)", [JSON.stringify({ rotas: feitas })]).catch(() => {});
+      toast("🧭 Rota " + feitas.join(", ") + " pronta para o motoboy pegar", 5000); bip();
+      atualizaLoja();
+    }
+  } catch (e) { log("rotas auto", e.message); } finally { autoRodando = false; }
+}
