@@ -956,7 +956,7 @@ function dialogPrestar(e) {
     ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
       : e.acerto_em ? `<p class="st entregue">${faltaPagar ? "Recebido até agora" : "✅ Já prestado"} ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${faltaPagar ? `<p class="aviso">Falta receber ${N.brl(faltaPagar)} (o certo era ${N.brl(v)}).</p>
-         <label>Valor recebido agora (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${faltaPagar.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
+         <label>Valor TOTAL recebido do motoboy neste pedido (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
       : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
          <p class="aviso" id="jDif"></p>`}
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
@@ -964,12 +964,12 @@ function dialogPrestar(e) {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
     const f2 = c.querySelector("#jFecha"); if (f2) f2.onclick = fechaJanela;
     const val = c.querySelector("#jVal");
-    if (val) val.oninput = () => { const d = Number(val.value || 0) + jaPago - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
+    if (val) val.oninput = () => { const d = Number(val.value || 0) - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
     const sim = c.querySelector("#jSim");
     if (val && sim) { val.onkeydown = e => { if (e.key === "Enter") sim.onclick(); }; setTimeout(() => { val.focus(); val.select(); }, 50); }
     else if (sim) setTimeout(() => sim.focus(), 50);
     if (sim) sim.onclick = async () => {
-      const agora = val ? Number(val.value || 0) : 0, valor = Math.round((agora + jaPago) * 100) / 100;
+      const valor = val ? Math.round(Number(val.value || 0) * 100) / 100 : 0, agora = Math.round((valor - jaPago) * 100) / 100; // o campo é sempre o total do pedido
       try {
         await sql("update entregas.entrega set acerto_em = now(), acerto_valor = $2, acerto_por = 'loja', atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido, valor]);
         await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'prestacao',$2,$3::jsonb)", [e.motoboy, e.pedido, JSON.stringify({ valor, recebido_agora: agora, ja_tinha: jaPago, esperado: v })]);
@@ -1007,7 +1007,7 @@ function desenhaLoja() {
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
     return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}</span>
-      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ offline</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
+      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
       <div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
       <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}">WhatsApp</button>
@@ -1070,8 +1070,8 @@ function desenhaLoja() {
   });
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); primeiraVista = false; }
 }
-// Online = o celular mandou GPS nos últimos 3 minutos (o app manda pelo menos 1 vez por minuto enquanto está aberto ou em segundo plano).
-function online(p) { return !!p && Date.now() - new Date(p.em).getTime() < 3 * 60000; }
+// Online = o celular mandou GPS nos últimos 5 minutos (o app manda pelo menos 1 vez por minuto enquanto está aberto ou em segundo plano).
+function online(p) { return !!p && Date.now() - new Date(p.em).getTime() < 5 * 60000; }
 function criaFocoMapa() {
   const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa oculto"); L.DomEvent.disableClickPropagation(d); return d; } });
   focoCtl = new C({ position: "topleft" }).addTo(mapaLoja);
@@ -1101,7 +1101,7 @@ function desenhaFoco() {
     L.marker(ll, { icon: iconeMotoboy(cor, "🛵"), zIndexOffset: 1000 }).addTo(camLoja).bindPopup(`<b>${esc(nome)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${p.velocidade ? "<br>" + Math.round(p.velocidade * 3.6) + " km/h" : ""}`); }
   const sem = minhas.filter(e => e.lat == null).length;
   const d = focoCtl.getContainer(); d.classList.remove("oculto");
-  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ offline</span>'}</div>
+  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ sem sinal</span>'}</div>
     <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
     ${faltam[0] ? `<div class="mini">Próxima: ${esc(faltam[0].nome)}</div>` : ""}${sem ? `<div class="mini">${sem} pedido(s) sem local no mapa</div>` : ""}
     <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · - - - rota que falta</div>
