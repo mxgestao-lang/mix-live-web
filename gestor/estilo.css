@@ -93,3 +93,12 @@ body { padding-top: env(safe-area-inset-top); }
 .aviso-item{background:#fff;border:1px solid var(--borda);border-left:5px solid var(--verde);border-radius:10px;padding:6px 10px;margin-bottom:6px;font-size:13px}
 .aviso-item.ruim{border-left-color:var(--verm)}
 .bip-usb{width:100%;font-size:16px;padding:10px 12px;border:2px dashed var(--verde);border-radius:10px;margin-bottom:8px;background:#fff}
+
+.mbcard[data-focomb] { cursor:pointer; }
+.mbcard.foco { border:2px solid #0E7C3A; box-shadow:0 0 0 3px #0E7C3A22; }
+.online { color:#0E7C3A; font-weight:700; }
+.offline { color:#90a4ae; }
+.foco-mapa { background:#fff; border-radius:10px; padding:8px 10px; box-shadow:0 2px 8px #0005; font-size:14px; min-width:220px; max-width:280px; }
+.foco-mapa .nums { display:flex; gap:12px; margin:4px 0; font-size:15px; }
+.foco-mapa .bt { margin-top:6px; padding:4px 8px; font-size:13px; width:100%; }
+.leaflet-control-layers { font-size:13px; }

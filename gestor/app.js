@@ -763,8 +763,22 @@ async function mapaLocal() {
   } catch (e) { log("mapa offline indisponível", e.message); MAPA_LOCAL = false; }
   return MAPA_LOCAL;
 }
-function novoMapa(id) {
+// Mapa da loja: satélite (Esri, grátis, sem chave) com nomes de ruas por cima; botão para trocar para ruas.
+function mapaSatelite(m) {
+  const sat = L.layerGroup([
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagens © Esri, Maxar" }),
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, opacity: .9 }),
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 })
+  ]);
+  const ruas = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
+  const qual = localStorage.getItem("ent_mapa_base") === "ruas" ? ruas : sat;
+  qual.addTo(m);
+  L.control.layers({ "🛰️ Satélite": sat, "🗺️ Ruas": ruas }, null, { position: "topright", collapsed: false }).addTo(m);
+  m.on("baselayerchange", ev => localStorage.setItem("ent_mapa_base", ev.layer === ruas ? "ruas" : "sat"));
+}
+function novoMapa(id, satelite) {
   const m = L.map(id, { zoomControl: true, maxZoom: 19 }).setView([N.LOJA.lat, N.LOJA.lng], 13);
+  if (satelite) { mapaSatelite(m); return m; }
   mapaLocal().then(p => {
     if (p && window.protomapsL) protomapsL.leafletLayer({ url: p, flavor: "light", lang: "pt", maxDataZoom: 15, attribution: "© OpenStreetMap" }).addTo(m);
     else L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(m);
@@ -804,12 +818,13 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
 });
 
 /* =============== LOJA =============== */
+let FOCO_MB = null, focoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
   mostra("telaLoja");
   if (!$("lojaDia").value) $("lojaDia").value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja"); camLoja = L.layerGroup().addTo(mapaLoja); }
+  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja", true); camLoja = L.layerGroup().addTo(mapaLoja); criaFocoMapa(); }
   setTimeout(() => mapaLoja.invalidateSize(), 100);
   atualizaLoja();
   clearInterval(lojaTimer); lojaTimer = setInterval(atualizaLoja, 15000);
@@ -831,7 +846,7 @@ async function atualizaLoja() {
         and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada') order by p.emissao`, [dia]),
       sql(`select distinct on (motoboy) motoboy, lat, lng, precisao, velocidade, bateria, em from entregas.posicao
         where em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]),
-      sql(`select motoboy, lat, lng, em from entregas.posicao where em >= greatest(${ini}, now() - interval '3 hours') and em < ${fim} order by em limit 5000`, [dia]),
+      sql(`select motoboy, lat, lng, em from entregas.posicao where em >= ${ini} and em < ${fim} order by em limit 20000`, [dia]),
       sql(`select id, pedido, tipo, em from entregas.foto where em >= ${ini} and em < ${fim} order by id`, [dia]).catch(() => [])
     ]);
     LOJA.fotos = fotos;
@@ -984,13 +999,13 @@ function desenhaLoja() {
   // cartões por motoboy
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
-    return `<div class="mbcard"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}</span>
-      <span class="mini">${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
+    return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}</span>
+      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ offline</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
       <div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
       <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}">WhatsApp</button>
       <button class="bt sec" style="padding:4px 8px;font-size:13px" data-recado="${esc(m.nome)}">✉️ Recado no app</button>
-      ${p ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-vermb="${esc(m.nome)}">Ver no mapa</button>` : ""}</div></div>`;
+      ${p ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-vermb="${esc(m.nome)}">${FOCO_MB === m.nome ? "Ver todos" : "Ver no mapa"}</button>` : ""}</div></div>`;
   }).join("");
   // pendentes
   $("qtPend").textContent = "(" + pend.length + ")";
@@ -1018,7 +1033,10 @@ function desenhaLoja() {
   document.querySelectorAll("[data-foto]").forEach(b => b.onclick = () => verFoto(Number(b.dataset.foto)));
   document.querySelectorAll("[data-prest]").forEach(b => b.onclick = () => dialogPrestar(LOJA.ents.find(x => x.pedido === Number(b.dataset.prest))));
   $("lojaAvisos").innerHTML = AVISOS.length ? `<h3 style="margin-top:0">🔔 Avisos</h3>` + AVISOS.slice(0, 6).map(a => `<div class="aviso-item ${a.ok ? "" : "ruim"}">${esc(a.txt)} <span class="mini">${hora(a.em)}</span></div>`).join("") : "";
-  document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => { const p = pos.find(x => x.motoboy === b.dataset.vermb); if (p) mapaLoja.setView([p.lat, p.lng], 16); });
+  document.querySelectorAll("[data-focomb]").forEach(c => c.onclick = ev => { if (ev.target.closest("button")) return; focaMotoboy(c.dataset.focomb); });
+  document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.vermb));
+  if (FOCO_MB) return desenhaFoco();
+  if (focoCtl) focoCtl.getContainer().classList.add("oculto");
   // mapa
   camLoja.clearLayers();
   const pts = [];
@@ -1044,6 +1062,45 @@ function desenhaLoja() {
       .bindPopup(`<b>${esc(p.motoboy)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${p.velocidade ? "<br>" + Math.round(p.velocidade * 3.6) + " km/h" : ""}`);
   });
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); primeiraVista = false; }
+}
+// Online = o celular mandou GPS nos últimos 3 minutos (o app manda pelo menos 1 vez por minuto enquanto está aberto ou em segundo plano).
+function online(p) { return !!p && Date.now() - new Date(p.em).getTime() < 3 * 60000; }
+function criaFocoMapa() {
+  const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa oculto"); L.DomEvent.disableClickPropagation(d); return d; } });
+  focoCtl = new C({ position: "topleft" }).addTo(mapaLoja);
+}
+function focaMotoboy(nome) {
+  FOCO_MB = FOCO_MB === nome ? null : nome;
+  primeiraVista = true; desenhaLoja();
+}
+// Mapa só de um motoboy: entregas feitas (verde), problema (vermelho), rota que falta na ordem (laranja numerada), caminho do dia e onde ele está.
+function desenhaFoco() {
+  const nome = FOCO_MB, cor = corMb(nome);
+  const minhas = LOJA.ents.filter(e => e.motoboy === nome), p = LOJA.pos.find(x => x.motoboy === nome);
+  const feitas = minhas.filter(e => e.status === "entregue"), prob = minhas.filter(e => e.status === "nao_entregue");
+  const faltam = minhas.filter(e => e.status === "rota").sort((a, b) => (a.ordem || 999) - (b.ordem || 999) || String(a.bipado_em).localeCompare(String(b.bipado_em)));
+  camLoja.clearLayers();
+  const pts = [];
+  const t = LOJA.trilha.filter(x => x.motoboy === nome).map(x => [Number(x.lat), Number(x.lng)]);
+  if (t.length > 1) { L.polyline(t, { color: "#fff", weight: 7, opacity: .7 }).addTo(camLoja); L.polyline(t, { color: cor, weight: 4, opacity: .95 }).addTo(camLoja).bindPopup("Caminho que " + esc(nome) + " fez hoje"); t.forEach(x => pts.push(x)); }
+  const pop = e => `<b>${esc(e.nome)}</b><br>${esc(e.endereco || "")}<br>Pedido ${e.pedido} · ${esc(N.PAG_ROTULO[e.forma_pag] || N.PAG_ROTULO[e.pag] || "")}<br>${esc({ rota: "Falta entregar", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || "")}`;
+  feitas.concat(prob).forEach(e => { if (e.lat == null) return; pts.push([e.lat, e.lng]);
+    L.marker([e.lat, e.lng], { icon: iconeEntrega(e.status === "entregue" ? "#0E7C3A" : "#c62828", e.status === "entregue" ? "✓" : "!") }).addTo(camLoja).bindPopup(pop(e)); });
+  const linha = p ? [[Number(p.lat), Number(p.lng)]] : [];
+  faltam.forEach((e, n) => { if (e.lat == null) return; pts.push([e.lat, e.lng]); linha.push([e.lat, e.lng]);
+    L.marker([e.lat, e.lng], { icon: iconeEntrega("#e67e00", n + 1), zIndexOffset: 500 }).addTo(camLoja).bindPopup(pop(e)); });
+  if (linha.length > 1) L.polyline(linha, { color: "#ffb300", weight: 4, dashArray: "8 8", opacity: .95 }).addTo(camLoja).bindPopup("Rota que falta, na ordem");
+  if (p) { const ll = [Number(p.lat), Number(p.lng)]; pts.push(ll);
+    L.marker(ll, { icon: iconeMotoboy(cor, "🛵"), zIndexOffset: 1000 }).addTo(camLoja).bindPopup(`<b>${esc(nome)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${p.velocidade ? "<br>" + Math.round(p.velocidade * 3.6) + " km/h" : ""}`); }
+  const sem = minhas.filter(e => e.lat == null).length;
+  const d = focoCtl.getContainer(); d.classList.remove("oculto");
+  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ offline</span>'}</div>
+    <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
+    ${faltam[0] ? `<div class="mini">Próxima: ${esc(faltam[0].nome)}</div>` : ""}${sem ? `<div class="mini">${sem} pedido(s) sem local no mapa</div>` : ""}
+    <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · - - - rota que falta</div>
+    <button class="bt sec" id="focoTodos">Ver todos os motoboys</button>`;
+  d.querySelector("#focoTodos").onclick = () => focaMotoboy(nome);
+  if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [50, 50], maxZoom: 16 }); primeiraVista = false; }
 }
 async function lojaAtribui(pedido, mb) {
   const d = LOJA.pend.find(x => x.pedido === pedido);
