@@ -866,10 +866,10 @@ function pedePlaca(trocar) {
 }
 function abastecimento() {
   let foto = null;
-  janela(`<h2>⛽ Abastecimento</h2><div class="mini">Moto ${esc(localStorage.getItem("ent_placa") || "sem placa")}</div>
+  janela(`<h2>⛽ Abastecimento</h2><div class="mini">Moto ${esc(localStorage.getItem("ent_placa") || "sem placa")} · data: hoje, ${new Date().toLocaleDateString("pt-BR")} ${hora(new Date())}</div>
     <label>Nº do cupom fiscal *</label><input id="aCupom" inputmode="numeric" autocomplete="off">
     <label>KM do painel da moto (hodômetro) *</label><input id="aKm" type="number" step="0.1" inputmode="decimal">
-    <label>Valor pago (R$)</label><input id="aValor" type="number" step="0.01" inputmode="decimal">
+    <label>Valor pago (R$) *</label><input id="aValor" type="number" step="0.01" inputmode="decimal">
     <label>Litros</label><input id="aLitros" type="number" step="0.001" inputmode="decimal">
     <button class="bt sec" id="aFoto" style="margin-top:8px;width:100%">📷 Foto do cupom (opcional)</button>
     <p class="aviso" id="aErr"></p>
@@ -881,8 +881,11 @@ function abastecimento() {
       const v = id => c.querySelector(id).value.trim(), err = t => c.querySelector("#aErr").textContent = t;
       const cupom = v("#aCupom").replace(/\D/g, ""), km = Number(v("#aKm").replace(",", ".")), valor = v("#aValor") ? Number(v("#aValor").replace(",", ".")) : null, litros = v("#aLitros") ? Number(v("#aLitros").replace(",", ".")) : null;
       if (!cupom) return err("Informe o número do cupom.");
+      if (!(valor > 0)) return err("Informe o valor pago.");
       if (!(km > 0)) return err("Informe o KM do painel.");
       try {
+        const rep = await sql("select motoboy, em from entregas.abastecimento where cupom = $1 limit 1", [cupom]);
+        if (rep[0]) return err(`Este cupom já foi lançado por ${rep[0].motoboy} em ${new Date(rep[0].em).toLocaleDateString("pt-BR")}.`);
         const ult = await sql("select km from entregas.abastecimento where motoboy = $1 order by em desc limit 1", [EU]);
         if (ult[0] && km < Number(ult[0].km) && !await pergunta("KM menor", `O último KM informado foi ${ult[0].km}. Confirma ${km}?`, "Confirmo", "Corrigir")) return;
       } catch (e) {}
