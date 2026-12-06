@@ -102,3 +102,11 @@ body { padding-top: env(safe-area-inset-top); }
 .foco-mapa .nums { display:flex; gap:12px; margin:4px 0; font-size:15px; }
 .foco-mapa .bt { margin-top:6px; padding:4px 8px; font-size:13px; width:100%; }
 .leaflet-control-layers { font-size:13px; }
+
+.janela .caixa.larga { max-width:1150px; border-radius:18px; align-self:center; }
+.rel-filtro { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.rel-filtro label { margin:0 !important; }
+.rel-filtro input { width:auto !important; font-size:16px !important; padding:6px !important; }
+.rel-filtro .bt { padding:6px 10px; font-size:14px; }
+.tab.rel td, .tab.rel th { text-align:right; white-space:nowrap; }
+.tab.rel td:first-child, .tab.rel th:first-child, .tab.rel td:nth-child(2) { text-align:left; }

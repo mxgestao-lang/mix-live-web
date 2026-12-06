@@ -154,6 +154,7 @@ async function abreMotoboy(nome) {
   desenhaMotoboy();
   ligaGPS();
   await atualizaMinhas();
+  confirmaPlaca();
   setInterval(() => { enviaFila().then(atualizaMinhas); }, 60000);
   if (CFG.autoteste) autoteste(CFG.autoteste);
 }
@@ -620,6 +621,21 @@ async function ligaGPS() {
       e => $("gpsInfo").textContent = "GPS: " + e.message, { enableHighAccuracy: true, maximumAge: 10000 });
   }
   setInterval(() => enviaPosicao(true), 60000);
+  garanteEnergia(false);
+}
+// Não deixar o Android pôr o app para dormir: CPU acordada durante o expediente e app sem restrição de bateria.
+async function garanteEnergia(mostrar) {
+  const E = plugin("Energia");
+  if (!E) { if (mostrar) toast("Disponível só no app do celular"); return; }
+  try {
+    await E.manterAcordado({ ligar: true });
+    const st = await E.status();
+    const jaPerguntou = Number(localStorage.getItem("ent_energia_perg") || 0);
+    if (!st.semRestricao && (mostrar || Date.now() - jaPerguntou > 6 * 3600000)) {
+      localStorage.setItem("ent_energia_perg", Date.now());
+      if (await pergunta("GPS sempre ligado", "Para o app não parar de mandar a localização com a tela apagada, permita que ele rode sem restrição de bateria. Na próxima tela, toque em Permitir.", "Continuar", "Agora não")) await E.pedirSemRestricao();
+    } else if (mostrar) toast(st.semRestricao ? "✅ App já está sem restrição de bateria" : "App com restrição de bateria");
+  } catch (e) { log("energia", e.message); }
 }
 // Chegou no endereço: o GPS pergunta "Entrega finalizada?" (uma vez por entrega). Com o app fechado, vem um aviso no celular.
 const PERGUNTADO = new Set(JSON.parse(localStorage.getItem("ent_chegada") || "[]"));
@@ -808,6 +824,9 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
   <div class="opcoes" style="grid-template-columns:1fr">
     <button class="bt sec" id="mAtu">🔄 Atualizar agora</button>
     <button class="bt sec" id="mFila">📤 Enviar pendências (${fila().length})</button>
+    <button class="bt pri" id="mAbast">⛽ Abastecimento</button>
+    <button class="bt sec" id="mPlaca">🏍️ Placa da moto${localStorage.getItem("ent_placa") ? ": " + esc(localStorage.getItem("ent_placa")) : ""}</button>
+    <button class="bt sec" id="mEnergia">🔋 GPS sempre ligado (bateria)</button>
     <button class="bt sec" id="mTroca">👤 Trocar de motoboy</button>
     <button class="bt sec" id="mFecha">Fechar</button>
   </div><p class="versao">Mix Entregas ${VERSAO}</p>`, c => {
@@ -815,7 +834,65 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
   c.querySelector("#mFila").onclick = async () => { fechaJanela(); await enviaFila(); toast(fila().length ? "Ainda sem internet" : "Tudo enviado"); };
   c.querySelector("#mTroca").onclick = async () => { fechaJanela(); if (await pergunta("Trocar de motoboy", "Este celular vai deixar de ser de " + EU + ".", "Trocar")) { localStorage.removeItem("ent_eu"); localStorage.removeItem("ent_cache"); location.reload(); } };
   c.querySelector("#mFecha").onclick = fechaJanela;
+  c.querySelector("#mAbast").onclick = () => { fechaJanela(); abastecimento(); };
+  c.querySelector("#mPlaca").onclick = () => { fechaJanela(); pedePlaca(true); };
+  c.querySelector("#mEnergia").onclick = () => { fechaJanela(); garanteEnergia(true); };
 });
+/* ----- placa da moto (uma vez por celular) e abastecimento ----- */
+function normPlaca(t) { return String(t || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+async function confirmaPlaca() {
+  if (localStorage.getItem("ent_placa")) return;
+  try {
+    const r = await sql("select placa from entregas.motoboy where nome = $1", [EU]);
+    if (r[0] && r[0].placa) return localStorage.setItem("ent_placa", r[0].placa);
+  } catch (e) { return; }
+  pedePlaca(false);
+}
+function pedePlaca(trocar) {
+  janela(`<h2>🏍️ Placa da moto</h2><p class="mini">${trocar ? "Só troque se mudou de moto." : "Informe uma vez só. Fica guardada neste celular."}</p>
+    <input id="jPlaca" maxlength="8" placeholder="ABC1D23" style="text-transform:uppercase;font-size:24px;text-align:center;letter-spacing:2px" value="${esc(localStorage.getItem("ent_placa") || "")}">
+    <p class="aviso" id="jErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Depois</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    const inp = c.querySelector("#jPlaca"); setTimeout(() => inp.focus(), 50);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const salvar = async () => {
+      const pl = normPlaca(inp.value);
+      if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(pl)) return c.querySelector("#jErr").textContent = "Placa inválida. Ex.: ABC1234 ou ABC1D23";
+      try { await sql("update entregas.motoboy set placa = $2 where nome = $1", [EU, pl]); } catch (e) { return c.querySelector("#jErr").textContent = "Sem internet. Tente de novo."; }
+      localStorage.setItem("ent_placa", pl); fechaJanela(); toast("Placa " + pl + " salva");
+    };
+    c.querySelector("#jSim").onclick = salvar; inp.onkeydown = e => { if (e.key === "Enter") salvar(); };
+  });
+}
+function abastecimento() {
+  let foto = null;
+  janela(`<h2>⛽ Abastecimento</h2><div class="mini">Moto ${esc(localStorage.getItem("ent_placa") || "sem placa")}</div>
+    <label>Nº do cupom fiscal *</label><input id="aCupom" inputmode="numeric" autocomplete="off">
+    <label>KM do painel da moto (hodômetro) *</label><input id="aKm" type="number" step="0.1" inputmode="decimal">
+    <label>Valor pago (R$)</label><input id="aValor" type="number" step="0.01" inputmode="decimal">
+    <label>Litros</label><input id="aLitros" type="number" step="0.001" inputmode="decimal">
+    <button class="bt sec" id="aFoto" style="margin-top:8px;width:100%">📷 Foto do cupom (opcional)</button>
+    <p class="aviso" id="aErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    setTimeout(() => c.querySelector("#aCupom").focus(), 50);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#aFoto").onclick = async () => { foto = await tirarFoto(); c.querySelector("#aFoto").textContent = foto ? "✅ Foto do cupom tirada" : "📷 Foto do cupom (opcional)"; };
+    c.querySelector("#jSim").onclick = async () => {
+      const v = id => c.querySelector(id).value.trim(), err = t => c.querySelector("#aErr").textContent = t;
+      const cupom = v("#aCupom").replace(/\D/g, ""), km = Number(v("#aKm").replace(",", ".")), valor = v("#aValor") ? Number(v("#aValor").replace(",", ".")) : null, litros = v("#aLitros") ? Number(v("#aLitros").replace(",", ".")) : null;
+      if (!cupom) return err("Informe o número do cupom.");
+      if (!(km > 0)) return err("Informe o KM do painel.");
+      try {
+        const ult = await sql("select km from entregas.abastecimento where motoboy = $1 order by em desc limit 1", [EU]);
+        if (ult[0] && km < Number(ult[0].km) && !await pergunta("KM menor", `O último KM informado foi ${ult[0].km}. Confirma ${km}?`, "Confirmo", "Corrigir")) return;
+      } catch (e) {}
+      const par = [EU, localStorage.getItem("ent_placa") || null, cupom, km, litros, valor, POS && POS.lat, POS && POS.lng, foto];
+      fechaJanela();
+      try { await grava("insert into entregas.abastecimento(motoboy, placa, cupom, km, litros, valor, lat, lng, jpeg) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)", par); toast("⛽ Abastecimento salvo"); }
+      catch (e) { toast("Erro ao salvar: " + e.message, 5000); }
+    };
+  });
+}
 
 /* =============== LOJA =============== */
 let FOCO_MB = null, focoCtl = null;
@@ -835,7 +912,7 @@ async function atualizaLoja() {
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($1::date + 1)::timestamp at time zone 'America/Fortaleza')`;
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
-      sql("select nome, cor, teste from entregas.motoboy where ativo order by teste, nome"),
+      sql("select nome, cor, teste, placa from entregas.motoboy where ativo order by teste, nome"),
       sql(`select e.*, e.lat as e_lat, e.lng as e_lng, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
@@ -1191,11 +1268,119 @@ async function lojaCancela(pedido) {
   } catch (e) { toast("Erro: " + e.message); }
 }
 $("lojaSair").onclick = () => janela(`<h2>Painel da loja</h2><div class="opcoes" style="grid-template-columns:1fr">
+  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button>
   <button class="bt sec" id="lAtu">🔄 Atualizar agora</button><button class="bt sec" id="lSai">Sair do painel</button><button class="bt sec" id="lF">Fechar</button></div>`, c => {
   c.querySelector("#lAtu").onclick = () => { fechaJanela(); atualizaLoja(); };
+  c.querySelector("#lRel").onclick = () => relatorio();
+  c.querySelector("#lAbast").onclick = () => relatorio(true);
   c.querySelector("#lSai").onclick = () => { localStorage.removeItem("ent_modo"); location.reload(); };
   c.querySelector("#lF").onclick = fechaJanela;
 });
 
 window.addEventListener("online", () => enviaFila());
 inicio();
+
+/* ----- Relatório de aproveitamento por motoboy (dia ou período) ----- */
+const dataBR = d => d ? String(d).slice(0, 10).split("-").reverse().join("/") : "";
+const num = (v, c = 1) => v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: c, maximumFractionDigits: c });
+let REL = { de: null, ate: null };
+async function relatorio(soAbast) {
+  const hoje = diaLoja();
+  REL.de = REL.de || hoje; REL.ate = REL.ate || hoje;
+  janela(`<h2>📊 Relatório por motoboy</h2>
+    <div class="rel-filtro"><label>De</label><input type="date" id="rDe" value="${REL.de}"><label>Até</label><input type="date" id="rAte" value="${REL.ate}">
+      <button class="bt sec" data-per="0">Hoje</button><button class="bt sec" data-per="6">7 dias</button><button class="bt sec" data-per="mes">Mês</button>
+      <button class="bt pri" id="rVer">Ver</button><button class="bt sec" id="rCsv">⬇️ Planilha</button></div>
+    <div id="rCorpo" class="mini">carregando…</div>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    $("janelaCaixa").classList.add("larga");
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const ver = () => { REL.de = c.querySelector("#rDe").value; REL.ate = c.querySelector("#rAte").value; carregaRelatorio(c, soAbast); };
+    c.querySelector("#rVer").onclick = ver;
+    c.querySelectorAll("[data-per]").forEach(b => b.onclick = () => {
+      const fim = new Date(hoje + "T12:00:00"), ini = new Date(fim);
+      if (b.dataset.per === "mes") ini.setDate(1); else ini.setDate(ini.getDate() - Number(b.dataset.per));
+      c.querySelector("#rDe").value = ini.toISOString().slice(0, 10); c.querySelector("#rAte").value = hoje; ver();
+    });
+    c.querySelector("#rCsv").onclick = () => baixaCsvRelatorio();
+    ver();
+  }, () => $("janelaCaixa").classList.remove("larga"));
+}
+let REL_DADOS = null;
+async function carregaRelatorio(c, soAbast) {
+  const corpo = c.querySelector("#rCorpo"); corpo.textContent = "carregando…";
+  const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($2::date + 1)::timestamp at time zone 'America/Fortaleza')`;
+  const dia = col => `(${col} at time zone 'America/Fortaleza')::date`;
+  try {
+    const [ent, km, ab] = await Promise.all([
+      sql(`select motoboy, ${dia("coalesce(finalizado_em, bipado_em)")} as dia,
+          count(*) filter (where status = 'entregue') as entregues, count(*) filter (where status = 'nao_entregue') as problemas,
+          count(*) filter (where status = 'rota') as rota,
+          coalesce(sum(coalesce(valor_recebido, valor_pedido)) filter (where status = 'entregue'), 0) as valor,
+          avg(extract(epoch from finalizado_em - bipado_em) / 60) filter (where status = 'entregue' and finalizado_em > bipado_em) as min_medio,
+          min(bipado_em) as primeira, max(finalizado_em) as ultima
+        from entregas.entrega where status <> 'cancelada' and motoboy <> 'BAIXA' and coalesce(finalizado_em, bipado_em) >= ${ini} and coalesce(finalizado_em, bipado_em) < ${fim}
+        group by 1, 2`, [REL.de, REL.ate]),
+      // km pelo GPS: soma dos trechos entre posições, descartando saltos impossíveis (erro de GPS)
+      sql(`with p as (select motoboy, ${dia("em")} as dia, em, lat, lng,
+            lag(lat) over w as lat0, lag(lng) over w as lng0, lag(em) over w as em0
+          from entregas.posicao where em >= ${ini} and em < ${fim} and coalesce(precisao, 0) < 100
+          window w as (partition by motoboy, ${dia("em")} order by em)),
+        t as (select motoboy, dia, em, em0, 6371000 * 2 * asin(sqrt(power(sin(radians(lat - lat0) / 2), 2) + cos(radians(lat0)) * cos(radians(lat)) * power(sin(radians(lng - lng0) / 2), 2))) as m
+          from p where lat0 is not null)
+        select motoboy, dia, round((sum(m) / 1000)::numeric, 2) as km, min(em0) as liga, max(em) as desliga from t
+        where m < 5000 and m / greatest(extract(epoch from em - em0), 1) < 35 group by 1, 2`, [REL.de, REL.ate]),
+      sql(`select id, motoboy, placa, em, cupom, km, litros, valor, jpeg is not null as tem_foto from entregas.abastecimento
+        where em >= ${ini} and em < ${fim} order by em`, [REL.de, REL.ate])
+    ]);
+    // km pelo hodômetro: diferença entre o primeiro e o último KM informado no período (precisa de 2 abastecimentos)
+    ent.forEach(r => r.dia = String(r.dia).slice(0, 10)); km.forEach(r => r.dia = String(r.dia).slice(0, 10));
+    const porMb = {};
+    const mb = n => porMb[n] = porMb[n] || { nome: n, dias: new Set(), entregues: 0, problemas: 0, rota: 0, valor: 0, minSoma: 0, minQtd: 0, km: 0, abast: [], gasto: 0, litros: 0 };
+    ent.forEach(r => { const x = mb(r.motoboy); x.dias.add(r.dia); x.entregues += Number(r.entregues); x.problemas += Number(r.problemas); x.rota += Number(r.rota); x.valor += Number(r.valor);
+      if (r.min_medio != null) { x.minSoma += Number(r.min_medio) * Number(r.entregues); x.minQtd += Number(r.entregues); } });
+    km.forEach(r => { const x = mb(r.motoboy); x.km += Number(r.km); x.dias.add(r.dia); });
+    ab.forEach(r => { const x = mb(r.motoboy); x.abast.push(r); x.gasto += Number(r.valor || 0); x.litros += Number(r.litros || 0); });
+    const linhas = Object.values(porMb).filter(x => x.entregues || x.problemas || x.km || x.abast.length).sort((a, b) => b.entregues - a.entregues).map(x => {
+      const kms = x.abast.map(a => Number(a.km)).filter(k => k > 0), kmOdo = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : null;
+      const placa = (x.abast.find(a => a.placa) || {}).placa || ((MOTOBOYS.find(m => m.nome === x.nome) || {}).placa) || "";
+      return Object.assign(x, { placa, kmOdo, aproveit: x.entregues + x.problemas ? x.entregues / (x.entregues + x.problemas) * 100 : null,
+        kmEnt: x.entregues ? x.km / x.entregues : null, rsEnt: x.entregues && x.gasto ? x.gasto / x.entregues : null, rsKm: (kmOdo || x.km) && x.gasto ? x.gasto / (kmOdo || x.km) : null,
+        minMedio: x.minQtd ? x.minSoma / x.minQtd : null, kmL: kmOdo && x.abast.length > 1 ? (l => l ? kmOdo / l : null)(x.abast.slice(1).reduce((t, a) => t + Number(a.litros || 0), 0)) : null }); // KM/L: litros depois do 1º abastecimento
+    });
+    REL_DADOS = { linhas, ent, km, ab };
+    const periodo = REL.de === REL.ate ? dataBR(REL.de) : dataBR(REL.de) + " a " + dataBR(REL.ate);
+    const tabMb = `<table class="tab rel"><tr><th>Motoboy</th><th>Dias</th><th>Entregues</th><th>Problema</th><th>Aproveit.</th><th>KM (GPS)</th><th>KM por entrega</th><th>Tempo médio</th><th>Combustível</th><th>R$ por entrega</th><th>R$ por km</th><th>KM/L</th></tr>
+      ${linhas.map(x => `<tr><td><span class="bolinha" style="background:${esc(corMb(x.nome))}"></span><b>${esc(x.nome)}</b>${x.placa ? `<div class="mini">${esc(x.placa)}</div>` : ""}</td>
+        <td>${x.dias.size}</td><td><b>${x.entregues}</b>${x.rota ? `<div class="mini">+${x.rota} na rota</div>` : ""}</td><td>${x.problemas}</td>
+        <td>${x.aproveit == null ? "—" : num(x.aproveit, 0) + "%"}</td><td>${num(x.km)}${x.kmOdo != null ? `<div class="mini">painel ${num(x.kmOdo)}</div>` : ""}</td>
+        <td>${num(x.kmEnt)}</td><td>${x.minMedio == null ? "—" : num(x.minMedio, 0) + " min"}</td>
+        <td>${x.gasto ? N.brl(x.gasto) : "—"}${x.litros ? `<div class="mini">${num(x.litros, 2)} L</div>` : ""}</td><td>${x.rsEnt == null ? "—" : N.brl(x.rsEnt)}</td><td>${x.rsKm == null ? "—" : N.brl(x.rsKm)}</td><td>${num(x.kmL)}</td></tr>`).join("")
+      || `<tr><td colspan="12">Nada neste período.</td></tr>`}</table>`;
+    const dias = {}; ent.forEach(r => { (dias[r.dia] = dias[r.dia] || {})[r.motoboy] = Object.assign((dias[r.dia] || {})[r.motoboy] || {}, { e: Number(r.entregues), p: Number(r.problemas), ini: r.primeira, fim: r.ultima }); });
+    km.forEach(r => { (dias[r.dia] = dias[r.dia] || {})[r.motoboy] = Object.assign((dias[r.dia] || {})[r.motoboy] || {}, { km: Number(r.km) }); });
+    ab.forEach(r => { const d = new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString().slice(0, 10); const o = (dias[d] = dias[d] || {})[r.motoboy] = (dias[d] || {})[r.motoboy] || {}; o.gasto = (o.gasto || 0) + Number(r.valor || 0); });
+    const tabDia = REL.de === REL.ate ? "" : `<h3>Dia a dia</h3><table class="tab rel"><tr><th>Dia</th><th>Motoboy</th><th>Entregues</th><th>Problema</th><th>KM (GPS)</th><th>KM por entrega</th><th>Combustível</th><th>Horário</th></tr>
+      ${Object.keys(dias).sort().reverse().map(d => Object.entries(dias[d]).filter(([n]) => n !== "BAIXA").map(([n, o]) => `<tr><td>${dataBR(d)}</td><td><span class="bolinha" style="background:${esc(corMb(n))}"></span>${esc(n)}</td>
+        <td>${o.e || 0}</td><td>${o.p || 0}</td><td>${num(o.km)}</td><td>${o.e && o.km ? num(o.km / o.e) : "—"}</td><td>${o.gasto ? N.brl(o.gasto) : "—"}</td><td class="mini">${o.ini ? hora(o.ini) + " → " + (o.fim ? hora(o.fim) : "…") : ""}</td></tr>`).join("")).join("")}</table>`;
+    const tabAb = `<h3>⛽ Abastecimentos (${ab.length})</h3>${ab.length ? `<table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Placa</th><th>Cupom</th><th>KM painel</th><th>Litros</th><th>Valor</th><th></th></tr>
+      ${ab.map(a => `<tr><td>${dataBR(new Date(new Date(a.em).getTime() - 3 * 3600000).toISOString())} ${hora(a.em)}</td><td>${esc(a.motoboy)}</td><td>${esc(a.placa || "")}</td><td>${esc(a.cupom)}</td><td>${num(a.km)}</td><td>${a.litros ? num(a.litros, 2) : "—"}</td><td>${a.valor ? N.brl(a.valor) : "—"}</td>
+        <td>${a.tem_foto === true || a.tem_foto === "true" || a.tem_foto === "t" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-fotoab="${a.id}">📷</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="mini">Nenhum abastecimento informado no período.</div>`}`;
+    corpo.innerHTML = `<div class="mini" style="margin:6px 0">Período: <b>${periodo}</b> · KM pelo GPS do celular (trechos com erro de GPS descartados). Aproveitamento = entregues ÷ (entregues + problemas).</div>`
+      + (soAbast ? tabAb + tabMb : tabMb + tabDia + tabAb);
+    corpo.querySelectorAll("[data-fotoab]").forEach(b => b.onclick = async () => {
+      const r = await sql("select jpeg from entregas.abastecimento where id = $1", [Number(b.dataset.fotoab)]);
+      if (r[0] && r[0].jpeg) { const w = window.open(""); if (w) w.document.write(`<img src="data:image/jpeg;base64,${r[0].jpeg}" style="max-width:100%">`); }
+    });
+  } catch (e) { corpo.textContent = "Erro: " + e.message; }
+}
+function baixaCsvRelatorio() {
+  if (!REL_DADOS) return;
+  const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"', n2 = v => v == null || !isFinite(v) ? "" : String(Math.round(v * 100) / 100).replace(".", ",");
+  const lin = [["Motoboy", "Placa", "Dias", "Entregues", "Problemas", "Aproveitamento %", "KM GPS", "KM painel", "KM por entrega", "Tempo medio min", "Combustivel R$", "Litros", "R$ por entrega", "R$ por km", "KM/L"].map(q).join(";")]
+    .concat(REL_DADOS.linhas.map(x => [x.nome, x.placa, x.dias.size, x.entregues, x.problemas, n2(x.aproveit), n2(x.km), n2(x.kmOdo), n2(x.kmEnt), n2(x.minMedio), n2(x.gasto), n2(x.litros), n2(x.rsEnt), n2(x.rsKm), n2(x.kmL)].map(q).join(";")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + lin.join("\r\n")], { type: "text/csv" }));
+  a.download = `relatorio-entregas-${REL.de}-a-${REL.ate}.csv`; a.click();
+}
+$("mbAbast").onclick = () => abastecimento();
