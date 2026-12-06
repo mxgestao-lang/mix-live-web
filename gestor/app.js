@@ -946,6 +946,8 @@ async function prestarLido(lido) {
 function dialogPrestar(e) {
   const forma = N.formaDe(e), v = N.valorPrestar(e), precisa = N.precisaPrestar(e);
   const devolver = e.status === "nao_entregue";
+  const jaPago = e.acerto_em && e.acerto_valor != null ? Number(e.acerto_valor) : 0;
+  const faltaPagar = e.acerto_em && e.acerto_valor != null && v - jaPago > 0.009 ? Math.round((v - jaPago) * 100) / 100 : 0;
   const oQue = devolver ? "Mercadoria voltou para a loja" + (Number(e.troco_levado) ? " + troco de " + N.brl(e.troco_levado) : "")
     : forma === "dinheiro" ? "Dinheiro" + (Number(e.troco_levado) ? ` (pedido ${N.brl(e.total)} + troco que levou ${N.brl(e.troco_levado)})` : "")
     : forma === "cartao" ? "Comprovante do cartão" : forma === "boleto" ? "Boleto / canhoto assinado" : (N.PAG_ROTULO[forma] || forma);
@@ -953,23 +955,25 @@ function dialogPrestar(e) {
     <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
     ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
-      : e.acerto_em ? `<p class="st entregue">✅ Já prestado ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${e.acerto_valor != null && v - Number(e.acerto_valor) > 0.009 ? `<p class="aviso">Faltou ${N.brl(v - Number(e.acerto_valor))}: o certo era ${N.brl(v)}. Toque em Desfazer e preste de novo com o valor certo.</p>` : ""}`
+      : e.acerto_em ? `<p class="st entregue">${faltaPagar ? "Recebido até agora" : "✅ Já prestado"} ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${faltaPagar ? `<p class="aviso">Falta receber ${N.brl(faltaPagar)} (o certo era ${N.brl(v)}).</p>
+         <label>Valor recebido agora (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${faltaPagar.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
       : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
          <p class="aviso" id="jDif"></p>`}
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
-      ${precisa && !e.acerto_em && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ Recebido</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
+      ${precisa && (!e.acerto_em || faltaPagar) && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ ${faltaPagar ? "Receber o que falta" : "Recebido"}</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
     const f2 = c.querySelector("#jFecha"); if (f2) f2.onclick = fechaJanela;
     const val = c.querySelector("#jVal");
-    if (val) val.oninput = () => { const d = Number(val.value || 0) - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
+    if (val) val.oninput = () => { const d = Number(val.value || 0) + jaPago - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
     const sim = c.querySelector("#jSim");
     if (val && sim) { val.onkeydown = e => { if (e.key === "Enter") sim.onclick(); }; setTimeout(() => { val.focus(); val.select(); }, 50); }
     else if (sim) setTimeout(() => sim.focus(), 50);
     if (sim) sim.onclick = async () => {
-      const valor = val ? Number(val.value || 0) : 0;
+      const agora = val ? Number(val.value || 0) : 0, valor = Math.round((agora + jaPago) * 100) / 100;
       try {
         await sql("update entregas.entrega set acerto_em = now(), acerto_valor = $2, acerto_por = 'loja', atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido, valor]);
-        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'prestacao',$2,$3::jsonb)", [e.motoboy, e.pedido, JSON.stringify({ valor, esperado: v })]);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'prestacao',$2,$3::jsonb)", [e.motoboy, e.pedido, JSON.stringify({ valor, recebido_agora: agora, ja_tinha: jaPago, esperado: v })]);
+        e.acerto_em = new Date().toISOString(); e.acerto_valor = valor;
         fechaJanela(); toast("✅ Pedido " + e.pedido + " prestado" + (Math.abs(valor - v) >= 0.01 ? " (diferença " + N.brl(valor - v) + ")" : ""), 4000);
         if (navigator.vibrate) navigator.vibrate(120);
         atualizaLoja(); setTimeout(() => $("lojaBip").focus(), 100);
@@ -978,8 +982,11 @@ function dialogPrestar(e) {
     const desf = c.querySelector("#jDesf");
     if (desf) desf.onclick = async () => {
       if (!await pergunta("Desfazer prestação", "Voltar o pedido " + e.pedido + " para 'falta prestar'?", "Desfazer", "Voltar")) return;
-      await sql("update entregas.entrega set acerto_em = null, acerto_valor = null, acerto_por = null, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido]).catch(err => toast("Erro: " + err.message));
-      atualizaLoja();
+      try {
+        await sql("update entregas.entrega set acerto_em = null, acerto_valor = null, acerto_por = null, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido]);
+        e.acerto_em = null; e.acerto_valor = null;
+        atualizaLoja(); dialogPrestar(e); // já abre de novo para receber o valor certo
+      } catch (err) { toast("Erro: " + err.message); }
     };
   });
 }
