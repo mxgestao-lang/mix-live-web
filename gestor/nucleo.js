@@ -354,7 +354,38 @@
   }
   function linkWhats(f, texto) { return "https://wa.me/55" + f.ddd + f.numero + (texto ? "?text=" + encodeURIComponent(texto) : ""); }
 
-  const api = { pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // Rotas inteligentes: o pedido mais antigo começa a rota e puxa os vizinhos.
+  // Até 7 vagas normalmente; passa de 7 (até 12) só com pedidos bem pertinho de quem já está na rota (mesma região).
+  // Pedido longe demais de todos (mais de 3,5 km do mais perto) fica para outra rota. Sem local: agrupados pelo bairro.
+  function kmRota(v) {
+    const pts = v.filter(p => p.lat != null); if (!pts.length) return 0;
+    let s = 0, a = LOJA; for (const p of pts.concat([LOJA])) { s += distM(a, p); a = p; }
+    return Math.round(s * 1.35 / 100) / 10; // ruas não são linha reta: +35%
+  }
+  function montarRotasInteligentes(lista, o = {}) {
+    const base = o.base || VAGAS_ROTA, max = o.max || 12, raio = o.raio || 3500, colado = o.colado || 1200;
+    const fila = lista.filter(p => p.lat != null), semLocal = lista.filter(p => p.lat == null), rotas = [];
+    while (fila.length) {
+      const v = [fila.shift()]; let vg = Math.min(max, vagasPedido(v[0].volume));
+      for (;;) {
+        let melhor = null, dm = Infinity;
+        for (const p of fila) { const d = Math.min(...v.map(x => distM(x, p))); if (d < dm) { dm = d; melhor = p; } }
+        if (!melhor) break;
+        const x = vagasPedido(melhor.volume);
+        const cabe = vg + x <= base ? dm <= raio : vg + x <= max && dm <= colado;
+        if (!cabe) break;
+        v.push(melhor); vg += x; fila.splice(fila.indexOf(melhor), 1);
+      }
+      rotas.push(ordenarRota(LOJA, v));
+    }
+    const porBairro = {};
+    semLocal.forEach(p => { const b = sem(p.bairro || "") || "SEM BAIRRO"; (porBairro[b] = porBairro[b] || []).push(p); });
+    Object.values(porBairro).forEach(l => dividirViagens(l, base).forEach(v => rotas.push(v)));
+    return rotas.map((v, k) => ({ numero: k + 1, pedidos: v, vagas: v.reduce((t, p) => t + vagasPedido(p.volume), 0), km: kmRota(v),
+      bairros: [...new Set(v.map(p => p.bairro).filter(Boolean))].slice(0, 4) }));
+  }
+
+  const api = { kmRota, montarRotasInteligentes, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

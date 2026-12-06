@@ -539,7 +539,10 @@ async function finaliza(i, status, o) {
     [i.pedido, EU, status, new Date().toISOString(), o.forma || null, o.valor, o.troco, o.motivo || null, o.obs || null, p && p.lat, p && p.lng, p && p.precisao, Number(i.troco_levado) || null]);
   if (status === "entregue" && p && p.precisao <= 80) aprendeLocal(i, p, "gps_entrega");
   grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,$2,$3,$4::jsonb)", [EU, status === "entregue" ? "entrega_finalizada" : "nao_entregue", i.pedido,
-    JSON.stringify({ forma: o.forma || null, valor: o.valor, chegada: !!i.chegadaPerguntada })]);
+    JSON.stringify({ forma: o.forma || null, valor: o.valor, chegada: !!i.chegadaPerguntada,
+      // conferência do endereço: distância entre onde o sistema achava que era o cliente e onde o motoboy entregou
+      dist_m: status === "entregue" && p && i.lat != null && i.fonteLocal !== "entrega" ? Math.round(N.distM(i, p)) : null, fonte_antes: i.fonteLocal || (i.lat == null ? "sem_local" : null),
+      gps: status === "entregue" && p ? { lat: p.lat, lng: p.lng, precisao: Math.round(p.precisao || 0) } : null })]);
   Object.assign(i, { status, forma_pag: o.forma, valor_recebido: o.valor, troco: o.troco, motivo: o.motivo, finalizado_em: new Date().toISOString() });
   if (status === "entregue" && p) { i.e_lat = p.lat; i.e_lng = p.lng; }
   localStorage.setItem("ent_cache", JSON.stringify(MINHAS));
@@ -871,18 +874,19 @@ function abastecimento() {
     <label>KM do painel da moto (hodômetro) *</label><input id="aKm" type="number" step="0.1" inputmode="decimal">
     <label>Valor pago (R$) *</label><input id="aValor" type="number" step="0.01" inputmode="decimal">
     <label>Litros</label><input id="aLitros" type="number" step="0.001" inputmode="decimal">
-    <button class="bt sec" id="aFoto" style="margin-top:8px;width:100%">📷 Foto do cupom (opcional)</button>
+    <button class="bt sec" id="aFoto" style="margin-top:8px;width:100%">📷 Foto do cupom *</button>
     <p class="aviso" id="aErr"></p>
     <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
     setTimeout(() => c.querySelector("#aCupom").focus(), 50);
     c.querySelector("#jNao").onclick = fechaJanela;
-    c.querySelector("#aFoto").onclick = async () => { foto = await tirarFoto(); c.querySelector("#aFoto").textContent = foto ? "✅ Foto do cupom tirada" : "📷 Foto do cupom (opcional)"; };
+    c.querySelector("#aFoto").onclick = async () => { foto = await tirarFoto(); c.querySelector("#aFoto").textContent = foto ? "✅ Foto do cupom tirada" : "📷 Foto do cupom *"; };
     c.querySelector("#jSim").onclick = async () => {
       const v = id => c.querySelector(id).value.trim(), err = t => c.querySelector("#aErr").textContent = t;
       const cupom = v("#aCupom").replace(/\D/g, ""), km = Number(v("#aKm").replace(",", ".")), valor = v("#aValor") ? Number(v("#aValor").replace(",", ".")) : null, litros = v("#aLitros") ? Number(v("#aLitros").replace(",", ".")) : null;
       if (!cupom) return err("Informe o número do cupom.");
       if (!(valor > 0)) return err("Informe o valor pago.");
       if (!(km > 0)) return err("Informe o KM do painel.");
+      if (!foto) return err("Tire a foto do cupom.");
       try {
         const rep = await sql("select motoboy, em from entregas.abastecimento where cupom = $1 limit 1", [cupom]);
         if (rep[0]) return err(`Este cupom já foi lançado por ${rep[0].motoboy} em ${new Date(rep[0].em).toLocaleDateString("pt-BR")}.`);
@@ -922,14 +926,17 @@ async function atualizaLoja() {
         where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
           or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
         order by e.bipado_em`, [dia]),
-      sql(`select p.* from entregas.v_pedidos p where p.emissao >= $1::date and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
-        and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada') order by p.emissao`, [dia]),
+      sql(`select p.* from entregas.v_pedidos p where p.emissao >= $1::date - 3 and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
+        and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
+        and not exists (select 1 from entregas.rota r where r.status = 'aberta' and r.pedidos @> jsonb_build_array(jsonb_build_object('pedido', p.pedido))) order by p.emissao`, [dia]),
       sql(`select distinct on (motoboy) motoboy, lat, lng, precisao, velocidade, bateria, em from entregas.posicao
         where em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]),
       sql(`select motoboy, lat, lng, em from entregas.posicao where em >= ${ini} and em < ${fim} order by em limit 20000`, [dia]),
       sql(`select id, pedido, tipo, em from entregas.foto where em >= ${ini} and em < ${fim} order by id`, [dia]).catch(() => [])
     ]);
     LOJA.fotos = fotos;
+    LOJA.rotas = await sql(`select id, numero, pedidos, km, bairros, status, motoboy, pega_em, criada_em from entregas.rota where status <> 'cancelada'
+      and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
     MOTOBOYS = mbs;
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
     LOJA.pend = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao }));
@@ -1099,7 +1106,8 @@ function desenhaLoja() {
   $("lojaPend").innerHTML = pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${pend.map(d => `<tr>
     <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div></td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
     <td>${MOTOBOYS.map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
-    : `<div class="mini">Nenhum pedido com frete esperando.</div>`;
+    : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
+  desenhaRotas();
   // lista do dia
   $("qtDia").textContent = "(" + ents.length + ")";
   $("lojaLista").innerHTML = ents.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${ents.slice().reverse().map(e => `<tr>
@@ -1220,44 +1228,79 @@ function mandaRecado(mb) {
     };
   });
 }
-let TROCA_MB = false;
+// Montar rotas: gera Rota 1, Rota 2… com os pedidos aguardando. Ficam prontas para o motoboy pegar no app (ou a loja passa direto).
 $("btMontar").onclick = async () => {
   const pend = LOJA.pend.filter(d => !d.retirada);
-  if (!pend.length) return toast("Nenhum pedido esperando.");
-  const mbs = MOTOBOYS.filter(m => !ehTeste(m)).slice(0, 2);
-  if (mbs.length < 2) return toast("Precisa de 2 motoboys ativos.");
-  // mais antigo + vizinhos; as viagens se alternam começando por quem tem menos na rota agora
-  const vs = N.agruparViagens(pend.slice().sort((a, c) => String(a.emissao).localeCompare(String(c.emissao))));
-  const naRota = m => LOJA.ents.filter(e => e.motoboy === m.nome && e.status === "rota").length;
-  if (naRota(mbs[1]) < naRota(mbs[0])) mbs.reverse();
-  if (TROCA_MB) mbs.reverse();
-  const r = { zonas: [vs.filter((x, k) => k % 2 === 0), vs.filter((x, k) => k % 2 === 1)] };
-  const bloco = (k) => r.zonas[k].map((v, n) => {
-    const vagas = v.reduce((s, p) => s + N.vagasPedido(p.volume), 0), km = rotaKmReta(v);
-    return `<div class="card"><b>Viagem ${n + 1}</b> · ${v.length} pedido(s) · ${vagas} de ${N.VAGAS_ROTA} vagas${km ? " · ~" + km + " km" : ""}
-      <div class="mini">${v.map(p => esc(p.pedido + " " + (p.nome || "")) + (N.vagasPedido(p.volume) > 1 ? " 📦" : "") + (p.lat == null ? " (sem local)" : "")).join("<br>")}</div></div>`;
-  }).join("");
-  janela(`<h2>Rotas sugeridas</h2><p class="mini">Cada viagem sai com o pedido mais antigo e os vizinhos mais perto dele, até 7 vagas (pedido grande ocupa mais). As viagens se alternam entre os dois, e os pedidos já entram na ordem do caminho. A viagem 1 de cada um sai agora; as outras ficam na rota dele para depois.</p>
-    ${[0, 1].map(k => `<h3><span class="bolinha" style="background:${esc(mbs[k].cor)}"></span>${esc(mbs[k].nome)}</h3>${bloco(k) || '<div class="mini">nada</div>'}`).join("")}
-    <div class="linha-bt"><button class="bt sec" id="jTroca">Trocar motoboys</button><button class="bt sec" id="jNao">Fechar</button><button class="bt pri" id="jSim">Mandar tudo</button></div>`, c => {
+  if (!pend.length) return toast("Nenhum pedido esperando rota.");
+  const rotas = N.montarRotasInteligentes(pend.slice().sort((a, c) => String(a.emissao).localeCompare(String(c.emissao))));
+  const prox = (LOJA.rotas || []).filter(r => r.status === "aberta" || true).reduce((m, r) => Math.max(m, Number(r.numero)), 0);
+  rotas.forEach((r, k) => r.numero = prox + k + 1);
+  janela(`<h2>Rotas sugeridas (${rotas.length})</h2><p class="mini">Cada rota começa pelo pedido mais antigo e junta os vizinhos: até 7 pedidos, ou até 12 quando estão todos bem perto (mesma região). Já vão na ordem do caminho.</p>
+    ${rotas.map(r => `<div class="card"><b>Rota ${r.numero}</b> · ${r.pedidos.length} pedido(s)${r.km ? " · ~" + r.km.toLocaleString("pt-BR") + " km" : ""}${r.bairros.length ? `<div class="mini">${esc(r.bairros.join(", "))}</div>` : ""}
+      <div class="mini">${r.pedidos.map((p, n) => `${n + 1}. ${p.pedido} ${esc(p.nome || "")}${N.vagasPedido(p.volume) > 1 ? " 📦" : ""}${p.lat == null ? " (sem local)" : ""}`).join("<br>")}</div></div>`).join("")}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Fechar</button><button class="bt pri" id="jSim">Salvar ${rotas.length} rota(s)</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
-    c.querySelector("#jTroca").onclick = () => { TROCA_MB = !TROCA_MB; fechaJanela(); $("btMontar").onclick(); };
     c.querySelector("#jSim").onclick = async () => {
       fechaJanela();
       try {
-        for (const k of [0, 1]) {
-          const lista = r.zonas[k].flat().map((p, n) => [p.pedido, n + 1, p.pag || null, p.total || null, p.trocoLevar || null]);
-          if (!lista.length) continue;
-          await sql(`insert into entregas.entrega(pedido, motoboy, ordem, pag_previsto, valor_pedido, dispositivo, troco_levado)
-            select (v->>0)::int, $2, (v->>1)::int, v->>2, (v->>3)::numeric, 'loja', (v->>4)::numeric from jsonb_array_elements($1::jsonb) v
-            on conflict (pedido) where status <> 'cancelada' do nothing`, [JSON.stringify(lista), mbs[k].nome]);
-          await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'rota_montada_pela_loja',$2::jsonb)", [mbs[k].nome, JSON.stringify({ pedidos: lista.map(x => x[0]) })]);
+        for (const r of rotas) {
+          const lista = r.pedidos.map((p, n) => ({ pedido: p.pedido, ordem: n + 1, pag: p.pag || null, total: p.total || null, troco: p.trocoLevar || null }));
+          await sql("insert into entregas.rota(dia, numero, pedidos, km, bairros) values ($1::date, $2, $3::jsonb, $4, $5)", [diaLoja(), r.numero, JSON.stringify(lista), r.km || null, r.bairros.join(", ")]);
         }
-        toast("Rotas enviadas"); atualizaLoja();
+        await sql("insert into entregas.evento(tipo, dados) values ('rotas_montadas', $1::jsonb)", [JSON.stringify({ rotas: rotas.map(r => ({ numero: r.numero, pedidos: r.pedidos.map(p => p.pedido) })) })]);
+        toast("✅ " + rotas.length + " rota(s) prontas. Os motoboys pegam no app."); atualizaLoja();
       } catch (e) { toast("Erro: " + e.message); }
     };
   });
 };
+// Rota pronta → entregas do motoboy (na ordem). Só pega se ainda estiver aberta (dois motoboys não pegam a mesma).
+async function pegaRota(id, mb, por) {
+  const r = await sql("update entregas.rota set status = 'pega', motoboy = $2, pega_em = now() where id = $1 and status = 'aberta' returning numero, pedidos", [id, mb]);
+  if (!r[0]) throw new Error("Essa rota já foi pega por outro motoboy.");
+  const lista = typeof r[0].pedidos === "string" ? JSON.parse(r[0].pedidos) : r[0].pedidos;
+  await sql(`insert into entregas.entrega(pedido, motoboy, ordem, pag_previsto, valor_pedido, dispositivo, troco_levado)
+    select (v->>'pedido')::int, $2, (v->>'ordem')::int, v->>'pag', (v->>'total')::numeric, $3, (v->>'troco')::numeric from jsonb_array_elements($1::jsonb) v
+    on conflict (pedido) where status <> 'cancelada' do nothing`, [JSON.stringify(lista), mb, por === "loja" ? "loja" : "rota " + r[0].numero]);
+  await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'rota_pega',$2::jsonb)", [mb, JSON.stringify({ rota: r[0].numero, por, pedidos: lista.map(x => x.pedido) })]);
+  return { numero: r[0].numero, qtd: lista.length };
+}
+function desenhaRotas() {
+  const rs = LOJA.rotas || [];
+  $("qtRotas").textContent = "(" + rs.filter(r => r.status === "aberta").length + " para pegar)";
+  $("lojaRotas").innerHTML = rs.length ? rs.map(r => {
+    const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
+    return `<div class="mbcard"><div class="tit"><span>Rota ${r.numero} · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}</span>
+      <span class="mini">${r.status === "aberta" ? '<span style="color:#e65100">aguardando motoboy</span>' : `<span class="bolinha" style="background:${esc(corMb(r.motoboy))}"></span>${esc(r.motoboy)} pegou ${hora(r.pega_em)}`}</span></div>
+      <div class="mini">${esc(r.bairros || "")} · pedidos ${l.map(x => x.pedido).join(", ")}</div>
+      ${r.status === "aberta" ? `<div class="linha">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-rpass="${r.id}" data-mb="${esc(m.nome)}">Passar p/ ${esc(m.nome)}</button>`).join("")}
+        <button class="bt sec" style="padding:4px 8px;font-size:12px;color:#c62828" data-rcanc="${r.id}">Desfazer rota</button></div>` : ""}</div>`;
+  }).join("") : `<div class="mini">Nenhuma rota montada. Use "Montar rotas" abaixo.</div>`;
+  document.querySelectorAll("[data-rpass]").forEach(b => b.onclick = async () => {
+    try { const x = await pegaRota(Number(b.dataset.rpass), b.dataset.mb, "loja"); toast(`Rota ${x.numero} com ${b.dataset.mb}`); atualizaLoja(); } catch (e) { toast(e.message, 4000); atualizaLoja(); }
+  });
+  document.querySelectorAll("[data-rcanc]").forEach(b => b.onclick = async () => {
+    if (!await pergunta("Desfazer rota", "Os pedidos voltam para Aguardando rota.", "Desfazer", "Voltar")) return;
+    try { await sql("update entregas.rota set status = 'cancelada' where id = $1 and status = 'aberta'", [Number(b.dataset.rcanc)]); atualizaLoja(); } catch (e) { toast("Erro: " + e.message); }
+  });
+}
+// App do motoboy: escolher uma das rotas prontas.
+async function pegarRotaApp() {
+  let rs;
+  try { rs = await sql("select id, numero, pedidos, km, bairros from entregas.rota where status = 'aberta' order by dia, numero"); } catch (e) { return toast("Sem internet agora."); }
+  if (!rs.length) return toast("Nenhuma rota pronta agora. A loja monta no painel.", 4000);
+  janela(`<h2>🧭 Rotas prontas</h2>${rs.map(r => { const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
+    return `<div class="card"><b>Rota ${r.numero}</b> · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}<div class="mini">${esc(r.bairros || "")}</div>
+      <button class="bt pri" style="width:100%;margin-top:6px" data-pegar="${r.id}">Pegar a Rota ${r.numero}</button></div>`; }).join("")}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-pegar]").forEach(b => b.onclick = async () => {
+      fechaJanela();
+      try { const x = await pegaRota(Number(b.dataset.pegar), EU, "app"); toast(`✅ Rota ${x.numero}: ${x.qtd} pedido(s) na sua lista, já na ordem`, 4000); await atualizaMinhas(); }
+      catch (e) { toast(e.message, 4000); }
+    });
+  });
+}
+$("btPegarRota").onclick = () => pegarRotaApp();
 function rotaKmReta(v) {
   const com = v.filter(p => p.lat != null); if (!com.length) return 0;
   let s = 0, a = N.LOJA; for (const p of com.concat([N.LOJA])) { s += N.distM(a, p); a = p; }
@@ -1271,11 +1314,12 @@ async function lojaCancela(pedido) {
   } catch (e) { toast("Erro: " + e.message); }
 }
 $("lojaSair").onclick = () => janela(`<h2>Painel da loja</h2><div class="opcoes" style="grid-template-columns:1fr">
-  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button>
+  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button><button class="bt sec" id="lConf">📍 Conferência de endereços</button>
   <button class="bt sec" id="lAtu">🔄 Atualizar agora</button><button class="bt sec" id="lSai">Sair do painel</button><button class="bt sec" id="lF">Fechar</button></div>`, c => {
   c.querySelector("#lAtu").onclick = () => { fechaJanela(); atualizaLoja(); };
   c.querySelector("#lRel").onclick = () => relatorio();
   c.querySelector("#lAbast").onclick = () => relatorio(true);
+  c.querySelector("#lConf").onclick = () => conferenciaEnderecos();
   c.querySelector("#lSai").onclick = () => { localStorage.removeItem("ent_modo"); location.reload(); };
   c.querySelector("#lF").onclick = fechaJanela;
 });
@@ -1387,3 +1431,27 @@ function baixaCsvRelatorio() {
   a.download = `relatorio-entregas-${REL.de}-a-${REL.ate}.csv`; a.click();
 }
 $("mbAbast").onclick = () => abastecimento();
+
+/* ----- Conferência de endereços: GPS da entrega x local que o sistema tinha do cliente ----- */
+async function conferenciaEnderecos() {
+  janela(`<h2>📍 Conferência de endereços (7 dias)</h2><div id="cfCorpo" class="mini">carregando…</div><div class="linha-bt"><button class="bt sec" id="jNao">Fechar</button></div>`, async c => {
+    $("janelaCaixa").classList.add("larga");
+    c.querySelector("#jNao").onclick = fechaJanela;
+    try {
+      const rows = await sql(`select ev.em, ev.motoboy, ev.pedido, (ev.dados->>'dist_m')::int as dist, ev.dados->>'fonte_antes' as fonte, ev.dados->'gps'->>'lat' as lat, ev.dados->'gps'->>'lng' as lng,
+          p.cliente, p.fantasia, p.endereco, p.numero, p.bairro from entregas.evento ev left join entregas.v_pedidos_todos p on p.pedido = ev.pedido
+        where ev.tipo = 'entrega_finalizada' and ev.em > now() - interval '7 days' and ev.dados ? 'gps' and ev.dados->'gps' <> 'null'::jsonb order by ev.em desc limit 300`);
+      const ok = rows.filter(r => r.dist != null && Number(r.dist) <= 150), longe = rows.filter(r => r.dist != null && Number(r.dist) > 150), novo = rows.filter(r => r.dist == null);
+      const FONTE = { gps_entrega: "entrega anterior", geocode: "achado pelo endereço", sem_local: "sem local", manual: "marcado pelo motoboy" };
+      const linha = r => `<tr><td>${dataBR(new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString())} ${hora(r.em)}</td><td>${r.pedido}</td><td><b>${esc(r.fantasia || r.cliente || "")}</b><div class="mini">${esc([r.endereco, r.numero, r.bairro].filter(Boolean).join(", "))}</div></td>
+        <td>${esc(r.motoboy)}</td><td>${r.dist == null ? "—" : (Number(r.dist) >= 1000 ? (Number(r.dist) / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " km" : r.dist + " m")}</td><td class="mini">${esc(FONTE[r.fonte] || r.fonte || "")}</td>
+        <td>${r.lat ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lng}" target="_blank">ver</a>` : ""}</td></tr>`;
+      const tab = l => `<table class="tab rel"><tr><th>Quando</th><th>Pedido</th><th>Cliente / endereço do cadastro</th><th>Motoboy</th><th>Diferença</th><th>Local que tínhamos</th><th>GPS</th></tr>${l.map(linha).join("")}</table>`;
+      c.querySelector("#cfCorpo").innerHTML = `<p>Em toda entrega confirmada com GPS bom, o sistema guarda o local certo do cliente e usa nas próximas rotas.</p>
+        <div class="linha" style="gap:16px;font-size:15px"><span>✅ <b>${ok.length}</b> no lugar certo (até 150 m)</span><span style="color:#c62828">⚠️ <b>${longe.length}</b> longe do endereço</span><span>🆕 <b>${novo.length}</b> clientes sem local antes (aprendido agora)</span></div>
+        ${longe.length ? `<h3>⚠️ Entregues longe do local que tínhamos (já corrigido para as próximas)</h3>${tab(longe)}` : ""}
+        ${novo.length ? `<h3>🆕 Local aprendido na entrega</h3>${tab(novo)}` : ""}
+        ${ok.length ? `<h3>✅ Conferidos</h3>${tab(ok)}` : ""}${rows.length ? "" : "<p>Nenhuma entrega com GPS nos últimos 7 dias ainda.</p>"}`;
+    } catch (e) { c.querySelector("#cfCorpo").textContent = "Erro: " + e.message; }
+  }, () => $("janelaCaixa").classList.remove("larga"));
+}

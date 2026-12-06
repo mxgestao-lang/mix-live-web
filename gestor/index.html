@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0E7C3A">
 <title>Mix Entregas</title>
 <link rel="stylesheet" href="lib/leaflet.css">
-<link rel="stylesheet" href="estilo.css?v=100f92b-1796577312">
+<link rel="stylesheet" href="estilo.css?v=c3f4429-1796577830">
 </head>
 <body>
 <!-- Escolha de quem usa -->
@@ -34,6 +34,7 @@
   <div class="acoes">
     <button class="bt pri enorme" id="btBipar">📷 BIPAR PEDIDO</button>
     <button class="bt sec" id="btDigitar">⌨️ Digitar nº</button>
+    <button class="bt sec" id="btPegarRota" style="grid-column:1/-1">🧭 Pegar rota pronta</button>
   </div>
   <nav class="abas">
     <button data-aba="rota" class="ativa">Rota</button>
@@ -64,7 +65,9 @@
       <input id="lojaBip" class="bip-usb" placeholder="🔎 Bipe aqui com o leitor (ou digite o nº e Enter) para a prestação de contas" autocomplete="off">
       <div id="lojaAvisos"></div>
       <div id="lojaMotoboys"></div>
-      <h3>Aguardando motoboy <small id="qtPend"></small> <button class="bt pri" id="btMontar" style="padding:6px 10px;font-size:13px;float:right">🧭 Montar rotas</button></h3>
+      <h3>🧭 Rotas prontas <small id="qtRotas"></small></h3>
+      <div id="lojaRotas"></div>
+      <h3>Aguardando rota <small id="qtPend"></small> <button class="bt pri" id="btMontar" style="padding:6px 10px;font-size:13px;float:right">🧭 Montar rotas</button></h3>
       <div id="lojaPend"></div>
       <h3>Entregas do dia <small id="qtDia"></small></h3>
       <div id="lojaLista"></div>
@@ -77,11 +80,11 @@
 <div id="toast" class="toast oculto"></div>
 
 <script src="lib/capacitor.js"></script>
-<script src="config.js?v=100f92b-1796577312"></script>
+<script src="config.js?v=c3f4429-1796577830"></script>
 <script src="lib/leaflet.js"></script>
   <script src="lib/pmtiles.js"></script>
   <script src="lib/protomaps-leaflet.js"></script>
-<script src="nucleo.js?v=100f92b-1796577312"></script>
-<script src="app.js?v=100f92b-1796577312"></script>
+<script src="nucleo.js?v=c3f4429-1796577830"></script>
+<script src="app.js?v=c3f4429-1796577830"></script>
 </body>
 </html>
