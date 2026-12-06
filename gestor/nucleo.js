@@ -1,0 +1,356 @@
+// Mix Entregas: funções puras (lêem o pedido do VR, calculam rota, dinheiro). Sem tela.
+// Usado pelo app (motoboy e loja) e pelos testes (node test/run.js).
+(function (raiz) {
+  const GENERICOS = new Set([1, 300, 800]);
+  const LOJA = { lat: -7.23378, lng: -35.91520 }; // MIX: Av. Mal. Floriano Peixoto 2900, Dinamérica (endereço do CNPJ, achado no mapa)
+  const CENTRO = { lat: -7.2307, lng: -35.8811 }; // Campina Grande // códigos de CONSUMIDOR FINAL usados pelas vendedoras
+
+  const sem = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+
+  // Forma de pagamento que a vendedora escreveu na observação (1ª linha costuma ser "PIX - ENTREGA").
+  function pagamentoPrevisto(obs) {
+    const t = sem(obs);
+    if (/BOLETO/.test(t)) return "boleto";
+    if (/CART(A|O)O?|CREDITO|DEBITO|MAQUININHA/.test(t)) return "cartao";
+    if (/\bPIX\b/.test(t)) return "pix";
+    if (/DINHEIRO|A VISTA|AVISTA|ESPECIE/.test(t)) return "dinheiro";
+    if (/\bPAGO\b/.test(t)) return "pago";
+    if (/PRAZO|FATURADO|A RECEBER/.test(t)) return "prazo";
+    return "";
+  }
+  const PAG_ROTULO = { pix: "PIX", cartao: "Cartão", boleto: "Boleto", dinheiro: "Dinheiro", pago: "Já pago", prazo: "A prazo", "": "Não informado", outro: "Outro" };
+  // O que o motoboy precisa fazer com o pagamento
+  function pagamentoAcao(pag) {
+    return ({ pix: "Conferir se o PIX já foi pago", cartao: "Cobrar no cartão (maquininha)", boleto: "Entregar boleto e nota",
+      dinheiro: "Receber em dinheiro", pago: "Já pago", prazo: "A prazo: só entregar", "": "Perguntar a forma de pagamento" })[pag] || "";
+  }
+
+  // Tira CPF/CNPJ e números longos que não são telefone (ex.: "FINAL - 58241432003")
+  function limpaNumeros(t) {
+    return String(t || "").replace(/\d{10,}/g, d => /^8\d(9\d{8}|[2-5]\d{7})$/.test(d) ? d : " ");
+  }
+  const RE_FONE = /(?:\(?\b(?:0?(8[0-9]))\)?[\s.-]*)?(9?\s?\d{4})[\s.-]?(\d{4})\b/g;
+  function telefones(txt) {
+    const out = [];
+    limpaNumeros(txt).replace(RE_FONE, (m, ddd, a, b) => {
+      const n = (a + b).replace(/\D/g, "");
+      if (n.length >= 8 && n.length <= 9) out.push({ ddd: ddd || "83", numero: n, texto: m.trim() });
+      return m;
+    });
+    return out;
+  }
+  function soDigitos(s) { return String(s || "").replace(/\D/g, ""); }
+  // Telefone do cadastro do VR ("(83) 33225612", "83996912653", "83")
+  function foneCadastro(t) {
+    let d = soDigitos(t);
+    if (d.length >= 12 && d.startsWith("55")) d = d.slice(2); // +55 do Brasil
+    if (d.length < 8) return null;
+    if (d.length >= 10) return { ddd: d.slice(0, 2), numero: d.slice(2) };
+    return { ddd: "83", numero: d };
+  }
+
+  const RUA = /(\bS\/N\b|\b(RUA|R\.|AV\.?|AVENIDA|TRAV\.?|TRAVESSA|ALAMEDA|AL\.|ESTRADA|ROD\.?|RODOVIA|CONJ\.?|CONJUNTO|LOTEAMENTO|SITIO|VILA|PRACA|BR\s?\d|PB\s?\d|PROF\.?|PROFESSOR|DR\.?|DOUTOR|CONDOMINIO|COND\.?|EDIFICIO|ED\.|RESIDENCIAL|BLOCO|APT\.?|APTO)\b)/;
+  const RUIDO = /^(PIX|CARTAO|CARTÃO|BOLETO|DINHEIRO|A VISTA|NOTA FISCAL|NF|ENTREGA|PAGO|TROCO)\b/;
+
+  // Lê nome, telefone e endereço da observação (CONSUMIDOR FINAL) ou do cadastro do VR.
+  function lerPedido(p) {
+    const obs = String(p.observacao || "");
+    // Cada linha pode ter pedaços "NOME 9999-9999 / PIX - ENTREGA(8,00)": tira os pedaços de pagamento/frete
+    const linhas = obs.split(/\r?\n/).map((l, i) => i === 0 ? l.trim() : l.split(/\s\/\s?|\s?\/\s/).map(x => x.trim())
+      .filter(x => x && !(pagamentoPrevisto(x) && /ENTREGA|ENTERGA|RETIRADA|\(\d/.test(sem(x))) && !/^(PIX|ENTREGA|NOTA FISCAL)\b[^A-Z]*$/.test(sem(x))).join(" / ").trim()).filter(Boolean);
+    const generico = sem(p.cliente) === "CONSUMIDOR FINAL" || GENERICOS.has(Number(p.id_cliente));
+    const fonesObs = telefones(obs);
+    let nome = "", endereco = "", referencia = [], nomeSemFone = false;
+    for (let i = 0; i < linhas.length; i++) {
+      const l = linhas[i], L = sem(l);
+      if (i === 0 && pagamentoPrevisto(l)) continue;
+      if (RUIDO.test(L) && !RUA.test(L)) continue;
+      const temFone = telefones(l).length > 0;
+      const semFone = limpaNumeros(l).replace(RE_FONE, " ").replace(/[-–,;:]+\s*$/, "").replace(/\s+/g, " ").trim();
+      if (!endereco && (RUA.test(L) || (/\d/.test(semFone) && /[A-Z]{3,}/.test(sem(semFone)) && !temFone && semFone.length > 8))) { endereco = semFone; continue; }
+      if (/^(CONSUMIDOR\s*)?FINAL\b/.test(L) && !RUA.test(L)) { if (temFone && !nome) nome = ""; continue; }
+      if (temFone && !nome) { nome = semFone.replace(/^[-–\s]+|[-–\s]+$/g, "").replace(/\s+-\s*$/, ""); continue; }
+      if (temFone && nomeSemFone) { referencia.push(nome); nome = semFone.replace(/^[-–\s]+|[-–\s]+$/g, ""); nomeSemFone = false; continue; }
+      if (temFone && nome && !endereco && semFone.length > 8) { endereco = semFone; continue; }
+      if (!nome && !temFone && semFone.split(" ").length <= 3 && !/\d/.test(semFone) && i <= 2 && !/^(CONSUMIDOR\s*)?FINAL\W*$/.test(L)) { nome = semFone; nomeSemFone = true; continue; }
+      referencia.push(l);
+    }
+    const cadEnd = sem(p.endereco);
+    const cadastroBom = !generico && cadEnd && cadEnd !== "RUA" && cadEnd.length > 4;
+    const fones = [];
+    const fc = foneCadastro(p.telefone);
+    fonesObs.forEach(f => fones.push(f));
+    if (fc && !generico && !fones.some(f => f.numero.slice(-8) === fc.numero.slice(-8))) fones.push(fc);
+    let end = endereco, bairro = "";
+    if (cadastroBom && (!endereco || generico === false)) {
+      const compl = /^SEM COMPL/.test(sem(p.complemento)) ? "" : p.complemento;
+      end = [p.endereco, p.numero && p.numero !== "0" ? p.numero : "", compl].filter(Boolean).join(", ");
+      bairro = p.bairro && sem(p.bairro) !== "DIVERSOS" ? p.bairro : "";
+      const ruaCad = normEndereco(p.endereco);
+      if (endereco && !(ruaCad.length > 4 && normEndereco(endereco).includes(ruaCad))) referencia.unshift(endereco);
+    }
+    const T = sem(obs);
+    // Se a observação fala em ENTREGA, é entrega (ex.: "ENTREGA GRATIS / DANIEL RETIRADA" — Wellington, 06/12)
+    // "X - ENTREGA" na 1ª linha é o modelo da vendedora; "ENTREGA GRATIS"/"ENTREGAR" é entrega de verdade.
+    const retirada = /RETIRAR|VAI LEVAR|VEM BUSCAR|VAI BUSCAR|BUSCA NA LOJA|PEGA NA LOJA/.test(T) ||
+      (/RETIRADA/.test(T) && !/ENTREGA GRATIS|FRETE GRATIS|ENTREGAR\b|ENTREGA NO\b|ENTREGA NA\b/.test(T));
+    let troco = "";
+    // "TROCO P/ 100", "RECEBER 10,00" (cliente paga com 10) = troco para; "MANDAR 11 DE TROCO", "LEVAR TROCO DE 11" = levar
+    const V = "(?:R\\$\\s*)?(\\d+(?:[.,]\\d{2})?)";
+    const mt = T.match(new RegExp("TROCO\\s*(?:P\\/?|PARA|PRA)\\s*" + V)) || T.match(new RegExp("\\bRECEBER\\s*(?:EM DINHEIRO\\s*)?" + V)) ||
+      T.match(new RegExp("(?:MANDAR|LEVAR)\\s*" + V + "\\s*(?:REAIS\\s*)?DE TROCO")) || T.match(new RegExp("(?:LEVAR|LEVA|MANDAR)\\s*TROCO\\s*DE\\s*" + V));
+    let trocoLevar = 0, trocoPara = 0;
+    if (mt) {
+      const levar = /DE TROCO|TROCO\s*DE/.test(mt[0]);
+      troco = (levar ? "levar " : "troco para ") + "R$ " + mt[1].replace(".", ",") + (levar ? " de troco" : "");
+      const v = Number(mt[1].replace(",", "."));
+      if (levar) trocoLevar = v; else trocoPara = v;
+    }
+    const totalN = Number(p.total || 0);
+    // Troco que o motoboy leva da loja: "troco para 100" num pedido de 50 = leva 50
+    if (trocoPara && totalN) trocoLevar = Math.max(0, Math.round((trocoPara - totalN) * 100) / 100);
+    if (!trocoPara && trocoLevar) trocoPara = Math.round((totalN + trocoLevar) * 100) / 100;
+    const nomeFinal = generico ? (nome || "Consumidor final") : (p.fantasia || p.cliente || nome);
+    return {
+      pedido: Number(p.pedido), generico, nome: nomeFinal, contato: generico ? "" : nome,
+      fones, endereco: end, bairro, municipio: p.municipio || "CAMPINA GRANDE",
+      referencia: referencia.join(" · "), pag: pagamentoPrevisto(obs), obs, retirada, troco, trocoLevar, trocoPara,
+      total: Number(p.total || 0), frete: Number(p.frete || 0), situacao: p.situacao || "", vendedor: p.vendedor || "",
+      id_cliente: Number(p.id_cliente || 0), cep: soDigitos(p.cep)
+    };
+  }
+
+  // Chaves para lembrar onde fica o cliente (o GPS da entrega ensina o mapa).
+  function chavesLocal(d) {
+    const k = [];
+    if (!d.generico && d.id_cliente) k.push("cli:" + d.id_cliente);
+    d.fones.forEach(f => { if (f.numero.length >= 8) k.push("tel:" + f.numero.slice(-8)); });
+    const e = normEndereco(d.endereco);
+    if (e.length >= 8) k.push("end:" + e);
+    return k;
+  }
+  function normEndereco(s) {
+    return sem(s).replace(/\b(RUA|R|AV|AVENIDA|TRAVESSA|TRAV|APT|APTO|APARTAMENTO|CASA|BLOCO|N|NO|NUMERO)\b\.?/g, " ")
+      .replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  // Número do pedido a partir do que a câmera leu (código de barras, QR, texto).
+  function numerosCandidatos(lido) {
+    const s = String(lido || "");
+    const out = [];
+    const add = n => { n = Number(n); if (n > 0 && n < 100000000 && !out.includes(n)) out.push(n); };
+    const m = s.match(/(?:pedido|ped|venda|id)[^\d]{0,3}(\d{3,8})/i);
+    if (m) add(m[1]);
+    const d = soDigitos(s), d0 = d.replace(/^0+/, "");
+    if (d0.length && d0.length <= 8) add(d0);
+    (s.match(/\d{3,8}/g) || []).forEach(add);
+    if (d.length > 8) { add(d.replace(/^0+/, "").slice(0, 8)); for (let L = 5; L <= 6; L++) add(d.slice(-L)); }
+    return out;
+  }
+
+  function distM(a, b) {
+    const R = 6371000, r = x => x * Math.PI / 180;
+    const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  // Rota simples: vizinho mais próximo + melhoria 2-opt. Paradas sem local vão para o fim.
+  function ordenarRota(origem, paradas) {
+    const com = paradas.filter(p => p.lat != null), sem_ = paradas.filter(p => p.lat == null);
+    if (!origem || com.length < 2) return com.concat(sem_);
+    const rest = com.slice(), rota = [];
+    let atual = origem;
+    while (rest.length) {
+      let mi = 0, md = Infinity;
+      rest.forEach((p, i) => { const d = distM(atual, p); if (d < md) { md = d; mi = i; } });
+      atual = rest.splice(mi, 1)[0]; rota.push(atual);
+    }
+    const custo = r => r.reduce((s, p, i) => s + distM(i ? r[i - 1] : origem, p), 0);
+    let melhorou = true, voltas = 0;
+    while (melhorou && voltas++ < 50) {
+      melhorou = false;
+      for (let i = 0; i < rota.length - 1; i++) for (let j = i + 1; j < rota.length; j++) {
+        const nova = rota.slice(0, i).concat(rota.slice(i, j + 1).reverse(), rota.slice(j + 1));
+        if (custo(nova) + 1 < custo(rota)) { rota.splice(0, rota.length, ...nova); melhorou = true; }
+      }
+    }
+    return rota.concat(sem_);
+  }
+
+  // Prestação de contas (regra do Wellington, 06/12): PIX já sai pago. Cartão, boleto e dinheiro o motoboy
+  // presta contas na volta e a loja bipa o pedido. Dinheiro com troco: presta o total que levou
+  // (pedido + troco que saiu da loja), não só o valor do pedido.
+  const FORMAS_PRESTAR = ["dinheiro", "cartao", "boleto"];
+  function formaDe(e) { return e.forma_pag || e.pag || e.pag_previsto || ""; }
+  function precisaPrestar(e) {
+    if (e.status === "entregue") return FORMAS_PRESTAR.includes(formaDe(e));
+    if (e.status === "nao_entregue") return true; // mercadoria (e troco, se levou) volta para a loja
+    return false;
+  }
+  function valorPrestar(e) {
+    const total = Number(e.total || e.valor_pedido || 0), levou = Number(e.troco_levado != null ? e.troco_levado : e.trocoLevar || 0);
+    if (e.status === "nao_entregue") return levou;
+    const f = formaDe(e);
+    if (f === "dinheiro") {
+      const rec = e.valor_recebido != null && e.valor_recebido !== "" ? Number(e.valor_recebido) : total + levou;
+      return Math.round((rec - Number(e.troco || 0) + levou) * 100) / 100;
+    }
+    if (f === "cartao") return Number(e.valor_recebido != null && e.valor_recebido !== "" ? e.valor_recebido : total);
+    return total;
+  }
+  // Resumo do dia de um motoboy: por forma de pagamento, quanto saiu, quanto já foi prestado e quanto falta.
+  function resumoPrestacao(entregas) {
+    const r = {}, falta = [];
+    ["dinheiro", "cartao", "boleto", "pix", "outro", "devolver"].forEach(f => r[f] = { qtd: 0, valor: 0, recQtd: 0, recValor: 0, faltaQtd: 0, faltaValor: 0 });
+    entregas.forEach(e => {
+      if (e.status !== "entregue" && e.status !== "nao_entregue") return;
+      let f = formaDe(e); if (!r[f] || f === "devolver") f = "outro";
+      if (e.status === "nao_entregue") f = "devolver"; // não entregue: volta a mercadoria (e o troco que levou)
+      const x = r[f], v = f === "pix" || f === "outro" ? Number(e.valor_recebido || e.total || e.valor_pedido || 0) : valorPrestar(e);
+      x.qtd++; x.valor += v;
+      if (!precisaPrestar(e)) return;
+      if (e.acerto_em) { x.recQtd++; x.recValor += e.acerto_valor != null && e.acerto_valor !== "" ? Number(e.acerto_valor) : v; }
+      else { x.faltaQtd++; x.faltaValor += v; falta.push(e); }
+    });
+    Object.values(r).forEach(x => ["valor", "recValor", "faltaValor"].forEach(k => x[k] = Math.round(x[k] * 100) / 100));
+    const tot = k => Math.round(FORMAS_PRESTAR.concat(["devolver"]).reduce((s, f) => s + r[f][k], 0) * 100) / 100;
+    return { formas: r, falta, totalPrestar: tot("valor"), totalRecebido: tot("recValor"), totalFalta: tot("faltaValor") };
+  }
+  // Chegou no cliente? (para perguntar "entrega finalizada")
+  function chegou(pos, alvo, raio = 80) {
+    if (!pos || !alvo || alvo.lat == null) return false;
+    const folga = Math.min(70, Number(pos.precisao || 0) / 2);
+    return distM(pos, alvo) <= raio + folga;
+  }
+
+  // Dinheiro que o motoboy tem que entregar no caixa
+  function acerto(entregas) {
+    const r = { dinheiro: 0, troco: 0, trocoLevado: 0, cartao: 0, pix: 0, boletos: 0, entregues: 0, rota: 0, problema: 0 };
+    entregas.forEach(e => {
+      if (e.status === "rota") r.rota++;
+      if (e.status === "nao_entregue") r.problema++;
+      if (e.status !== "entregue") return;
+      r.entregues++;
+      const v = Number(e.valor_recebido || 0);
+      if (e.forma_pag === "dinheiro") { r.dinheiro += v; r.troco += Number(e.troco || 0); r.trocoLevado += Number(e.troco_levado || 0); }
+      if (e.forma_pag === "cartao") r.cartao += v;
+      if (e.forma_pag === "pix") r.pix += v;
+      if (e.forma_pag === "boleto") r.boletos++;
+    });
+    r.caixa = Math.round((r.dinheiro - r.troco + r.trocoLevado) * 100) / 100;
+    return r;
+  }
+
+  // Texto para achar o endereço no mapa (tira apto, bloco, casa)
+  function textoBusca(i) {
+    let e = String(i.endereco || i.referencia || "").toUpperCase()
+      .replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA|LOJA)\b[\s.:]*\w*/g, " ").replace(/\bSEM COMPLEMENTO\b/g, " ")
+      .replace(/\s[-–]\s|\s-|-\s/g, ", ").replace(/\s*,\s*(,\s*)+/g, ", ").replace(/\s+/g, " ").replace(/^[,\s]+|[,\s]+$/g, "").trim();
+    if (!e) return "";
+    return [e, i.bairro, "Campina Grande", "PB"].filter(Boolean).join(", ");
+  }
+  // Regra do Alessandro (05/12): pedido com muita marmita vai com poucos pedidos por rota.
+  // volume = pacotes de itens volumosos (vem de entregas.v_pedidos). Rota cabe 7 vagas.
+  const VAGAS_ROTA = 7;
+  function vagasPedido(volume) { const v = Number(volume || 0); return v >= 100 ? 7 : v >= 40 ? 3 : v >= 15 ? 2 : 1; }
+  function dividirViagens(lista, cap = VAGAS_ROTA) {
+    const vs = []; let atual = [], usadas = 0;
+    lista.forEach(i => { const v = Math.min(cap, vagasPedido(i.volume)); if (atual.length && usadas + v > cap) { vs.push(atual); atual = []; usadas = 0; } atual.push(i); usadas += v; });
+    if (atual.length) vs.push(atual);
+    return vs;
+  }
+
+  // Zonas: corta o círculo em volta da loja em 2 arcos com a mesma carga (vagas), começando no maior vazio.
+  const rumo = (p, o = LOJA) => (Math.atan2(p.lng - o.lng, p.lat - o.lat) * 180 / Math.PI + 360) % 360;
+  function cortesZona(lista, o = LOJA) {
+    const r = lista.filter(p => p.lat != null).map(p => ({ b: rumo(p, o), v: vagasPedido(p.volume) })).sort((a, c) => a.b - c.b);
+    if (r.length < 2) return [0, 180];
+    let gi = 0, g = -1;
+    for (let k = 0; k < r.length; k++) { const d = ((r[(k + 1) % r.length].b - r[k].b) + 360) % 360 || 360; if (d > g) { g = d; gi = k; } }
+    const ini = (r[(gi + 1) % r.length].b - 0.01 + 360) % 360;
+    const ord = r.map(x => ({ b: (x.b - ini + 360) % 360, v: x.v })).sort((a, c) => a.b - c.b);
+    const tot = ord.reduce((s, x) => s + x.v, 0); let acc = 0, fim = ord[ord.length - 1].b;
+    for (const x of ord) { acc += x.v; if (acc >= tot / 2) { fim = x.b; break; } }
+    return [ini, (ini + fim + 0.005) % 360];
+  }
+  const noArco = (b, [a, c]) => a <= c ? b >= a && b < c : b >= a || b < c;
+  // Divide os pedidos em 2 zonas (os sem local vão para a zona com menos carga) e cada zona em viagens de até 7 vagas.
+  function dividirZonas(lista, o = LOJA, cortes) {
+    const c = cortes || cortesZona(lista, o), z = [[], []];
+    lista.filter(p => p.lat != null).forEach(p => z[noArco(rumo(p, o), c) ? 0 : 1].push(p));
+    const carga = l => l.reduce((s, p) => s + vagasPedido(p.volume), 0);
+    lista.filter(p => p.lat == null).forEach(p => z[carga(z[0]) <= carga(z[1]) ? 0 : 1].push(p));
+    return { cortes: c, zonas: z.map(l => dividirViagens(ordenarRota(o, l))) };
+  }
+
+  // Fila inteligente (melhor resultado na simulação): o pedido mais antigo puxa os vizinhos mais perto até 7 vagas.
+  // lista em ordem de chegada; os sem local vão por último, juntos.
+  function agruparViagens(lista, cap = VAGAS_ROTA) {
+    const fila = lista.filter(p => p.lat != null), sem = lista.filter(p => p.lat == null), vs = [];
+    while (fila.length) {
+      const seed = fila.shift(), v = [seed]; let vg = Math.min(cap, vagasPedido(seed.volume));
+      const perto = fila.map(p => ({ p, d: distM(seed, p) })).sort((a, b) => a.d - b.d);
+      for (const { p } of perto) { const x = vagasPedido(p.volume); if (vg + x <= cap) { v.push(p); vg += x; fila.splice(fila.indexOf(p), 1); } }
+      vs.push(ordenarRota(LOJA, v));
+    }
+    return vs.concat(dividirViagens(sem, cap));
+  }
+
+  // Achar endereço no mapa (Photon/OpenStreetMap, grátis) e conferir se a rua achada é a pedida.
+  const PALAVRA_FRACA = new Set(["RUA", "AV", "AVENIDA", "TRAVESSA", "DOS", "DAS", "DE", "DA", "DO", "PROF", "PROFESSOR", "DR", "DOUTOR", "ALAMEDA", "CAMPINA", "GRANDE", "PB", "BAIRRO", "RUIA", "PROFA", "PROFESSORA", "CONJUNTO"]);
+  function palavras(t) { return sem(t).replace(/[^A-Z ]/g, " ").split(/\s+/).filter(w => w.length >= 4 && !PALAVRA_FRACA.has(w)); }
+  function confereGeo(q, bairro, r) {
+    const rua = q.split(",")[0].split(/\s\d/)[0];
+    const igual = (a, b) => a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5));
+    const pq = palavras(rua), pr = palavras(r.rua || (r.tipo === "street" ? r.nome : "") || "");
+    const ida = pq.filter(w => pr.some(x => igual(w, x))).length, volta = pr.filter(x => pq.some(w => igual(w, x))).length;
+    if (pq.length && pr.length && ida / pq.length >= 0.6 && volta / pr.length >= 0.6) return "rua";
+    const pb = palavras(bairro || ""), rb = palavras((r.bairro || "") + " " + (r.nome || ""));
+    if (pb.length && pb.some(w => rb.includes(w))) return "bairro";
+    return null;
+  }
+  async function geocodificar(buscar, q, bairro) {
+    const u = s => "https://photon.komoot.io/api/?limit=3&lat=" + CENTRO.lat + "&lon=" + CENTRO.lng + "&bbox=-36.05,-7.40,-35.75,-7.05&q=" + encodeURIComponent(s);
+    const tentar = async s => {
+      const j = await buscar(u(s));
+      for (const f of (j.features || [])) {
+        const [lng, lat] = f.geometry.coordinates; if (distM(CENTRO, { lat, lng }) > 30000) continue;
+        const p = f.properties || {};
+        const r = { lat, lng, tipo: p.type, rua: p.street || (p.type === "street" ? p.name : "") || "", nome: p.name || "", bairro: p.district || p.locality || "" };
+        r.conf = confereGeo(s, bairro, r);
+        if (r.conf) return r;
+      }
+      return null;
+    };
+    let r = await tentar(q);
+    if (!r && bairro) { // só o bairro: ponto aproximado, melhor que nada para ordenar a rota
+      const b = await tentar(bairro + ", Campina Grande, PB");
+      if (b) r = Object.assign(b, { conf: "bairro" });
+    }
+    return r;
+  }
+  // Bairro escrito no fim do endereço da observação ("RUA X 89 - LIBERDADE")
+  function bairroDoTexto(e) {
+    const m = sem(e).match(/\d+\s*[A-Z]?\b(.*)$/); if (!m) return "";
+    const t = m[1].replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA)\b[\s.:]*\w*/g, " ").replace(/\b(BAIRRO|EM UMA|POR TRAS|PERTO)\b.*$/, x => x.startsWith("BAIRRO") ? x.slice(6) : "")
+      .replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").trim();
+    return t.split(" ").length <= 4 ? t : "";
+  }
+
+  const brl = v => "R$ " + Number(v || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  function linkMaps(origem, paradas) {
+    const pts = paradas.filter(p => p.lat != null).slice(0, 10);
+    if (!pts.length) return null;
+    const ll = p => p.lat.toFixed(6) + "," + p.lng.toFixed(6);
+    const dest = pts[pts.length - 1], meio = pts.slice(0, -1);
+    let u = "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + ll(dest);
+    if (origem) u += "&origin=" + ll(origem);
+    if (meio.length) u += "&waypoints=" + encodeURIComponent(meio.map(ll).join("|"));
+    return u;
+  }
+  function linkWhats(f, texto) { return "https://wa.me/55" + f.ddd + f.numero + (texto ? "?text=" + encodeURIComponent(texto) : ""); }
+
+  const api = { pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+    distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
+  if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,1137 @@
+// Mix Entregas — app dos motoboys e painel da loja (MIX Embalagens)
+"use strict";
+const VERSAO = "1.0.0";
+const N = window.Nucleo;
+const CFG = Object.assign({ db: "", pinLoja: "" }, window.ENTREGAS_CONFIG || {});
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nativo = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const plugin = n => (nativo && window.Capacitor.registerPlugin) ? window.Capacitor.registerPlugin(n) : null;
+const CENTRO = N.CENTRO; // Campina Grande
+const HOJE_SQL = "(date_trunc('day', now() at time zone 'America/Fortaleza') at time zone 'America/Fortaleza')";
+const log = (...a) => console.log("[entregas]", ...a);
+
+/* ---------------- banco (Neon HTTP) ---------------- */
+function conexao() { return CFG.db || localStorage.getItem("ent_db") || ""; }
+class ErroRede extends Error {}
+async function sql(query, params = []) {
+  const conn = conexao();
+  if (!conn) throw new Error("Banco não configurado neste aparelho.");
+  const host = new URL(conn.replace(/^postgres(ql)?:/, "https:")).hostname;
+  let r;
+  try {
+    r = await fetch(CFG.sqlUrl || ("https://" + host + "/sql"), { method: "POST",
+      headers: { "Neon-Connection-String": conn, "Neon-Raw-Text-Output": "true", "Neon-Array-Mode": "false" },
+      body: JSON.stringify({ query, params: params.map(p => p == null ? null : String(p)) }) });
+  } catch (e) { throw new ErroRede("sem internet (" + (e && e.message || e) + ")"); }
+  const j = await r.json().catch(() => ({ message: "resposta inválida" }));
+  if (r.status >= 500 && !j.code) throw new ErroRede("banco fora do ar (" + r.status + ")");
+  if (!r.ok) throw new Error(j.message || ("erro " + r.status));
+  return j.rows || [];
+}
+// Gravações: se faltar internet, guarda no aparelho e manda depois (nada se perde na rua)
+const FILA_K = "ent_fila";
+const fila = () => JSON.parse(localStorage.getItem(FILA_K) || "[]");
+function salvaFila(f) { localStorage.setItem(FILA_K, JSON.stringify(f)); mostraFila(); }
+async function grava(query, params) {
+  try { return await sql(query, params); }
+  catch (e) {
+    if (e instanceof ErroRede) { const f = fila(); f.push({ query, params, em: Date.now() }); salvaFila(f); return null; }
+    throw e;
+  }
+}
+let enviandoFila = false;
+async function enviaFila() {
+  if (enviandoFila) return; enviandoFila = true;
+  try {
+    let f = fila();
+    while (f.length) {
+      try { await sql(f[0].query, f[0].params); }
+      catch (e) { if (e instanceof ErroRede) break; log("fila: descartado", e.message); }
+      f.shift(); salvaFila(f);
+    }
+  } finally { enviandoFila = false; }
+}
+function mostraFila() {
+  const n = fila().length, el = $("filaInfo");
+  if (!el) return;
+  el.textContent = n + " a enviar"; el.classList.toggle("oculto", !n);
+}
+
+/* ---------------- telinhas ---------------- */
+function toast(t, ms = 3000) { const el = $("toast"); el.textContent = t; el.classList.remove("oculto"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("oculto"), ms); }
+let aoFecharJanela = null;
+function janela(html, aoMontar, aoFechar) {
+  if (aoFecharJanela) { const f = aoFecharJanela; aoFecharJanela = null; f(); } // janela anterior trocada: libera quem esperava por ela
+  $("janelaCaixa").innerHTML = html; $("janela").classList.remove("oculto");
+  aoFecharJanela = aoFechar || null;
+  if (aoMontar) aoMontar($("janelaCaixa"));
+}
+function fechaJanela() {
+  $("janela").classList.add("oculto"); $("janelaCaixa").innerHTML = "";
+  if (aoFecharJanela) { const f = aoFecharJanela; aoFecharJanela = null; f(); }
+}
+$("janela").addEventListener("click", e => { if (e.target.id === "janela") fechaJanela(); });
+function pergunta(titulo, texto, sim = "Sim", nao = "Cancelar") {
+  return new Promise(res => janela(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="linha-bt"><button class="bt sec" id="jNao">${esc(nao)}</button><button class="bt pri" id="jSim">${esc(sim)}</button></div>`, c => {
+    c.querySelector("#jNao").onclick = () => { fechaJanela(); res(false); };
+    c.querySelector("#jSim").onclick = () => { aoFecharJanela = null; fechaJanela(); res(true); };
+  }, () => res(false)));
+}
+function mostra(tela) { ["telaInicio", "telaMotoboy", "telaLoja"].forEach(t => $(t).classList.toggle("oculto", t !== tela)); }
+const hora = ts => ts ? new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" }) : "";
+function haQuanto(ts) {
+  const m = Math.round((Date.now() - new Date(ts).getTime()) / 60000);
+  if (m < 1) return "agora"; if (m < 60) return "há " + m + " min";
+  const h = Math.floor(m / 60); return "há " + h + "h" + String(m % 60).padStart(2, "0");
+}
+function abreExterno(url) { if (nativo) window.location.href = url; else window.open(url, "_blank"); }
+
+/* ---------------- início ---------------- */
+let MOTOBOYS = [];
+const ehTeste = m => m && (m.teste === true || m.teste === "t" || m.teste === "true");
+// Versão web (link): a conexão vem cifrada no config.js e só abre com a senha de acesso da loja
+async function abreConexaoCifrada() {
+  const c = CFG.dbCifrado;
+  if (!c || conexao()) return;
+  const b = t => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
+  for (;;) {
+    const senha = await new Promise(res => janela(`<h2>🔒 Mix Entregas — Gestão</h2><p>Digite a senha de acesso da loja (só na primeira vez neste computador).</p>
+      <input id="jSenha" type="password" autocomplete="current-password"><div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="jSim">Entrar</button></div>`, cx => {
+      const i = cx.querySelector("#jSenha"); setTimeout(() => i.focus(), 50);
+      const ok = () => { const v = i.value; aoFecharJanela = null; fechaJanela(); res(v); };
+      cx.querySelector("#jSim").onclick = ok; i.onkeydown = e => { if (e.key === "Enter") ok(); };
+    }, () => res("")));
+    try {
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(senha), "PBKDF2", false, ["deriveKey"]);
+      const chave = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b(c.salt), iterations: c.iter || 200000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const txt = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b(c.iv) }, chave, b(c.ct)));
+      localStorage.setItem("ent_db", txt); return;
+    } catch (e) { toast("Senha errada"); }
+  }
+}
+async function inicio() {
+  document.querySelectorAll(".v").forEach(e => e.textContent = VERSAO);
+  await abreConexaoCifrada();
+  if (!nativo && window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+  mostraFila();
+  if (CFG.autoteste && !localStorage.getItem("ent_eu")) localStorage.setItem("ent_eu", CFG.autoteste.motoboy);
+  const eu = localStorage.getItem("ent_eu");
+  if (localStorage.getItem("ent_modo") === "loja") return abreLoja();
+  if (CFG.modo === "loja" && !CFG.pinLoja && conexao()) { localStorage.setItem("ent_modo", "loja"); return abreLoja(); }
+  if (CFG.modo === "loja") { mostra("telaInicio"); $("listaMotoboys").innerHTML = ""; return $("btLoja").onclick(); }
+  try { MOTOBOYS = await sql("select nome, cor, teste from entregas.motoboy where ativo order by teste, nome"); localStorage.setItem("ent_mbs", JSON.stringify(MOTOBOYS)); }
+  catch (e) { MOTOBOYS = JSON.parse(localStorage.getItem("ent_mbs") || "[]"); if (!conexao()) { $("msgInicio").textContent = "Este aparelho ainda não tem a conexão do banco. Toque em Painel da loja para configurar."; } else $("msgInicio").textContent = "Sem internet agora: " + e.message; }
+  if (eu) return abreMotoboy(eu);
+  $("listaMotoboys").innerHTML = MOTOBOYS.map(m => `<button class="bt mb" data-mb="${esc(m.nome)}"><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? " (teste)" : ""}</button>`).join("");
+  $("listaMotoboys").querySelectorAll("[data-mb]").forEach(b => b.onclick = async () => {
+    if (await pergunta("Confirmar", "Você é " + b.dataset.mb + "? As entregas bipadas neste celular vão para a sua conta.", "Sou eu")) {
+      localStorage.setItem("ent_eu", b.dataset.mb); abreMotoboy(b.dataset.mb);
+    }
+  });
+  mostra("telaInicio");
+}
+$("btLoja").onclick = () => {
+  janela(`<h2>Painel da loja</h2><label>PIN da loja</label><input id="jPin" type="password" inputmode="numeric" autocomplete="off">
+    ${conexao() ? "" : `<label>Conexão do banco (postgresql://…)</label><input id="jDb" value="${esc(localStorage.getItem("ent_db") || "")}" style="font-size:13px">`}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Entrar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = () => {
+      const pin = c.querySelector("#jPin").value.trim();
+      if (CFG.pinLoja && pin !== CFG.pinLoja) return toast("PIN errado");
+      const db = c.querySelector("#jDb"); if (db) localStorage.setItem("ent_db", db.value.trim());
+      localStorage.setItem("ent_modo", "loja"); fechaJanela(); abreLoja();
+    };
+  });
+};
+
+/* =============== MOTOBOY =============== */
+let EU = "", MINHAS = [], LOCAIS = {}, POS = null, mapaMb = null, camadaMb = null;
+async function abreMotoboy(nome) {
+  EU = nome; mostra("telaMotoboy");
+  $("mbNome").textContent = "🛵 " + nome;
+  MINHAS = JSON.parse(localStorage.getItem("ent_cache") || "[]");
+  desenhaMotoboy();
+  ligaGPS();
+  await atualizaMinhas();
+  setInterval(() => { enviaFila().then(atualizaMinhas); }, 60000);
+  if (CFG.autoteste) autoteste(CFG.autoteste);
+}
+// Teste automático no emulador (só quando o config de teste pede)
+async function autoteste(t) {
+  try {
+    log("AUTOTESTE inicio");
+    for (const n of t.bipar) { await registraLido("PED" + n); await new Promise(r => setTimeout(r, 1500)); }
+    const i = item(t.bipar[0]);
+    for (let k = 0; k < 40 && !(POS && POS.precisao <= 150); k++) await new Promise(r => setTimeout(r, 1000)); // espera o GPS (até 40 s)
+    await finaliza(i, "entregue", { forma: "dinheiro", valor: 100, troco: 10 });
+    log("AUTOTESTE fim", JSON.stringify({ rota: MINHAS.map(x => x.pedido + ":" + x.status + ":" + x.nome), gps: POS }));
+  } catch (e) { log("AUTOTESTE erro", e.message); }
+}
+async function atualizaMinhas() {
+  try {
+    await enviaFila();
+    const rows = await sql(`select e.pedido, e.status, e.ordem, e.forma_pag, e.valor_recebido, e.troco, e.motivo, e.obs as obs_entrega,
+        e.bipado_em, e.finalizado_em, e.pag_previsto, e.valor_pedido, e.lat as e_lat, e.lng as e_lng, e.troco_levado, e.acerto_em, e.acerto_valor, e.endereco_entrega, e.bairro_entrega,
+        p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
+      from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+      where e.motoboy = $1 and e.status <> 'cancelada' and (e.status in ('rota','nao_entregue') and e.bipado_em > now() - interval '3 days' or e.bipado_em >= ${HOJE_SQL} or e.finalizado_em >= ${HOJE_SQL})
+      order by e.ordem nulls last, e.bipado_em`, [EU]);
+    MINHAS = rows.map(montaItem);
+    localStorage.setItem("ent_cache", JSON.stringify(MINHAS));
+    await carregaLocais(MINHAS);
+    desenhaMotoboy();
+    geocodificaFaltando(MINHAS.filter(i => i.status === "rota"));
+    verRecados();
+  } catch (e) { log("atualizaMinhas", e.message); if (!(e instanceof ErroRede)) toast("Erro: " + e.message); }
+}
+// Recados da loja para o motoboy (pela tabela de eventos, grátis)
+async function verRecados() {
+  const ult = Number(localStorage.getItem("ent_recado_" + EU) || 0);
+  const rs = await sql("select id, em, dados from entregas.evento where tipo = 'recado' and motoboy = $1 and id > $2 and em > now() - interval '1 day' order by id", [EU, ult]).catch(() => []);
+  for (const r of rs) {
+    const d = typeof r.dados === "string" ? JSON.parse(r.dados) : r.dados || {};
+    localStorage.setItem("ent_recado_" + EU, r.id);
+    const LN = plugin("LocalNotifications");
+    if (LN && document.hidden) LN.schedule({ notifications: [{ id: Number(r.id) % 2000000000, title: "Recado da loja", body: d.texto || "" }] }).catch(() => {});
+    await new Promise(res => janela(`<h2>✉️ Recado da loja</h2><p style="font-size:18px">${esc(d.texto || "")}</p><p class="mini">${hora(r.em)}</p>
+      <div class="linha-bt"><button class="bt pri" id="jSim">OK, vi</button></div>`, c => c.querySelector("#jSim").onclick = () => { fechaJanela(); res(); }));
+    grava("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado_lido',$2::jsonb)", [EU, JSON.stringify({ recado: Number(r.id) })]);
+  }
+}
+function montaItem(r) {
+  const d = N.lerPedido(Object.assign({}, r, { pedido: r.pedido }));
+  // Endereço informado pelo motoboy na hora de bipar (pedido de retirada que virou entrega, ou sem endereço)
+  if (r.endereco_entrega) { d.endereco = r.endereco_entrega; d.bairro = r.bairro_entrega || ""; d.retirada = false; d.endInformado = true; }
+  return Object.assign(d, { status: r.status, ordem: r.ordem, forma_pag: r.forma_pag, valor_recebido: r.valor_recebido, troco: r.troco,
+    motivo: r.motivo, obs_entrega: r.obs_entrega, bipado_em: r.bipado_em, finalizado_em: r.finalizado_em, motoboy: r.motoboy,
+    pag: d.pag || r.pag_previsto || "", volume: Number(r.volume || 0), total: d.total || Number(r.valor_pedido || 0), semDados: !r.situacao,
+    troco_levado: r.troco_levado != null ? Number(r.troco_levado) : d.trocoLevar, acerto_em: r.acerto_em || null, acerto_valor: r.acerto_valor != null ? Number(r.acerto_valor) : null,
+    acerto_por: r.acerto_por || "",
+    e_lat: r.e_lat != null ? Number(r.e_lat) : null, e_lng: r.e_lng != null ? Number(r.e_lng) : null });
+}
+async function carregaLocais(itens) {
+  const chaves = [...new Set(itens.flatMap(i => N.chavesLocal(i)))];
+  if (!chaves.length) return;
+  const rows = await sql("select chave, lat, lng, fonte, endereco from entregas.local_cliente where chave in (select jsonb_array_elements_text($1::jsonb))", [JSON.stringify(chaves)]);
+  rows.forEach(r => LOCAIS[r.chave] = { lat: Number(r.lat), lng: Number(r.lng), fonte: r.fonte, endereco: r.endereco });
+  itens.forEach(posicionaItem);
+}
+function posicionaItem(i) {
+  if (i.e_lat != null) { i.lat = i.e_lat; i.lng = i.e_lng; i.fonteLocal = "entrega"; return; }
+  const ks = N.chavesLocal(i);
+  // GPS de entrega anterior vale mais que endereço achado no mapa
+  let best = null;
+  for (const k of ks) { const l = LOCAIS[k]; if (l && (!best || (l.fonte !== "geocode" && best.fonte === "geocode"))) best = l; }
+  if (best) { i.lat = best.lat; i.lng = best.lng; i.fonteLocal = best.fonte; } else { i.lat = null; i.lng = null; }
+  // Sem endereço no pedido: usa o endereço de uma entrega anterior para o mesmo telefone
+  if (!i.endereco) for (const k of ks) { const l = LOCAIS[k]; if (k.startsWith("tel:") && l && l.endereco) { i.endereco = l.endereco; i.endPeloFone = true; break; } }
+}
+
+function desenhaMotoboy() {
+  const rota = MINHAS.filter(i => i.status === "rota" || i.status === "nao_entregue");
+  const feitas = MINHAS.filter(i => i.status === "entregue");
+  const a = N.acerto(MINHAS.filter(i => i.status !== "rota" || true));
+  $("pcEntregues").textContent = feitas.length;
+  $("pcRota").textContent = rota.filter(i => i.status === "rota").length;
+  $("pcCaixa").textContent = N.brl(a.caixa);
+  const viagens = N.dividirViagens(rota);
+  let n = 0;
+  $("listaRota").innerHTML = rota.length ? viagens.map((v, k) => (viagens.length > 1 ? `<div class="viagem">Viagem ${k + 1} de ${viagens.length}${k ? " · volte à loja para carregar" : ""}</div>` : "") +
+    v.map(i => cardEntrega(i, ++n, true)).join("")).join("") :
+    `<div class="vazio">Nenhuma entrega na rota.<br>Bipe o código do pedido para começar.</div>`;
+  $("listaFeitas").innerHTML = feitas.length ? resumoFeitas(a) + feitas.slice().reverse().map(i => cardEntrega(i, null, false)).join("") :
+    `<div class="vazio">Nenhuma entrega feita hoje ainda.</div>`;
+  ligaBotoesCards();
+  if (mapaMb && !$("abaMapa").classList.contains("oculto")) desenhaMapaMb();
+}
+function resumoFeitas(a) {
+  const r = N.resumoPrestacao(MINHAS);
+  return `<div class="card"><b>Acerto de hoje</b><div class="mini">Dinheiro recebido ${N.brl(a.dinheiro)} − troco ${N.brl(a.troco)}${a.trocoLevado ? " + troco que levou " + N.brl(a.trocoLevado) : ""} = <b>${N.brl(a.caixa)}</b> para o caixa<br>
+    Cartão ${N.brl(a.cartao)} · PIX ${N.brl(a.pix)} · Boletos entregues ${a.boletos}</div>
+    <div class="mini" style="margin-top:6px">Prestação de contas: já prestado <b>${N.brl(r.totalRecebido)}</b> · falta prestar <b>${N.brl(r.totalFalta)}</b> (${r.falta.length} pedido${r.falta.length === 1 ? "" : "s"})</div></div>`;
+}
+function rotuloPag(i) {
+  const p = i.pag || "x";
+  let t = N.PAG_ROTULO[i.pag] || "Pagamento?";
+  if (i.pag === "dinheiro" || i.pag === "cartao") t += " · cobrar " + N.brl(i.total);
+  if (i.pag === "boleto") t += " · entregar boleto";
+  if (i.pag === "pix") t += " · conferir pago";
+  return `<span class="pag ${p}">${esc(t)}</span>`;
+}
+function cardEntrega(i, n, naRota) {
+  const fone = i.fones[0];
+  const local = i.lat != null ? (i.fonteLocal === "geocode" ? "📍 aproximado" : "📍 local confirmado") : "📍 sem local no mapa";
+  const st = i.status === "nao_entregue" ? `<div class="st nao_entregue">Não entregue: ${esc(i.motivo || "")}${N.precisaPrestar(i) && !i.acerto_em ? " · trazer de volta para a loja" : ""}</div>` :
+    i.status === "rota" && i.motivo === "Voltar depois" ? `<div class="st rota">⏰ Voltar depois</div>` : "";
+  const feito = i.status === "entregue" ? `<div class="st entregue">✔ Entregue ${hora(i.finalizado_em)} · ${esc(N.PAG_ROTULO[i.forma_pag] || i.forma_pag || "")} ${i.valor_recebido ? N.brl(i.valor_recebido) : ""}${Number(i.troco) ? " (troco " + N.brl(i.troco) + ")" : ""}</div>` : "";
+  return `<div class="card ${esc(i.status)}" data-ped="${i.pedido}">
+    <div class="l1"><div>${n ? `<span class="num">${n}</span> ` : ""}<span class="cli">${esc(i.nome)}</span>
+      <div class="mini">Pedido ${i.pedido}${i.vendedor ? " · " + esc(i.vendedor) : ""}${i.total ? " · " + N.brl(i.total) : ""}${i.situacao && i.situacao !== "FINALIZADO" ? " · ⚠️ " + esc(i.situacao) + " no VR" : ""}</div></div>
+      ${naRota && i.status === "rota" ? `<div class="mover"><button data-sobe="${i.pedido}">▲</button><button data-desce="${i.pedido}">▼</button></div>` : ""}</div>
+    ${i.semDados ? `<div class="ref">Dados do pedido ainda não chegaram do VR (até 10 min).</div>` : ""}
+    <div class="end">${esc(i.endereco || "Endereço não informado")}${i.bairro ? " — " + esc(i.bairro) : ""}</div>
+    ${i.endPeloFone ? `<div class="ref">📞 Endereço de uma entrega anterior para este telefone</div>` : ""}
+    ${i.endInformado ? `<div class="ref">✏️ Endereço informado pelo motoboy</div>` : ""}
+    ${i.referencia ? `<div class="ref">${esc(i.referencia)}</div>` : ""}
+    <div class="ref">${local}${POS && i.lat != null && i.status === "rota" ? " · a " + (N.distM(POS, i) / 1000).toFixed(1).replace(".", ",") + " km" : ""}${fone ? " · ☎ " + esc(fone.ddd + " " + fone.numero) : ""}</div>
+    ${N.vagasPedido(i.volume) > 1 ? `<div class="st rota">📦 Pedido grande (~${Math.round(i.volume)} pacotes): ocupa ${N.vagasPedido(i.volume)} de ${N.VAGAS_ROTA} vagas da moto</div>` : ""}
+    ${i.retirada ? `<div class="st nao_entregue">⚠️ A observação fala em RETIRADA: confirme com a loja se é entrega.</div>` : ""}
+    ${i.troco && i.status !== "entregue" ? `<div class="st rota">💵 ${esc(i.troco)}${Number(i.troco_levado) ? ` · leve ${N.brl(i.troco_levado)} de troco da loja · na volta, prestar ${N.brl(i.total + Number(i.troco_levado))}` : ""}</div>` : ""}
+    ${i.status === "entregue" && N.precisaPrestar(i) ? `<div class="mini">${i.acerto_em ? "✅ Prestado na loja " + hora(i.acerto_em) : "⏳ Prestar contas na loja: " + N.brl(N.valorPrestar(i))}</div>` : ""}
+    ${i.status === "entregue" ? "" : rotuloPag(i)} ${st} ${feito}
+    ${i.obs ? `<details><summary class="mini">Observação do pedido</summary><div class="obs">${esc(i.obs)}</div></details>` : ""}
+    ${naRota ? `<div class="botoes">
+      <button class="bt az" data-ir="${i.pedido}">Ir</button>
+      <button class="bt sec" data-ligar="${i.pedido}" ${fone ? "" : "disabled"}>Ligar</button>
+      <button class="bt sec" data-zap="${i.pedido}" ${fone ? "" : "disabled"}>Zap</button>
+      <button class="bt pri" data-ok="${i.pedido}">Finalizar</button>
+      <button class="bt ver" data-prob="${i.pedido}" style="grid-column:span 2">Fechado / Devolução…</button>
+      <button class="bt sec" data-aqui="${i.pedido}">📍 É aqui</button>
+      <button class="bt sec" data-end="${i.pedido}">✏️ Endereço</button>
+    </div>` : ""}
+  </div>`;
+}
+const item = p => MINHAS.find(i => i.pedido === Number(p));
+function ligaBotoesCards() {
+  const on = (attr, fn) => document.querySelectorAll(`[data-${attr}]`).forEach(b => b.onclick = () => fn(item(b.dataset[attr]), b));
+  on("ir", i => irPara(i));
+  on("ligar", i => abreExterno("tel:0" + i.fones[0].ddd + i.fones[0].numero));
+  on("zap", i => abreExterno(N.linkWhats(i.fones[0], "Olá! Aqui é " + EU + ", entregador da MIX Embalagens. Estou a caminho com o seu pedido " + i.pedido + ".")));
+  on("ok", i => dialogEntregue(i));
+  on("prob", i => opcoesChegada(i, false));
+  on("aqui", i => clienteAqui(i));
+  on("end", i => pedirEndereco(i, ""));
+  on("sobe", i => mover(i, -1));
+  on("desce", i => mover(i, +1));
+}
+function irPara(i) {
+  if (i.lat != null) return abreExterno(N.linkMaps(POS, [i]));
+  const q = [i.endereco, i.bairro, i.municipio || "Campina Grande", "PB"].filter(Boolean).join(", ");
+  abreExterno("https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q));
+}
+async function mover(i, d) {
+  const rota = MINHAS.filter(x => x.status === "rota");
+  const k = rota.indexOf(i), j = k + d;
+  if (j < 0 || j >= rota.length) return;
+  [rota[k], rota[j]] = [rota[j], rota[k]];
+  await salvaOrdem(rota);
+}
+async function salvaOrdem(rota) {
+  rota.forEach((x, n) => x.ordem = n + 1);
+  const outros = MINHAS.filter(x => x.status !== "rota");
+  MINHAS = rota.concat(outros);
+  localStorage.setItem("ent_cache", JSON.stringify(MINHAS));
+  desenhaMotoboy();
+  const pares = rota.map(x => [x.pedido, x.ordem]);
+  await grava(`update entregas.entrega e set ordem = (v->>1)::int, atualizado_em = now() from jsonb_array_elements($1::jsonb) v
+    where e.pedido = (v->>0)::int and e.motoboy = $2 and e.status = 'rota'`, [JSON.stringify(pares), EU]);
+}
+$("btOrganizar").onclick = () => organizar(false);
+async function organizar(auto) {
+  const rota = MINHAS.filter(x => x.status === "rota");
+  if (rota.length < 2) return auto ? null : toast("Precisa de 2 entregas ou mais na rota.");
+  if (!POS && !auto) toast("Sem GPS agora: organizei a partir da loja.");
+  const origem = POS || N.LOJA;
+  let ordenada = await rotaOSRM(origem, rota).catch(() => null);
+  if (!ordenada) ordenada = N.ordenarRota(origem, rota);
+  await salvaOrdem(ordenada);
+  const sem = rota.filter(x => x.lat == null).length;
+  toast((auto ? "🧭 Rota montada: " + rota.length + " entregas" : "Rota organizada") + (sem ? ". " + sem + " sem local ficaram no fim." : "."));
+}
+// Ordem pelas ruas de verdade (servidor público OSRM, grátis). Se falhar, usa a conta em linha reta.
+async function rotaOSRM(origem, rota) {
+  const com = rota.filter(x => x.lat != null), sem = rota.filter(x => x.lat == null);
+  if (com.length < 2 || com.length > 20) return null;
+  const pts = [origem].concat(com).map(p => p.lng.toFixed(6) + "," + p.lat.toFixed(6)).join(";");
+  const ctl = new AbortController(); setTimeout(() => ctl.abort(), 7000);
+  const r = await fetch("https://router.project-osrm.org/trip/v1/driving/" + pts + "?source=first&roundtrip=true&overview=false", { signal: ctl.signal });
+  const j = await r.json();
+  if (j.code !== "Ok") return null;
+  const ord = j.waypoints.slice(1).map((w, k) => ({ k, pos: w.waypoint_index })).sort((a, b) => a.pos - b.pos).map(x => com[x.k]);
+  return ord.concat(sem);
+}
+$("btNavegar").onclick = () => {
+  const rota = MINHAS.filter(x => x.status === "rota");
+  const u = N.linkMaps(POS, rota);
+  if (!u) return toast("Nenhuma entrega com local no mapa. Use o botão Ir de cada uma.");
+  if (rota.filter(x => x.lat != null).length > 10) toast("O Maps aceita 10 paradas: abri as 10 primeiras.");
+  abreExterno(u);
+};
+
+/* ----- bipar ----- */
+// Bipar em sequência: a câmera reabre sozinha depois de cada pedido, até ele tocar em voltar/cancelar.
+let bipando = 0;
+$("btBipar").onclick = async () => {
+  if (bipando && Date.now() - bipando < 20000) return; // câmera abrindo agora (evita abrir duas vezes)
+  try {
+    for (let n = 0; n < 40; n++) {
+      bipando = Date.now();
+      const lido = await lerCodigo();
+      bipando = 0;
+      if (!lido) break;
+      await registraLido(lido);
+      if (!$("janela").classList.contains("oculto")) break; // abriu uma pergunta: para e deixa ele responder
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  } finally { bipando = 0; }
+};
+$("btDigitar").onclick = () => digitarNumero();
+function digitarNumero(pre = "", aviso = "") {
+  janela(`<h2>Número do pedido</h2>${aviso ? `<p class="aviso">${esc(aviso)}</p>` : ""}<input id="jNum" type="number" inputmode="numeric" value="${esc(pre)}" placeholder="ex.: 14853">
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Confirmar</button></div>`, c => {
+    const inp = c.querySelector("#jNum"); setTimeout(() => inp.focus(), 50);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = () => { const v = inp.value.trim(); fechaJanela(); if (v) registraLido(v, true); };
+    inp.onkeydown = e => { if (e.key === "Enter") c.querySelector("#jSim").onclick(); };
+  });
+}
+async function lerCodigo(paraLoja) {
+  const BS = plugin("BarcodeScanner");
+  if (!BS && paraLoja) { $("lojaBip").focus(); toast("Use o leitor USB ou digite o número no campo e aperte Enter"); return null; }
+  if (!BS) { digitarNumero("", nativo ? "Leitor de QR Code indisponível neste aparelho. Digite o número." : "No navegador não tem câmera: digite o número."); return null; }
+  try {
+    const disp = localStorage.getItem("ent_leitor_ok") ? { available: true } : await BS.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
+    if (!disp.available) {
+      toast("Baixando o leitor de código (só na 1ª vez)…", 5000);
+      await BS.installGoogleBarcodeScannerModule().catch(() => {});
+      await new Promise(r => setTimeout(r, 4000));
+    }
+    const r = await BS.scan({ formats: ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"] });
+    localStorage.setItem("ent_leitor_ok", "1");
+    const b = r && r.barcodes && r.barcodes[0];
+    return b ? (b.rawValue || b.displayValue) : null;
+  } catch (e) {
+    const m = String(e && e.message || e);
+    if (/cancel/i.test(m)) return null;
+    log("scan", m);
+    if (paraLoja) { toast("Não consegui abrir a câmera: digite o número"); return null; }
+    digitarNumero("", "Não consegui abrir a câmera (" + m + "). Digite o número.");
+    return null;
+  }
+}
+async function registraLido(lido, digitado = false) {
+  const cands = N.numerosCandidatos(lido);
+  if (!cands.length) return digitarNumero("", "Não achei número no código lido: " + String(lido).slice(0, 60));
+  let ped = null, numero = cands[0];
+  try {
+    const rows = await sql("select * from entregas.v_pedidos where pedido in (select (jsonb_array_elements_text($1::jsonb))::int)", [JSON.stringify(cands)]);
+    for (const c of cands) { ped = rows.find(r => Number(r.pedido) === c); if (ped) { numero = c; break; } }
+  } catch (e) {
+    if (e instanceof ErroRede) {
+      if (await pergunta("Sem internet", "Guardar o pedido " + numero + " na sua rota? Ele vai para a loja quando a internet voltar.", "Guardar")) return atribui(numero, null);
+      return;
+    }
+    return toast("Erro: " + e.message);
+  }
+  if (!ped) {
+    // Não está na lista de entregas (sem frete / feito como retirada): procura em todos os pedidos do VR
+    try {
+      const rows = await sql("select * from entregas.v_pedidos_todos where pedido in (select (jsonb_array_elements_text($1::jsonb))::int)", [JSON.stringify(cands)]);
+      for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { ped = Object.assign(r, { foraDaLista: true }); numero = c; break; } }
+    } catch (e) { log("v_pedidos_todos", e.message); }
+    if (ped) return atribui(numero, ped);
+    const ok = await pergunta("Pedido " + numero + " não encontrado",
+      "Não achei esse pedido com frete nos últimos dias. Se o pedido acabou de ser feito, o VR pode levar até 10 min para mandar. Registrar mesmo assim?", "Registrar", "Corrigir número");
+    if (!ok) return digitarNumero(String(numero));
+    return atribui(numero, null);
+  }
+  atribui(numero, ped);
+}
+async function atribui(numero, ped) {
+  const d = ped ? N.lerPedido(ped) : null;
+  try {
+    const ja = await sql("select motoboy, status from entregas.entrega where pedido = $1 and status <> 'cancelada'", [numero]);
+    if (ja.length) {
+      const e = ja[0];
+      if (e.motoboy === EU) { toast(e.status === "entregue" ? "Esse pedido você já entregou." : "Esse pedido já está na sua rota."); return; }
+      if (e.status === "entregue") return toast("Esse pedido já foi entregue por " + e.motoboy + ".");
+      if (!await pergunta("Pedido com " + e.motoboy, "O pedido " + numero + " está na rota de " + e.motoboy + ". Passar para você?", "Passar para mim")) return;
+      await sql("update entregas.entrega set motoboy = $2, status = 'rota', ordem = null, motivo = null, finalizado_em = null, lat = null, lng = null, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [numero, EU]);
+      await grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'transferido',$2,$3::jsonb)", [EU, numero, JSON.stringify({ de: e.motoboy })]);
+    } else {
+      await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado)
+        values ($1,$2,$3,$4,$5,$6) on conflict (pedido) where status <> 'cancelada' do nothing`,
+        [numero, EU, d ? d.pag : null, d ? d.total : null, navigator.userAgent.slice(0, 120), d && d.trocoLevar ? d.trocoLevar : null]);
+    }
+  } catch (e) {
+    if (!(e instanceof ErroRede)) return toast("Erro ao registrar: " + e.message);
+    await grava(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, bipado_em, troco_levado)
+      values ($1,$2,$3,$4,$5,$6::timestamptz,$7) on conflict (pedido) where status <> 'cancelada' do nothing`,
+      [numero, EU, d ? d.pag : null, d ? d.total : null, "offline", new Date().toISOString(), d && d.trocoLevar ? d.trocoLevar : null]);
+  }
+  const novo = d ? Object.assign(d, { status: "rota" }) : Object.assign(N.lerPedido({ pedido: numero }), { status: "rota", semDados: true, nome: "Pedido " + numero });
+  // Retirada que virou entrega, ou sem endereço: o motoboy confirma o endereço certo (vem preenchido com o do cadastro)
+  if (d && (d.retirada || !d.endereco || ped.foraDaLista)) await pedirEndereco(novo, ped.foraDaLista ? "Esse pedido foi feito sem entrega (retirada/sem frete)." : d.retirada ? "A observação fala em RETIRADA." : "O pedido veio sem endereço.");
+  MINHAS = MINHAS.filter(i => i.pedido !== numero); MINHAS.unshift(novo);
+  posicionaItem(novo);
+  desenhaMotoboy();
+  toast("✔ Pedido " + numero + " na sua rota" + (d ? ": " + d.nome : ""), 3500);
+  if (navigator.vibrate) navigator.vibrate(120);
+  await atualizaMinhas();
+  // A rota se monta sozinha conforme ele vai bipando (dá um tempinho para achar o endereço no mapa)
+  clearTimeout(atribui.t); atribui.t = setTimeout(() => organizar(true), 4000);
+}
+
+function pedirEndereco(i, motivo) {
+  return new Promise(res => janela(`<h2>📍 Endereço da entrega</h2><div class="mini">${esc(i.nome)} · pedido ${i.pedido}</div>
+    ${motivo ? `<p class="aviso" style="text-align:left">${esc(motivo)} Confirme ou corrija o endereço onde vai entregar.</p>` : ""}
+    <label>Endereço (rua, número, complemento)</label><input id="jEnd" style="font-size:17px" value="${esc(i.endereco || "")}">
+    <label>Bairro</label><input id="jBai" style="font-size:17px" value="${esc(i.bairro || "")}">
+    ${i.referencia ? `<div class="mini" style="margin-top:6px">Obs.: ${esc(i.referencia)}</div>` : ""}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Depois</button><button class="bt pri" id="jSim">Salvar endereço</button></div>`, c => {
+    c.querySelector("#jNao").onclick = () => { fechaJanela(); res(false); };
+    c.querySelector("#jSim").onclick = async () => {
+      const end = c.querySelector("#jEnd").value.trim(), bai = c.querySelector("#jBai").value.trim();
+      if (!end) return toast("Digite o endereço");
+      aoFecharJanela = null; fechaJanela();
+      await grava("update entregas.entrega set endereco_entrega = $2, bairro_entrega = $3, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [i.pedido, end, bai || null]);
+      Object.assign(i, { endereco: end, bairro: bai, retirada: false, endInformado: true, lat: null, lng: null });
+      grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'endereco_informado',$2,$3::jsonb)", [EU, i.pedido, JSON.stringify({ endereco: end, bairro: bai })]);
+      geocodificaFaltando([i]);
+      desenhaMotoboy(); toast("📍 Endereço salvo"); res(true);
+    };
+  }, () => res(false)));
+}
+
+/* ----- entregue / problema ----- */
+function dialogEntregue(i) {
+  let forma = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag] || "";
+  janela(`<h2>Entrega finalizada — ${esc(i.nome)}</h2>
+    <div class="mini">Pedido ${i.pedido} · total ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
+    <label>Como o cliente pagou?</label>
+    <div class="opcoes">${["dinheiro", "cartao", "pix", "boleto", "pago", "outro"].map(f => `<button class="bt sec ${f === forma ? "marcado" : ""}" data-f="${f}">${esc({ dinheiro: "💵 Dinheiro", cartao: "💳 Cartão", pix: "PIX", boleto: "🧾 Boleto entregue", pago: "Já estava pago", outro: "Outro / não pagou" }[f])}</button>`).join("")}</div>
+    <div id="jValores"></div>
+    <label>Observação (opcional)</label><input id="jObs" style="font-size:16px" placeholder="ex.: deixei na portaria">
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">✔ Entrega finalizada</button></div>`, c => {
+    const vals = c.querySelector("#jValores");
+    const desenha = () => {
+      c.querySelectorAll("[data-f]").forEach(b => b.classList.toggle("marcado", b.dataset.f === forma));
+      const recIni = Math.max(i.total || 0, i.trocoPara || 0, (i.total || 0) + Number(i.troco_levado || 0));
+      vals.innerHTML = forma === "dinheiro" ? `<label>Valor recebido do cliente (R$)</label><input id="jRec" type="number" step="0.01" inputmode="decimal" value="${recIni ? recIni.toFixed(2) : ""}">
+          <label>Troco devolvido (R$)</label><input id="jTroco" type="number" step="0.01" inputmode="decimal" value="${Math.max(0, recIni - (i.total || 0)).toFixed(2)}"><p class="aviso" id="jFalta"></p>
+          ${Number(i.troco_levado) ? `<p class="mini">Você levou ${N.brl(i.troco_levado)} de troco da loja. Na volta, preste contas de ${N.brl(i.total + Number(i.troco_levado))}.</p>` : ""}`
+        : (forma === "cartao" || forma === "pix") ? `<label>Valor (R$)</label><input id="jRec" type="number" step="0.01" inputmode="decimal" value="${i.total ? i.total.toFixed(2) : ""}">` : "";
+      const rec = c.querySelector("#jRec"), tr = c.querySelector("#jTroco");
+      if (rec && tr) rec.oninput = () => {
+        const v = Number(rec.value || 0), t = Math.max(0, v - i.total); tr.value = i.total ? t.toFixed(2) : "0";
+        c.querySelector("#jFalta").textContent = i.total && v + 0.009 < i.total ? "⚠️ Faltam " + N.brl(i.total - v) + " para o total do pedido." : "";
+      };
+    };
+    c.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { forma = b.dataset.f; desenha(); });
+    desenha();
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = async () => {
+      if (!forma) return toast("Escolha como o cliente pagou.");
+      const rec = c.querySelector("#jRec"), tr = c.querySelector("#jTroco");
+      const valor = rec ? Number(rec.value || 0) : null, troco = tr ? Number(tr.value || 0) : null;
+      const obs = c.querySelector("#jObs").value.trim();
+      fechaJanela();
+      await finaliza(i, "entregue", { forma, valor, troco, obs });
+    };
+  });
+}
+async function finaliza(i, status, o) {
+  const p = POS && POS.precisao <= 150 ? POS : null;
+  await grava(`update entregas.entrega set status = $3, finalizado_em = $4::timestamptz, forma_pag = $5, valor_recebido = $6, troco = $7, motivo = $8, obs = $9,
+      lat = $10, lng = $11, precisao = $12, troco_levado = coalesce(troco_levado, $13), atualizado_em = now() where pedido = $1 and motoboy = $2 and status <> 'cancelada'`,
+    [i.pedido, EU, status, new Date().toISOString(), o.forma || null, o.valor, o.troco, o.motivo || null, o.obs || null, p && p.lat, p && p.lng, p && p.precisao, Number(i.troco_levado) || null]);
+  if (status === "entregue" && p && p.precisao <= 80) aprendeLocal(i, p, "gps_entrega");
+  grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,$2,$3,$4::jsonb)", [EU, status === "entregue" ? "entrega_finalizada" : "nao_entregue", i.pedido,
+    JSON.stringify({ forma: o.forma || null, valor: o.valor, chegada: !!i.chegadaPerguntada })]);
+  Object.assign(i, { status, forma_pag: o.forma, valor_recebido: o.valor, troco: o.troco, motivo: o.motivo, finalizado_em: new Date().toISOString() });
+  if (status === "entregue" && p) { i.e_lat = p.lat; i.e_lng = p.lng; }
+  localStorage.setItem("ent_cache", JSON.stringify(MINHAS));
+  desenhaMotoboy();
+  toast(status === "entregue" ? "✔ Entrega registrada" : "Registrado: " + o.motivo);
+}
+async function aprendeLocal(i, p, fonte) {
+  const end = [i.endereco, i.bairro].filter(Boolean).join(" - ");
+  for (const k of N.chavesLocal(i)) {
+    LOCAIS[k] = { lat: p.lat, lng: p.lng, fonte };
+    await grava(`insert into entregas.local_cliente(chave, lat, lng, fonte, endereco) values ($1,$2,$3,$4,$5)
+      on conflict (chave) do update set lat = excluded.lat, lng = excluded.lng, fonte = excluded.fonte, endereco = excluded.endereco,
+      vezes = entregas.local_cliente.vezes + 1, atualizado_em = now()`, [k, p.lat, p.lng, fonte, end]);
+  }
+}
+async function clienteAqui(i) {
+  if (!POS) return toast("Sem GPS agora. Ligue a localização.");
+  if (POS.precisao > 60) return toast("GPS impreciso (" + Math.round(POS.precisao) + " m). Espere um pouco ao ar livre.");
+  if (!await pergunta("Marcar local", "Você está na porta de " + i.nome + "? O mapa vai lembrar este ponto nas próximas entregas.", "Estou aqui")) return;
+  await aprendeLocal(i, POS, "manual");
+  i.lat = POS.lat; i.lng = POS.lng; i.fonteLocal = "manual"; desenhaMotoboy();
+  toast("📍 Local do cliente guardado");
+}
+
+/* ----- achar endereço no mapa (grátis: Photon/OpenStreetMap) ----- */
+const GEO_TENTADO = new Set(JSON.parse(localStorage.getItem("ent_geo_tentado") || "[]"));
+const textoBusca = N.textoBusca;
+async function geocodifica(q, bairro) {
+  const buscar = async u => { const ctl = new AbortController(); setTimeout(() => ctl.abort(), 8000); return (await fetch(u, { signal: ctl.signal })).json(); };
+  return N.geocodificar(buscar, q, bairro);
+}
+let geoRodando = false;
+async function geocodificaFaltando(itens) {
+  if (geoRodando) return; geoRodando = true;
+  try {
+    for (const i of itens) {
+      if (i.lat != null) continue;
+      const q = textoBusca(i); if (!q || GEO_TENTADO.has(q)) continue;
+      GEO_TENTADO.add(q); localStorage.setItem("ent_geo_tentado", JSON.stringify([...GEO_TENTADO].slice(-300)));
+      const g = await geocodifica(q, i.bairro && !/DIVERSOS/i.test(i.bairro) ? i.bairro : N.bairroDoTexto(i.endereco)).catch(() => null);
+      if (g) {
+        i.lat = g.lat; i.lng = g.lng; i.fonteLocal = "geocode";
+        const k = N.chavesLocal(i).find(k => k.startsWith("end:")) || N.chavesLocal(i)[0];
+        if (k) { LOCAIS[k] = { lat: g.lat, lng: g.lng, fonte: "geocode" };
+          await grava("insert into entregas.local_cliente(chave, lat, lng, fonte, endereco) values ($1,$2,$3,'geocode',$4) on conflict (chave) do nothing", [k, g.lat, g.lng, q]); }
+      }
+      await new Promise(r => setTimeout(r, 1100));
+    }
+    desenhaMotoboy();
+  } finally { geoRodando = false; }
+}
+
+/* ----- GPS e envio da posição para a loja ----- */
+let ultimoEnvio = 0, ultimoEnviado = null;
+async function ligaGPS() {
+  const BG = plugin("BackgroundGeolocation");
+  const aoMudar = (lat, lng, precisao, velocidade) => {
+    POS = { lat, lng, precisao: precisao || 999, velocidade: velocidade || 0, em: Date.now() };
+    $("gpsInfo").textContent = "GPS ligado · ±" + Math.round(POS.precisao) + " m";
+    enviaPosicao(false);
+    verificaChegada();
+  };
+  if (BG) {
+    try {
+      const LN = plugin("LocalNotifications");
+      if (LN) await LN.requestPermissions().catch(() => {});
+      await BG.addWatcher({ backgroundMessage: "Enviando sua localização para a loja durante as entregas.", backgroundTitle: "Mix Entregas ligado",
+        requestPermissions: true, stale: false, distanceFilter: 15 }, (loc, err) => {
+        if (err) {
+          $("gpsInfo").textContent = "GPS sem permissão";
+          if (err.code === "NOT_AUTHORIZED") pergunta("Localização", "O app precisa da localização para a loja ver a rota. Abrir as configurações?", "Abrir").then(ok => ok && BG.openSettings());
+          return;
+        }
+        aoMudar(loc.latitude, loc.longitude, loc.accuracy, loc.speed);
+      });
+    } catch (e) { $("gpsInfo").textContent = "GPS com erro: " + e.message; }
+  } else if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(p => aoMudar(p.coords.latitude, p.coords.longitude, p.coords.accuracy, p.coords.speed),
+      e => $("gpsInfo").textContent = "GPS: " + e.message, { enableHighAccuracy: true, maximumAge: 10000 });
+  }
+  setInterval(() => enviaPosicao(true), 60000);
+}
+// Chegou no endereço: o GPS pergunta "Entrega finalizada?" (uma vez por entrega). Com o app fechado, vem um aviso no celular.
+const PERGUNTADO = new Set(JSON.parse(localStorage.getItem("ent_chegada") || "[]"));
+let chegadaPendente = null;
+function verificaChegada() {
+  if (!POS || POS.precisao > 120 || !$("janela").classList.contains("oculto") && !document.hidden) return;
+  const i = MINHAS.find(x => x.status === "rota" && x.lat != null && !PERGUNTADO.has(x.pedido) && N.chegou(POS, x));
+  if (!i) return;
+  PERGUNTADO.add(i.pedido); localStorage.setItem("ent_chegada", JSON.stringify([...PERGUNTADO].slice(-200)));
+  i.chegadaPerguntada = true;
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  const LN = plugin("LocalNotifications");
+  if (document.hidden) {
+    chegadaPendente = i;
+    if (LN) LN.schedule({ notifications: [{ id: i.pedido % 2000000000, title: "Chegou em " + i.nome + "?", body: "Toque para marcar: entrega finalizada (pedido " + i.pedido + ")" }] }).catch(() => {});
+    return;
+  }
+  perguntaChegada(i);
+}
+function perguntaChegada(i) {
+  chegadaPendente = null;
+  if (i.status !== "rota") return;
+  opcoesChegada(i, true);
+}
+// O que aconteceu no cliente. Abre sozinho quando o GPS vê que ele chegou, ou pelo botão Problema.
+const OCORRENCIAS = {
+  fechado: { rotulo: "🔒 Cliente fechado", motivo: "Cliente fechado", foto: true },
+  recusou: { rotulo: "✋ Cliente recusou", motivo: "Cliente recusou" },
+  devolucao: { rotulo: "📦 Devolução", motivo: "Devolução" },
+  depois: { rotulo: "⏰ Voltar depois", motivo: "Voltar depois" },
+  endereco: { rotulo: "❓ Endereço não encontrado", motivo: "Endereço não encontrado" },
+  ausente: { rotulo: "🚪 Ninguém atendeu", motivo: "Cliente ausente", foto: true }
+};
+function opcoesChegada(i, chegada) {
+  janela(`<h2>${chegada ? "📍 Você chegou" : "O que aconteceu?"}</h2><div class="mini">${esc(i.nome)} · pedido ${i.pedido}${i.endereco ? " · " + esc(i.endereco) : ""}</div>
+    ${i.troco ? `<div class="st rota" style="margin-top:6px">💵 ${esc(i.troco)}</div>` : ""} ${i.status === "rota" ? rotuloPag(i) : ""}
+    <button class="bt pri" id="jOk" style="width:100%;margin-top:12px;padding:18px;font-size:20px">✔ Entrega finalizada</button>
+    <div class="opcoes" style="margin-top:8px">${Object.entries(OCORRENCIAS).map(([k, o]) => `<button class="bt sec" data-oc="${k}">${o.rotulo}</button>`).join("")}</div>
+    <div class="linha-bt" style="grid-template-columns:1fr${chegada ? "" : " 1fr"}">${chegada ? "" : `<button class="bt sec" id="jTira">Tirar da rota</button>`}<button class="bt sec" id="jNao">${chegada ? "Ainda não cheguei" : "Voltar"}</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const tira = c.querySelector("#jTira");
+    if (tira) tira.onclick = async () => {
+      fechaJanela();
+      if (!await pergunta("Tirar da rota", "Tirar o pedido " + i.pedido + " da sua rota? Ele volta para a lista da loja.", "Tirar")) return;
+      await grava("update entregas.entrega set status = 'cancelada', motivo = 'tirado pelo motoboy', atualizado_em = now() where pedido = $1 and motoboy = $2 and status = 'rota'", [i.pedido, EU]);
+      MINHAS = MINHAS.filter(x => x !== i); desenhaMotoboy();
+    };
+    c.querySelector("#jOk").onclick = () => { fechaJanela(); dialogEntregue(i); };
+    c.querySelectorAll("[data-oc]").forEach(b => b.onclick = () => { fechaJanela(); ocorrencia(i, b.dataset.oc); });
+  });
+}
+async function ocorrencia(i, k) {
+  const o = OCORRENCIAS[k];
+  let foto = null;
+  if (o.foto) {
+    toast("📷 Tire uma foto do local fechado", 4000);
+    foto = await tirarFoto();
+    if (!foto && !await pergunta("Sem foto", "Não veio a foto. Registrar mesmo assim?", "Registrar sem foto", "Tentar de novo")) return ocorrencia(i, k);
+  }
+  const det = await new Promise(res => janela(`<h2>${o.rotulo}</h2><div class="mini">${esc(i.nome)} · pedido ${i.pedido}</div>
+    ${foto ? `<img src="data:image/jpeg;base64,${foto}" style="width:100%;border-radius:10px;margin-top:8px">` : ""}
+    <label>${k === "devolucao" ? "O que voltou e por quê?" : k === "depois" ? "Quando voltar? (opcional)" : "Detalhe (opcional)"}</label><input id="jObs" style="font-size:16px">
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Registrar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = () => { fechaJanela(); res(null); };
+    c.querySelector("#jSim").onclick = () => { const v = c.querySelector("#jObs").value.trim(); fechaJanela(); res(v); };
+  }));
+  if (det === null) return;
+  if (foto) grava("insert into entregas.foto(pedido, motoboy, tipo, lat, lng, jpeg) values ($1,$2,$3,$4,$5,$6)", [i.pedido, EU, k, POS && POS.lat, POS && POS.lng, foto]);
+  if (k === "depois") {
+    // Continua na rota, vai para o fim, e pode perguntar de novo quando ele voltar aqui
+    PERGUNTADO.delete(i.pedido); localStorage.setItem("ent_chegada", JSON.stringify([...PERGUNTADO]));
+    await grava("update entregas.entrega set motivo = $3, obs = $4, atualizado_em = now() where pedido = $1 and motoboy = $2 and status = 'rota'", [i.pedido, EU, o.motivo, det || null]);
+    grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'voltar_depois',$2,$3::jsonb)", [EU, i.pedido, JSON.stringify({ obs: det })]);
+    i.motivo = o.motivo;
+    const rota = MINHAS.filter(x => x.status === "rota" && x !== i).concat([i]);
+    await salvaOrdem(rota);
+    return toast("⏰ " + i.nome + " foi para o fim da rota");
+  }
+  await finaliza(i, "nao_entregue", { motivo: o.motivo, obs: det, foto: !!foto });
+}
+// Foto pela câmera do celular (input de arquivo com captura). Volta JPEG pequeno em base64.
+function tirarFoto() {
+  return new Promise(res => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*"; inp.capture = "environment"; inp.style.display = "none";
+    document.body.appendChild(inp);
+    let feito = false;
+    const fim = v => { if (feito) return; feito = true; inp.remove(); res(v); };
+    inp.onchange = () => {
+      const f = inp.files && inp.files[0]; if (!f) return fim(null);
+      const img = new Image(), url = URL.createObjectURL(f);
+      img.onload = () => {
+        const k = Math.min(1, 900 / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url);
+        fim(cv.toDataURL("image/jpeg", 0.6).split(",")[1]);
+      };
+      img.onerror = () => fim(null);
+      img.src = url;
+    };
+    window.addEventListener("focus", () => setTimeout(() => { if (!inp.files || !inp.files.length) fim(null); }, 1500), { once: true });
+    inp.click();
+  });
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && chegadaPendente && EU) perguntaChegada(chegadaPendente); });
+
+async function enviaPosicao(batida) {
+  if (!POS || !EU) return;
+  const agora = Date.now();
+  const longe = !ultimoEnviado || N.distM(ultimoEnviado, POS) > 40;
+  if (!batida && !(longe && agora - ultimoEnvio > 20000)) return;
+  if (batida && agora - ultimoEnvio < 50000) return;
+  ultimoEnvio = agora; ultimoEnviado = { lat: POS.lat, lng: POS.lng };
+  let bat = null;
+  try { if (navigator.getBattery) bat = (await navigator.getBattery()).level; } catch (e) {}
+  try {
+    await sql("insert into entregas.posicao(motoboy, lat, lng, precisao, velocidade, bateria) values ($1,$2,$3,$4,$5,$6)",
+      [EU, POS.lat, POS.lng, POS.precisao, POS.velocidade, bat]);
+    $("gpsInfo").textContent = "GPS ligado · enviado " + hora(new Date());
+  } catch (e) { $("gpsInfo").textContent = "GPS ligado · sem internet"; }
+}
+
+/* ----- abas, mapa e menu do motoboy ----- */
+document.querySelectorAll(".abas button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".abas button").forEach(x => x.classList.toggle("ativa", x === b));
+  ["rota", "mapa", "feitas"].forEach(a => $("aba" + a[0].toUpperCase() + a.slice(1)).classList.toggle("oculto", a !== b.dataset.aba));
+  if (b.dataset.aba === "mapa") desenhaMapaMb();
+});
+// Mapa de Campina Grande guardado dentro do app (OpenStreetMap, grátis): funciona sem internet.
+// Se o arquivo não existir, usa o mapa da internet.
+let MAPA_LOCAL = null;
+async function mapaLocal() {
+  if (MAPA_LOCAL !== null) return MAPA_LOCAL;
+  try {
+    let buf;
+    if (window.MAPA_B64) { const b = atob(window.MAPA_B64); buf = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) buf[k] = b.charCodeAt(k); }
+    else { const r = await fetch("mapa/cg.pmtiles"); if (!r.ok) throw new Error(r.status); buf = await r.arrayBuffer(); }
+    MAPA_LOCAL = new pmtiles.PMTiles(new pmtiles.FileSource(new File([buf], "cg.pmtiles")));
+    await MAPA_LOCAL.getHeader();
+  } catch (e) { log("mapa offline indisponível", e.message); MAPA_LOCAL = false; }
+  return MAPA_LOCAL;
+}
+function novoMapa(id) {
+  const m = L.map(id, { zoomControl: true, maxZoom: 19 }).setView([N.LOJA.lat, N.LOJA.lng], 13);
+  mapaLocal().then(p => {
+    if (p && window.protomapsL) protomapsL.leafletLayer({ url: p, flavor: "light", lang: "pt", maxDataZoom: 15, attribution: "© OpenStreetMap" }).addTo(m);
+    else L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO" }).addTo(m);
+  });
+  return m;
+}
+function iconeEntrega(cor, texto) {
+  return L.divIcon({ className: "", html: `<div class="pin-ent" style="background:${cor};width:28px;height:28px"><span>${esc(texto)}</span></div>`, iconSize: [28, 28], iconAnchor: [14, 28] });
+}
+function iconeMotoboy(cor, texto) {
+  return L.divIcon({ className: "", html: `<div class="pin-mb" style="background:${cor};width:34px;height:34px">${esc(texto)}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] });
+}
+function desenhaMapaMb() {
+  if (!mapaMb) { mapaMb = novoMapa("mapaMb"); camadaMb = L.layerGroup().addTo(mapaMb); }
+  setTimeout(() => mapaMb.invalidateSize(), 50);
+  camadaMb.clearLayers();
+  const pts = [];
+  MINHAS.filter(i => i.status === "rota").forEach((i, n) => {
+    if (i.lat == null) return;
+    pts.push([i.lat, i.lng]);
+    L.marker([i.lat, i.lng], { icon: iconeEntrega("#e67e00", n + 1) }).addTo(camadaMb).bindPopup(`<b>${esc(i.nome)}</b><br>${esc(i.endereco)}<br>Pedido ${i.pedido}`);
+  });
+  if (POS) { pts.push([POS.lat, POS.lng]); L.marker([POS.lat, POS.lng], { icon: iconeMotoboy("#0E7C3A", "🛵") }).addTo(camadaMb); }
+  if (pts.length) mapaMb.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+}
+$("mbMenu").onclick = () => janela(`<h2>Menu</h2>
+  <div class="opcoes" style="grid-template-columns:1fr">
+    <button class="bt sec" id="mAtu">🔄 Atualizar agora</button>
+    <button class="bt sec" id="mFila">📤 Enviar pendências (${fila().length})</button>
+    <button class="bt sec" id="mTroca">👤 Trocar de motoboy</button>
+    <button class="bt sec" id="mFecha">Fechar</button>
+  </div><p class="versao">Mix Entregas ${VERSAO}</p>`, c => {
+  c.querySelector("#mAtu").onclick = () => { fechaJanela(); atualizaMinhas(); };
+  c.querySelector("#mFila").onclick = async () => { fechaJanela(); await enviaFila(); toast(fila().length ? "Ainda sem internet" : "Tudo enviado"); };
+  c.querySelector("#mTroca").onclick = async () => { fechaJanela(); if (await pergunta("Trocar de motoboy", "Este celular vai deixar de ser de " + EU + ".", "Trocar")) { localStorage.removeItem("ent_eu"); localStorage.removeItem("ent_cache"); location.reload(); } };
+  c.querySelector("#mFecha").onclick = fechaJanela;
+});
+
+/* =============== LOJA =============== */
+let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
+function diaLoja() { return $("lojaDia").value; }
+function abreLoja() {
+  mostra("telaLoja");
+  if (!$("lojaDia").value) $("lojaDia").value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja"); camLoja = L.layerGroup().addTo(mapaLoja); }
+  setTimeout(() => mapaLoja.invalidateSize(), 100);
+  atualizaLoja();
+  clearInterval(lojaTimer); lojaTimer = setInterval(atualizaLoja, 15000);
+}
+$("lojaDia").onchange = () => { primeiraVista = true; atualizaLoja(); };
+async function atualizaLoja() {
+  const dia = diaLoja();
+  const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($1::date + 1)::timestamp at time zone 'America/Fortaleza')`;
+  try {
+    const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
+      sql("select nome, cor, teste from entregas.motoboy where ativo order by teste, nome"),
+      sql(`select e.*, e.lat as e_lat, e.lng as e_lng, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+          p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
+        from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+        where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
+          or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
+        order by e.bipado_em`, [dia]),
+      sql(`select p.* from entregas.v_pedidos p where p.emissao >= $1::date and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
+        and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada') order by p.emissao`, [dia]),
+      sql(`select distinct on (motoboy) motoboy, lat, lng, precisao, velocidade, bateria, em from entregas.posicao
+        where em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]),
+      sql(`select motoboy, lat, lng, em from entregas.posicao where em >= greatest(${ini}, now() - interval '3 hours') and em < ${fim} order by em limit 5000`, [dia]),
+      sql(`select id, pedido, tipo, em from entregas.foto where em >= ${ini} and em < ${fim} order by id`, [dia]).catch(() => [])
+    ]);
+    LOJA.fotos = fotos;
+    MOTOBOYS = mbs;
+    LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
+    LOJA.pend = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao }));
+    LOJA.pos = pos; LOJA.trilha = trilha;
+    avisaMudancas(dia);
+    await carregaLocais(LOJA.ents.concat(LOJA.pend));
+    geocodificaFaltando(LOJA.pend.filter(d => !d.retirada));
+    $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s";
+    desenhaLoja();
+  } catch (e) { $("lojaAtual").textContent = "⚠️ " + e.message; log("loja", e.message); }
+}
+// Aviso no painel quando o motoboy finaliza, ou marca fechado / devolução (em tempo real, a cada 15 s)
+let ESTADO_ANT = null, DIA_ANT = "", AVISOS = [];
+function avisaMudancas(dia) {
+  const agora = {};
+  LOJA.ents.forEach(e => agora[e.pedido] = e.status + "|" + (e.motivo || ""));
+  if (ESTADO_ANT && DIA_ANT === dia) {
+    const novos = LOJA.ents.filter(e => ESTADO_ANT[e.pedido] !== agora[e.pedido] && (e.status === "entregue" || e.status === "nao_entregue" || e.motivo === "Voltar depois"));
+    novos.forEach(e => {
+      const ok = e.status === "entregue";
+      const txt = ok ? `✔ ${e.motoboy} entregou ${e.nome} (ped. ${e.pedido})${e.forma_pag ? " · " + (N.PAG_ROTULO[e.forma_pag] || e.forma_pag) + (e.valor_recebido ? " " + N.brl(e.valor_recebido) : "") : ""}`
+        : `⚠️ ${e.motoboy}: ${e.motivo || "não entregue"} · ${e.nome} (ped. ${e.pedido})`;
+      AVISOS.unshift({ txt, ok, em: new Date(), pedido: e.pedido });
+      const LN = plugin("LocalNotifications");
+      if (LN) LN.schedule({ notifications: [{ id: (e.pedido * 10 + (ok ? 1 : 2)) % 2000000000, title: ok ? "Entrega finalizada" : "Entrega com problema", body: txt }] }).catch(() => {});
+      else if (window.Notification && Notification.permission === "granted") new Notification(ok ? "Entrega finalizada" : "Entrega com problema", { body: txt });
+    });
+    if (novos.length) { toast(AVISOS[0].txt, 5000); bip(); if (navigator.vibrate) navigator.vibrate(300); }
+    AVISOS = AVISOS.slice(0, 30);
+  }
+  ESTADO_ANT = agora; DIA_ANT = dia;
+}
+function bip() {
+  try { const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(ac.destination); g.gain.value = 0.15; o.start(); o.stop(ac.currentTime + 0.25); } catch (e) {}
+}
+async function verFoto(id) {
+  try {
+    const r = await sql("select pedido, motoboy, tipo, em, lat, lng, jpeg from entregas.foto where id = $1", [id]);
+    if (!r.length) return toast("Foto não encontrada");
+    const f = r[0];
+    janela(`<h2>📷 ${esc((OCORRENCIAS[f.tipo] || {}).rotulo || f.tipo)}</h2><div class="mini">Pedido ${f.pedido} · ${esc(f.motoboy)} · ${hora(f.em)}</div>
+      <img src="data:image/jpeg;base64,${f.jpeg}" style="width:100%;border-radius:10px;margin-top:8px">
+      <div class="linha-bt">${f.lat ? `<button class="bt sec" id="jMapa">Ver no mapa</button>` : "<span></span>"}<button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+      c.querySelector("#jNao").onclick = fechaJanela;
+      const m = c.querySelector("#jMapa"); if (m) m.onclick = () => { fechaJanela(); mapaLoja.setView([Number(f.lat), Number(f.lng)], 17); };
+    });
+  } catch (e) { toast("Erro: " + e.message); }
+}
+function tabelaPrestacao(r) {
+  const linhas = [["dinheiro", "💵 Dinheiro"], ["cartao", "💳 Cartão"], ["boleto", "🧾 Boleto"], ["devolver", "↩️ Voltando p/ loja"]];
+  const f = r.formas;
+  return `<table class="tabp"><tr><th>Saiu com</th><th>Qtd</th><th>Valor</th><th>Prestado</th><th>Falta</th></tr>
+    ${linhas.filter(([k]) => f[k].qtd).map(([k, n]) => `<tr><td>${n}</td><td>${f[k].qtd}</td><td>${N.brl(f[k].valor)}</td>
+      <td class="ok">${f[k].recQtd} · ${N.brl(f[k].recValor)}</td><td class="${f[k].faltaQtd ? "falta" : "ok"}">${f[k].faltaQtd ? f[k].faltaQtd + " · " + N.brl(f[k].faltaValor) : "✔"}</td></tr>`).join("")}
+    ${f.pix.qtd ? `<tr><td>PIX</td><td>${f.pix.qtd}</td><td>${N.brl(f.pix.valor)}</td><td colspan="2" class="ok">já pago</td></tr>` : ""}
+    <tr><td><b>Total a prestar</b></td><td></td><td><b>${N.brl(r.totalPrestar)}</b></td><td class="ok">${N.brl(r.totalRecebido)}</td><td class="${r.totalFalta ? "falta" : "ok"}">${N.brl(r.totalFalta)}</td></tr></table>`;
+}
+/* ----- prestação de contas: a loja bipa o pedido quando o motoboy volta ----- */
+$("btPrestar").onclick = async () => { const lido = await lerCodigo(true); if (lido) prestarLido(lido); };
+$("btDigPrestar").onclick = () => digitarPrestar();
+// Leitor USB (funciona como teclado: digita o número e aperta Enter) ou digitação no computador da expedição
+$("lojaBip").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const v = e.target.value.trim(); e.target.value = "";
+  if (v) prestarLido(v);
+});
+function digitarPrestar(pre = "") {
+  janela(`<h2>Prestação de contas</h2><label>Número do pedido</label><input id="jNum" type="number" inputmode="numeric" value="${esc(pre)}">
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Buscar</button></div>`, c => {
+    const inp = c.querySelector("#jNum"); setTimeout(() => inp.focus(), 50);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = () => { const v = inp.value.trim(); fechaJanela(); if (v) prestarLido(v); };
+    inp.onkeydown = e => { if (e.key === "Enter") c.querySelector("#jSim").onclick(); };
+  });
+}
+async function prestarLido(lido) {
+  const cands = N.numerosCandidatos(lido);
+  if (!cands.length) return toast("Não achei número no código");
+  let e = null;
+  for (const c of cands) { e = LOJA.ents.find(x => x.pedido === c); if (e) break; }
+  if (!e) {
+    try {
+      const rows = await sql(`select e.*, e.lat as e_lat, e.lng as e_lng, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+          p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
+        from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+        where e.status <> 'cancelada' and e.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(cands)]);
+      for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { e = Object.assign(montaItem(r), { motoboy: r.motoboy }); break; } }
+    } catch (err) { return toast("Erro: " + err.message); }
+  }
+  if (!e) return toast("Pedido " + cands[0] + " não está com nenhum motoboy.", 4000);
+  dialogPrestar(e);
+}
+function dialogPrestar(e) {
+  const forma = N.formaDe(e), v = N.valorPrestar(e), precisa = N.precisaPrestar(e);
+  const devolver = e.status === "nao_entregue";
+  const oQue = devolver ? "Mercadoria voltou para a loja" + (Number(e.troco_levado) ? " + troco de " + N.brl(e.troco_levado) : "")
+    : forma === "dinheiro" ? "Dinheiro" + (Number(e.troco_levado) ? ` (pedido ${N.brl(e.total)} + troco que levou ${N.brl(e.troco_levado)})` : "")
+    : forma === "cartao" ? "Comprovante do cartão" : forma === "boleto" ? "Boleto / canhoto assinado" : (N.PAG_ROTULO[forma] || forma);
+  janela(`<h2>Prestação — pedido ${e.pedido}</h2>
+    <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
+    ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p>`
+      : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
+      : e.acerto_em ? `<p class="st entregue">✅ Já prestado ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>`
+      : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
+         <p class="aviso" id="jDif"></p>`}
+    <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
+      ${precisa && !e.acerto_em && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ Recebido</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
+    const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
+    const f2 = c.querySelector("#jFecha"); if (f2) f2.onclick = fechaJanela;
+    const val = c.querySelector("#jVal");
+    if (val) val.oninput = () => { const d = Number(val.value || 0) - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
+    const sim = c.querySelector("#jSim");
+    if (val && sim) { val.onkeydown = e => { if (e.key === "Enter") sim.onclick(); }; setTimeout(() => { val.focus(); val.select(); }, 50); }
+    else if (sim) setTimeout(() => sim.focus(), 50);
+    if (sim) sim.onclick = async () => {
+      const valor = val ? Number(val.value || 0) : 0;
+      try {
+        await sql("update entregas.entrega set acerto_em = now(), acerto_valor = $2, acerto_por = 'loja', atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido, valor]);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'prestacao',$2,$3::jsonb)", [e.motoboy, e.pedido, JSON.stringify({ valor, esperado: v })]);
+        fechaJanela(); toast("✅ Pedido " + e.pedido + " prestado" + (Math.abs(valor - v) >= 0.01 ? " (diferença " + N.brl(valor - v) + ")" : ""), 4000);
+        if (navigator.vibrate) navigator.vibrate(120);
+        atualizaLoja(); setTimeout(() => $("lojaBip").focus(), 100);
+      } catch (err) { toast("Erro: " + err.message); }
+    };
+    const desf = c.querySelector("#jDesf");
+    if (desf) desf.onclick = async () => {
+      if (!await pergunta("Desfazer prestação", "Voltar o pedido " + e.pedido + " para 'falta prestar'?", "Desfazer", "Voltar")) return;
+      await sql("update entregas.entrega set acerto_em = null, acerto_valor = null, acerto_por = null, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [e.pedido]).catch(err => toast("Erro: " + err.message));
+      atualizaLoja();
+    };
+  });
+}
+function pendentesPrestar(mb) {
+  const r = N.resumoPrestacao(LOJA.ents.filter(e => e.motoboy === mb));
+  janela(`<h2>Falta prestar — ${esc(mb)}</h2>${r.falta.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente</th><th>O quê</th><th>Valor</th><th></th></tr>${r.falta.map(e => `<tr>
+    <td>${e.pedido}</td><td>${esc(e.nome)}</td><td>${e.status === "nao_entregue" ? "↩️ " + esc(e.motivo || "volta") : esc(N.PAG_ROTULO[N.formaDe(e)] || "")}</td><td>${N.brl(N.valorPrestar(e))}</td>
+    <td><button class="bt sec" style="padding:4px 6px;font-size:12px" data-pp="${e.pedido}">Receber</button></td></tr>`).join("")}</table>` : `<p>Nada pendente. ✔</p>`}
+    <div class="linha-bt" style="grid-template-columns:1fr"><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-pp]").forEach(b => b.onclick = () => { fechaJanela(); dialogPrestar(LOJA.ents.find(x => x.pedido === Number(b.dataset.pp))); });
+  });
+}
+const corMb = n => (MOTOBOYS.find(m => m.nome === n) || {}).cor || "#555";
+function desenhaLoja() {
+  const { ents, pend, pos, trilha } = LOJA;
+  // cartões por motoboy
+  $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
+    const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
+    return `<div class="mbcard"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}</span>
+      <span class="mini">${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
+      <div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
+      ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
+      <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}">WhatsApp</button>
+      <button class="bt sec" style="padding:4px 8px;font-size:13px" data-recado="${esc(m.nome)}">✉️ Recado no app</button>
+      ${p ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-vermb="${esc(m.nome)}">Ver no mapa</button>` : ""}</div></div>`;
+  }).join("");
+  // pendentes
+  $("qtPend").textContent = "(" + pend.length + ")";
+  $("lojaPend").innerHTML = pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${pend.map(d => `<tr>
+    <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div></td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
+    <td>${MOTOBOYS.map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
+    : `<div class="mini">Nenhum pedido com frete esperando.</div>`;
+  // lista do dia
+  $("qtDia").textContent = "(" + ents.length + ")";
+  $("lojaLista").innerHTML = ents.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${ents.slice().reverse().map(e => `<tr>
+    <td>${hora(e.bipado_em)}${e.finalizado_em ? "<div class=mini>→ " + hora(e.finalizado_em) + "</div>" : ""}</td>
+    <td><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span>${esc(e.motoboy)}</td>
+    <td><b>${esc(e.nome)}</b><div class="mini">Ped. ${e.pedido} · ${esc(e.endereco || e.referencia || "")}</div></td>
+    <td>${esc(N.PAG_ROTULO[e.forma_pag] || N.PAG_ROTULO[e.pag] || "")}<div class="mini">${e.valor_recebido ? N.brl(e.valor_recebido) : (e.total ? N.brl(e.total) : "")}${Number(e.troco) ? " · troco " + N.brl(e.troco) : ""}</div></td>
+    <td class="st ${esc(e.status)}">${esc({ rota: "Na rota", entregue: "Entregue", nao_entregue: "Não entregue" }[e.status] || e.status)}${e.motivo ? "<div class=mini>" + esc(e.motivo) + "</div>" : ""}
+      ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
+      ${N.precisaPrestar(e) ? (e.acerto_em ? `<div class="mini" style="color:#0E7C3A">✅ prestado</div>` : `<button class="bt sec" style="padding:2px 6px;font-size:12px;color:#c62828" data-prest="${e.pedido}">⏳ prestar</button>`) : ""}</td>
+    <td>${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
+    : `<div class="mini">Nenhuma entrega registrada neste dia.</div>`;
+  document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
+  document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
+  document.querySelectorAll("[data-zapmb]").forEach(b => b.onclick = () => zapMotoboy(b.dataset.zapmb));
+  document.querySelectorAll("[data-recado]").forEach(b => b.onclick = () => mandaRecado(b.dataset.recado));
+  document.querySelectorAll("[data-faltamb]").forEach(b => b.onclick = () => pendentesPrestar(b.dataset.faltamb));
+  document.querySelectorAll("[data-foto]").forEach(b => b.onclick = () => verFoto(Number(b.dataset.foto)));
+  document.querySelectorAll("[data-prest]").forEach(b => b.onclick = () => dialogPrestar(LOJA.ents.find(x => x.pedido === Number(b.dataset.prest))));
+  $("lojaAvisos").innerHTML = AVISOS.length ? `<h3 style="margin-top:0">🔔 Avisos</h3>` + AVISOS.slice(0, 6).map(a => `<div class="aviso-item ${a.ok ? "" : "ruim"}">${esc(a.txt)} <span class="mini">${hora(a.em)}</span></div>`).join("") : "";
+  document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => { const p = pos.find(x => x.motoboy === b.dataset.vermb); if (p) mapaLoja.setView([p.lat, p.lng], 16); });
+  // mapa
+  camLoja.clearLayers();
+  const pts = [];
+  MOTOBOYS.forEach(m => {
+    const t = trilha.filter(x => x.motoboy === m.nome).map(x => [Number(x.lat), Number(x.lng)]);
+    if (t.length > 1) L.polyline(t, { color: m.cor, weight: 4, opacity: .6 }).addTo(camLoja);
+  });
+  ents.forEach(e => {
+    if (e.lat == null) return;
+    const cor = e.status === "entregue" ? "#0E7C3A" : e.status === "rota" ? "#e67e00" : "#c62828";
+    pts.push([e.lat, e.lng]);
+    L.marker([e.lat, e.lng], { icon: iconeEntrega(cor, e.motoboy ? e.motoboy[0] : "?") }).addTo(camLoja)
+      .bindPopup(`<b>${esc(e.nome)}</b><br>${esc(e.endereco)}<br>Pedido ${e.pedido} · ${esc(e.motoboy)}<br>${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue" }[e.status] || "")}`);
+  });
+  pend.forEach(d => {
+    if (d.lat == null) return;
+    pts.push([d.lat, d.lng]);
+    L.marker([d.lat, d.lng], { icon: iconeEntrega("#607d8b", "•") }).addTo(camLoja).bindPopup(`<b>${esc(d.nome)}</b><br>${esc(d.endereco)}<br>Pedido ${d.pedido} · aguardando motoboy`);
+  });
+  pos.forEach(p => {
+    const ll = [Number(p.lat), Number(p.lng)]; pts.push(ll);
+    L.marker(ll, { icon: iconeMotoboy(corMb(p.motoboy), p.motoboy[0]), zIndexOffset: 1000 }).addTo(camLoja)
+      .bindPopup(`<b>${esc(p.motoboy)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${p.velocidade ? "<br>" + Math.round(p.velocidade * 3.6) + " km/h" : ""}`);
+  });
+  if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); primeiraVista = false; }
+}
+async function lojaAtribui(pedido, mb) {
+  const d = LOJA.pend.find(x => x.pedido === pedido);
+  if (!await pergunta("Passar para " + mb, "Colocar o pedido " + pedido + (d ? " (" + d.nome + ")" : "") + " na rota de " + mb + "?", "Colocar")) return;
+  try {
+    await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado) values ($1,$2,$3,$4,'loja',$5)
+      on conflict (pedido) where status <> 'cancelada' do nothing`, [pedido, mb, d ? d.pag : null, d ? d.total : null, d && d.trocoLevar ? d.trocoLevar : null]);
+    await sql("insert into entregas.evento(motoboy, tipo, pedido) values ($1,'atribuido_pela_loja',$2)", [mb, pedido]);
+    toast("Pedido " + pedido + " com " + mb); atualizaLoja();
+  } catch (e) { toast("Erro: " + e.message); }
+}
+/* ----- gestor: WhatsApp, recado e montar rotas ----- */
+function zapMotoboy(mb) {
+  let f = localStorage.getItem("ent_fone_" + mb);
+  if (!f) return janela(`<h2>WhatsApp de ${esc(mb)}</h2><p>Digite o número com DDD (fica guardado neste aparelho).</p><input id="jFone" type="tel" placeholder="83 9 9999-9999">
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Guardar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = () => { const v = c.querySelector("#jFone").value.replace(/\D/g, ""); if (v.length < 10) return toast("Número incompleto"); localStorage.setItem("ent_fone_" + mb, v); fechaJanela(); zapMotoboy(mb); };
+  });
+  abreExterno("https://wa.me/55" + f.replace(/^55/, ""));
+}
+function mandaRecado(mb) {
+  janela(`<h2>Recado para ${esc(mb)}</h2><p class="mini">Aparece na tela do app dele, mesmo com o app fechado (aviso no celular).</p><textarea id="jTxt" rows="3" style="width:100%"></textarea>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Mandar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = async () => {
+      const t = c.querySelector("#jTxt").value.trim(); if (!t) return;
+      try { await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [mb, JSON.stringify({ texto: t, de: "loja" })]); fechaJanela(); toast("Recado enviado para " + mb); }
+      catch (e) { toast("Erro: " + e.message); }
+    };
+  });
+}
+let TROCA_MB = false;
+$("btMontar").onclick = async () => {
+  const pend = LOJA.pend.filter(d => !d.retirada);
+  if (!pend.length) return toast("Nenhum pedido esperando.");
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m)).slice(0, 2);
+  if (mbs.length < 2) return toast("Precisa de 2 motoboys ativos.");
+  // mais antigo + vizinhos; as viagens se alternam começando por quem tem menos na rota agora
+  const vs = N.agruparViagens(pend.slice().sort((a, c) => String(a.emissao).localeCompare(String(c.emissao))));
+  const naRota = m => LOJA.ents.filter(e => e.motoboy === m.nome && e.status === "rota").length;
+  if (naRota(mbs[1]) < naRota(mbs[0])) mbs.reverse();
+  if (TROCA_MB) mbs.reverse();
+  const r = { zonas: [vs.filter((x, k) => k % 2 === 0), vs.filter((x, k) => k % 2 === 1)] };
+  const bloco = (k) => r.zonas[k].map((v, n) => {
+    const vagas = v.reduce((s, p) => s + N.vagasPedido(p.volume), 0), km = rotaKmReta(v);
+    return `<div class="card"><b>Viagem ${n + 1}</b> · ${v.length} pedido(s) · ${vagas} de ${N.VAGAS_ROTA} vagas${km ? " · ~" + km + " km" : ""}
+      <div class="mini">${v.map(p => esc(p.pedido + " " + (p.nome || "")) + (N.vagasPedido(p.volume) > 1 ? " 📦" : "") + (p.lat == null ? " (sem local)" : "")).join("<br>")}</div></div>`;
+  }).join("");
+  janela(`<h2>Rotas sugeridas</h2><p class="mini">Cada viagem sai com o pedido mais antigo e os vizinhos mais perto dele, até 7 vagas (pedido grande ocupa mais). As viagens se alternam entre os dois, e os pedidos já entram na ordem do caminho. A viagem 1 de cada um sai agora; as outras ficam na rota dele para depois.</p>
+    ${[0, 1].map(k => `<h3><span class="bolinha" style="background:${esc(mbs[k].cor)}"></span>${esc(mbs[k].nome)}</h3>${bloco(k) || '<div class="mini">nada</div>'}`).join("")}
+    <div class="linha-bt"><button class="bt sec" id="jTroca">Trocar motoboys</button><button class="bt sec" id="jNao">Fechar</button><button class="bt pri" id="jSim">Mandar tudo</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jTroca").onclick = () => { TROCA_MB = !TROCA_MB; fechaJanela(); $("btMontar").onclick(); };
+    c.querySelector("#jSim").onclick = async () => {
+      fechaJanela();
+      try {
+        for (const k of [0, 1]) {
+          const lista = r.zonas[k].flat().map((p, n) => [p.pedido, n + 1, p.pag || null, p.total || null, p.trocoLevar || null]);
+          if (!lista.length) continue;
+          await sql(`insert into entregas.entrega(pedido, motoboy, ordem, pag_previsto, valor_pedido, dispositivo, troco_levado)
+            select (v->>0)::int, $2, (v->>1)::int, v->>2, (v->>3)::numeric, 'loja', (v->>4)::numeric from jsonb_array_elements($1::jsonb) v
+            on conflict (pedido) where status <> 'cancelada' do nothing`, [JSON.stringify(lista), mbs[k].nome]);
+          await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'rota_montada_pela_loja',$2::jsonb)", [mbs[k].nome, JSON.stringify({ pedidos: lista.map(x => x[0]) })]);
+        }
+        toast("Rotas enviadas"); atualizaLoja();
+      } catch (e) { toast("Erro: " + e.message); }
+    };
+  });
+};
+function rotaKmReta(v) {
+  const com = v.filter(p => p.lat != null); if (!com.length) return 0;
+  let s = 0, a = N.LOJA; for (const p of com.concat([N.LOJA])) { s += N.distM(a, p); a = p; }
+  return Math.round(s * 1.35 / 1000);
+}
+async function lojaCancela(pedido) {
+  if (!await pergunta("Tirar da rota", "Cancelar o registro do pedido " + pedido + "? Ele volta para a lista de espera.", "Cancelar registro", "Voltar")) return;
+  try {
+    await sql("update entregas.entrega set status = 'cancelada', motivo = 'cancelado pela loja', atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [pedido]);
+    toast("Registro cancelado"); atualizaLoja();
+  } catch (e) { toast("Erro: " + e.message); }
+}
+$("lojaSair").onclick = () => janela(`<h2>Painel da loja</h2><div class="opcoes" style="grid-template-columns:1fr">
+  <button class="bt sec" id="lAtu">🔄 Atualizar agora</button><button class="bt sec" id="lSai">Sair do painel</button><button class="bt sec" id="lF">Fechar</button></div>`, c => {
+  c.querySelector("#lAtu").onclick = () => { fechaJanela(); atualizaLoja(); };
+  c.querySelector("#lSai").onclick = () => { localStorage.removeItem("ent_modo"); location.reload(); };
+  c.querySelector("#lF").onclick = fechaJanela;
+});
+
+window.addEventListener("online", () => enviaFila());
+inicio();

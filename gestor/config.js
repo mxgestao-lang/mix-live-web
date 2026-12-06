@@ -1,0 +1,2 @@
+// Painel da gestão (link). A conexão do banco está cifrada: só abre com a senha de acesso da loja.
+window.ENTREGAS_CONFIG = {"modo":"loja","dbCifrado":{"salt":"kHr3hOq9pK1L2t5++AVzVQ==","iv":"lYbWRWYcSzQAncuP","iter":300000,"ct":"9IoWvsTISJ8j0T8/3mt1J1e6rdoetGZDdflEHb2nN1epP4zQOKVUM6oLt5+Msduu5bcIBSSQvGfJQLGHeyALLDahqq1XBq+f9VLkmU1cFsDWf2BUbr3vGRGGxB41rCDvjvhNb5D9cTK/HHIDEIpFlr0D05arer4bnwEaRRi4t9LEWwAfrtMUI0k="}};
