@@ -135,3 +135,17 @@ body { padding-top: env(safe-area-inset-top); }
 .mix-loja .mix-ponto { position:absolute; left:65px; top:58px; width:10px; height:10px; border-radius:50%; background:#ED2788; border:2px solid #fff; box-shadow:0 0 0 3px #ED278855; }
 @keyframes mixFlutua { 0%,100% { transform:translateY(0) } 50% { transform:translateY(-9px) } }
 @keyframes mixSombra { 0%,100% { transform:scale(1); opacity:.8 } 50% { transform:scale(.7); opacity:.45 } }
+
+.busca { display:flex; gap:6px; margin-bottom:8px; }
+.busca input { flex:1; font-size:16px; padding:10px 12px; border:2px solid var(--marca); border-radius:10px; min-width:0; }
+.busca .bt { padding:8px 14px; }
+.abas-loja { display:flex; gap:4px; flex-wrap:wrap; position:sticky; top:0; z-index:5; background:var(--fundo); padding:4px 0 8px; border-bottom:1px solid var(--borda); margin-bottom:8px; }
+.abas-loja button { border:1px solid var(--borda); background:#fff; border-radius:20px; padding:7px 12px; font-size:14px; font-weight:600; cursor:pointer; color:#37474f; }
+.abas-loja button.ativa { background:var(--marca); color:#fff; border-color:var(--marca); }
+.abas-loja button b { background:var(--rosa); color:#fff; border-radius:10px; padding:0 6px; font-size:12px; margin-left:2px; }
+.abas-loja button b:empty { display:none; }
+.res-busca { border:1px solid var(--borda); border-radius:10px; padding:8px 10px; margin-bottom:6px; cursor:pointer; background:#fff; }
+.res-busca:hover { border-color:var(--marca); }
+.linha-tempo { border-left:3px solid var(--marca); margin:8px 0 8px 6px; padding-left:12px; }
+.linha-tempo div { margin:6px 0; position:relative; } .linha-tempo div::before { content:""; position:absolute; left:-18px; top:5px; width:9px; height:9px; border-radius:50%; background:var(--marca); }
+.st-pill { display:inline-block; padding:3px 10px; border-radius:12px; font-weight:700; font-size:14px; color:#fff; }

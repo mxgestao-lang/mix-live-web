@@ -440,7 +440,7 @@ function digitarNumero(pre = "", aviso = "") {
 }
 async function lerCodigo(paraLoja) {
   const BS = plugin("BarcodeScanner");
-  if (!BS && paraLoja) { $("lojaBip").focus(); toast("Use o leitor USB ou digite o número no campo e aperte Enter"); return null; }
+  if (!BS && paraLoja) { abaLoja("prest"); $("lojaBip").focus(); toast("Use o leitor USB ou digite o número no campo e aperte Enter"); return null; }
   if (!BS) { digitarNumero("", nativo ? "Leitor de QR Code indisponível neste aparelho. Digite o número." : "No navegador não tem câmera: digite o número."); return null; }
   try {
     const disp = localStorage.getItem("ent_leitor_ok") ? { available: true } : await BS.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
@@ -1214,6 +1214,7 @@ function desenhaLoja() {
   desenhaRotas();
   // lista do dia
   $("qtDia").textContent = "(" + ents.length + ")";
+  desenhaAbasLoja();
   $("lojaLista").innerHTML = ents.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${ents.slice().reverse().map(e => `<tr>
     <td>${hora(e.bipado_em)}${e.finalizado_em ? "<div class=mini>→ " + hora(e.finalizado_em) + "</div>" : ""}</td>
     <td><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span>${esc(e.motoboy)}</td>
@@ -1823,4 +1824,110 @@ async function aprendeSaidas() {
       } catch (e) { log("aprendeSaidas", e.message); }
     }
   }
+}
+
+// ---- Gestão em abas + pesquisa de pedido (Wellington 07/12) ----
+function abaLoja(a) {
+  localStorage.setItem("ent_aba_loja", a);
+  document.querySelectorAll("[data-aloja]").forEach(b => b.classList.toggle("ativa", b.dataset.aloja === a));
+  document.querySelectorAll("[data-aba-loja]").forEach(d => d.classList.toggle("oculto", d.dataset.abaLoja !== a));
+  if (a === "prest") setTimeout(() => $("lojaBip").focus(), 50);
+}
+document.querySelectorAll("[data-aloja]").forEach(b => b.onclick = () => abaLoja(b.dataset.aloja));
+abaLoja(localStorage.getItem("ent_aba_loja") || "mb");
+function desenhaAbasLoja() {
+  const rs = (LOJA.rotas || []).filter(r => r.status === "aberta").length;
+  $("bdRotas").textContent = rs || ""; $("bdPend").textContent = LOJA.pend.length || ""; $("bdDia").textContent = LOJA.ents.length || "";
+  let falta = 0, html = "";
+  MOTOBOYS.forEach(m => {
+    const r = N.resumoPrestacao(LOJA.ents.filter(e => e.motoboy === m.nome)); falta += r.falta.length;
+    if (!r.totalPrestar) return;
+    html += `<div class="mbcard"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}</span>
+      <span class="mini">${r.totalFalta ? `<b style="color:#c62828">falta ${N.brl(r.totalFalta)}</b>` : '<b style="color:#0E7C3A">✅ tudo acertado</b>'} · recebido ${N.brl(r.totalRecebido)}</span></div>
+      ${r.falta.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente</th><th>Forma</th><th>Valor</th><th></th></tr>${r.falta.map(e => `<tr><td>${e.pedido}</td><td>${esc(e.nome)}</td>
+        <td>${esc(N.PAG_ROTULO[N.formaDe(e)] || N.formaDe(e))}</td><td>${N.brl(N.valorPrestar(e) - (e.acerto_em ? Number(e.acerto_valor || 0) : 0))}</td>
+        <td><button class="bt pri" style="padding:3px 8px;font-size:12px" data-prestnum="${e.pedido}">Receber</button></td></tr>`).join("")}</table>` : ""}</div>`;
+  });
+  $("bdPrest").textContent = falta || "";
+  $("lojaPrest").innerHTML = html || `<p class="mini">Nada a prestar neste dia.</p>`;
+  document.querySelectorAll("[data-prestnum]").forEach(b => b.onclick = () => prestarLido(b.dataset.prestnum));
+}
+$("lojaBusca").onsubmit = ev => { ev.preventDefault(); const q = $("lojaBuscaTxt").value.trim(); if (q) buscaPedido(q); };
+function statusPedido(x) {
+  if (x.e && x.e.status === "entregue") {
+    if (N.precisaPrestar(x.e) && !x.e.acerto_em) return ["Entregue · falta prestar", "#e67e00"];
+    return ["Entregue" + (x.e.acerto_em && N.precisaPrestar(x.e) ? " · prestado" : ""), "#0E7C3A"];
+  }
+  if (x.e && x.e.status === "rota") return ["Na rua com " + x.e.motoboy, "#305186"];
+  if (x.e && x.e.status === "nao_entregue") return ["Não entregue", "#c62828"];
+  if (x.rota) return ["Na Rota " + x.rota.numero + " (pronta)", "#6a1b9a"];
+  if (x.d && x.d.retirada) return ["Retirada", "#5f6b76"];
+  if (x.p && sem(x.p.situacao) === "FINALIZADO") return ["Aguardando rota", "#e67e00"];
+  return [x.p ? "No VR: " + (x.p.situacao || "?") : "Não encontrado", "#5f6b76"];
+}
+const sem = t => N.sem ? N.sem(t) : String(t || "").toUpperCase();
+async function buscaPedido(q) {
+  const dig = q.replace(/\D/g, ""), num = /^\d{1,7}$/.test(q.trim()) ? Number(q.trim()) : 0;
+  const txt = num ? "" : (/[a-z]/i.test(q) ? "%" + q + "%" : ""), fone = !num && dig.length >= 8 ? "%" + dig.slice(-8) + "%" : "";
+  janela(`<h2>🔍 Pesquisando…</h2><p class="mini">${esc(q)}</p>`);
+  let ps, es, rs;
+  try {
+    ps = await sql(`select p.* from entregas.v_pedidos_todos p where p.pedido = $1 or ($2 <> '' and (p.cliente ilike $2 or p.fantasia ilike $2 or p.observacao ilike $2))
+      or ($3 <> '' and regexp_replace(coalesce(p.telefone, '') || ' ' || coalesce(p.observacao, ''), '[^0-9]', '', 'g') like $3) order by p.pedido desc limit 30`, [num, txt, fone]);
+    const lista = [...new Set(ps.map(p => Number(p.pedido)).concat(num ? [num] : []))];
+    es = lista.length ? await sql(`select distinct on (e.pedido) e.*, e.lat as e_lat, e.lng as e_lng from entregas.entrega e where e.pedido in (select (jsonb_array_elements_text($1::jsonb))::int) order by e.pedido, (e.status = 'cancelada'), e.bipado_em desc`, [JSON.stringify(lista)]) : [];
+    rs = await sql("select id, numero, pedidos, status, motoboy from entregas.rota where status = 'aberta'");
+  } catch (e) { return janela(`<h2>Erro na pesquisa</h2><p>${esc(e.message)}</p><div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => c.querySelector("#jNao").onclick = fechaJanela); }
+  const res = [...new Set(ps.map(p => Number(p.pedido)).concat(es.map(e => Number(e.pedido))))].map(n => {
+    const p = ps.find(x => Number(x.pedido) === n), er = es.find(x => Number(x.pedido) === n);
+    const e = er ? Object.assign(montaItem(Object.assign({}, p || {}, er)), { motoboy: er.motoboy, bipado_em: er.bipado_em }) : null;
+    const d = p ? N.lerPedido(p) : null;
+    const rota = rs.find(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).some(x => x.pedido === n));
+    return { n, p, e: e && e.status !== "cancelada" ? e : null, d, rota };
+  });
+  if (!res.length) return janela(`<h2>🔍 Nada encontrado</h2><p>Não achei pedido para "<b>${esc(q)}</b>" nos últimos 10 dias.</p><div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => c.querySelector("#jNao").onclick = fechaJanela);
+  if (res.length === 1) return detalhePedido(res[0]);
+  janela(`<h2>🔍 ${res.length} pedidos para "${esc(q)}"</h2>${res.map((x, k) => { const [st, cor] = statusPedido(x), nm = (x.e && x.e.nome) || (x.d && x.d.nome) || "";
+    return `<div class="res-busca" data-res="${k}"><b>Pedido ${x.n}</b> · ${esc(nm)} <span class="st-pill" style="background:${cor};float:right;font-size:12px">${esc(st)}</span>
+      <div class="mini">${esc((x.d && x.d.endereco) || (x.e && x.e.endereco) || "")}${x.p ? " · " + N.brl(Number(x.p.total || 0)) + " · " + new Date(x.p.emissao).toLocaleDateString("pt-BR") : ""}</div></div>`; }).join("")}
+    <div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-res]").forEach(b => b.onclick = () => detalhePedido(res[Number(b.dataset.res)]));
+  });
+}
+async function detalhePedido(x) {
+  const ev = await sql("select tipo, motoboy, em, dados from entregas.evento where pedido = $1 order by em", [x.n]).catch(() => []);
+  const i = x.e || x.d || {}, [st, cor] = statusPedido(x), p = x.p || {};
+  const tl = [];
+  if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
+  ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
+    const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
+      entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
+    if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
+  if (x.e) {
+    tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
+    if (x.e.finalizado_em) tl.push([x.e.finalizado_em, x.e.status === "entregue" ? `Entregue · ${N.PAG_ROTULO[x.e.forma_pag] || x.e.forma_pag || ""} ${x.e.valor_recebido ? N.brl(x.e.valor_recebido) : ""}` : "Não entregue: " + (x.e.motivo || "")]);
+    if (x.e.acerto_em) tl.push([x.e.acerto_em, "💰 Prestação recebida na loja " + N.brl(x.e.acerto_valor)]);
+  }
+  tl.sort((a, b) => new Date(a[0]) - new Date(b[0]));
+  const quando = t => new Date(t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" });
+  const fone = (i.fones || [])[0];
+  janela(`<h2>Pedido ${x.n} <span class="st-pill" style="background:${cor}">${esc(st)}</span></h2>
+    <p><b>${esc(i.nome || p.cliente || "")}</b>${fone ? ` · <a href="${esc(N.linkWhats(fone))}" target="_blank">WhatsApp ${esc(fone.ddd + " " + fone.numero)}</a>` : ""}<br>
+    ${esc(i.endereco || "Endereço não informado")}${i.bairro ? " · " + esc(i.bairro) : ""}${i.referencia ? `<br><span class="mini">${esc(i.referencia)}</span>` : ""}</p>
+    <p class="mini">Valor ${N.brl(Number(p.total || i.total || 0))} · ${esc(N.PAG_ROTULO[(x.e && x.e.forma_pag) || i.pag || N.formaDe(i)] || "")}${i.troco ? " · " + esc(i.troco) : ""}${x.rota ? " · Rota " + x.rota.numero : ""}</p>
+    <div class="linha-tempo">${tl.map(t => `<div><span class="mini">${quando(t[0])}</span> · ${esc(t[1])}</div>`).join("") || '<div class="mini">Sem histórico</div>'}</div>
+    ${p.observacao ? `<details><summary class="mini">Observação do pedido</summary><pre style="white-space:pre-wrap;font-size:13px">${esc(p.observacao)}</pre></details>` : ""}
+    <div class="linha-bt" style="flex-wrap:wrap">
+      ${x.e && x.e.status === "rota" ? `<button class="bt sec" id="dPassa">⇄ Passar p/ outro</button><button class="bt sec" id="dMapa">Ver no mapa</button>` : ""}
+      ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
+      ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
+      <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
+    on("#dPassa", () => passarEntregas(x.e.motoboy, [x.n]));
+    on("#dMapa", () => { FOCO_MB = null; focaMotoboy(x.e.motoboy); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); });
+    on("#dPrest", () => prestarLido(String(x.n)));
+    on("#dPrio", () => marcaPrioridade(x.n));
+  });
 }
