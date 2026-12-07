@@ -875,7 +875,7 @@ function desenhaMapaMb() {
     pts.push([i.lat, i.lng]);
     L.marker([i.lat, i.lng], { icon: iconeEntrega("#e67e00", n + 1) }).addTo(camadaMb).bindPopup(`<b>${esc(i.nome)}</b><br>${esc(i.endereco)}<br>Pedido ${i.pedido}`);
   });
-  if (POS) { pts.push([POS.lat, POS.lng]); L.marker([POS.lat, POS.lng], { icon: iconeMotoboy("#0E7C3A", "🛵") }).addTo(camadaMb); }
+  if (POS) { pts.push([POS.lat, POS.lng]); L.marker([POS.lat, POS.lng], { icon: iconeMotoboy("#305186", "🛵") }).addTo(camadaMb); }
   if (pts.length) mapaMb.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
 }
 $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
