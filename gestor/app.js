@@ -1958,7 +1958,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
-      entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
+      baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
   if (x.e) {
     tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
@@ -1979,6 +1979,7 @@ async function detalhePedido(x) {
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
+      ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue por van/outro</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
@@ -1987,6 +1988,27 @@ async function detalhePedido(x) {
     on("#dPrest", () => prestarLido(String(x.n)));
     on("#dPrio", () => marcaPrioridade(x.n));
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
+    on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
+  });
+}
+// Entrega feita fora do app (van, outro entregador). Wellington 07/12: 14860 foi na van, pelo Josenildo.
+async function entreguePorFora(n, forma, total) {
+  janela(`<h2>🚐 Pedido ${n} entregue por fora do app</h2>
+    <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Se não for PIX, entra na prestação de quem entregou.</p>
+    <label>Quem entregou<br><input id="vfNome" value="${esc(localStorage.getItem("ent_vf_nome") || "VAN")}" style="width:100%;padding:8px;font-size:15px"></label>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="vfOk">Confirmar entregue</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#vfOk").onclick = async () => {
+      const nome = c.querySelector("#vfNome").value.trim().toUpperCase();
+      if (!nome) return toast("Diga quem entregou.");
+      try {
+        const r = await sql(`insert into entregas.entrega(pedido, motoboy, status, finalizado_em, pag_previsto, forma_pag, valor_pedido, obs, dispositivo)
+          select $1, $2, 'entregue', now(), $3, $3, $4, 'Entregue fora do app', 'gestao' where not exists (select 1 from entregas.entrega where pedido = $1 and status <> 'cancelada') returning id`, [n, nome, forma || null, total || null]);
+        if (!r.length) return toast("Esse pedido já está com um motoboy.");
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'baixa_manual', $2, $3::jsonb)", [nome, n, JSON.stringify({ por: "gestao" })]);
+        localStorage.setItem("ent_vf_nome", nome); fechaJanela(); toast("✔ Pedido " + n + " entregue por " + nome); atualizaLoja();
+      } catch (e) { toast("Erro: " + e.message); }
+    };
   });
 }
 // Link de rastreio (Wellington 07/12): a vendedora passa ao cliente e ele acompanha a entrega em tempo real.
