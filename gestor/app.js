@@ -2009,7 +2009,7 @@ async function detalhePedido(x) {
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
-      ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue por van/outro</button>` : ""}
+      ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue sem bipar / van</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
@@ -2023,11 +2023,14 @@ async function detalhePedido(x) {
 }
 // Entrega feita fora do app (van, outro entregador). Wellington 07/12: 14860 foi na van, pelo Josenildo.
 async function entreguePorFora(n, forma, total) {
-  janela(`<h2>🚐 Pedido ${n} entregue por fora do app</h2>
+  janela(`<h2>🚐 Pedido ${n} entregue sem bipar no app</h2>
     <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Se não for PIX, entra na prestação de quem entregou.</p>
-    <label>Quem entregou<br><input id="vfNome" value="${esc(localStorage.getItem("ent_vf_nome") || "JOSENILDO")}" style="width:100%;padding:8px;font-size:15px"></label>
+    <label>Quem entregou<br><input id="vfNome" list="vfLista" value="${esc(localStorage.getItem("ent_vf_nome") || "JOSENILDO")}" style="width:100%;padding:8px;font-size:15px"></label>
+    <datalist id="vfLista">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<option value="${esc(m.nome)}">`).join("")}</datalist>
+    <div class="linha" style="gap:6px;flex-wrap:wrap;margin-top:6px">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m.nome)}">${esc(m.nome)}</button>`).join("")}</div>
     <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="vfOk">Confirmar entregue</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-vfmb]").forEach(b => b.onclick = () => { c.querySelector("#vfNome").value = b.dataset.vfmb; });
     c.querySelector("#vfOk").onclick = async () => {
       const nome = c.querySelector("#vfNome").value.trim().toUpperCase();
       if (!nome) return toast("Diga quem entregou.");
