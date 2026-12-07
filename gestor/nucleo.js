@@ -82,7 +82,10 @@
     fonesObs.forEach(f => fones.push(f));
     if (fc && !generico && !fones.some(f => f.numero.slice(-8) === fc.numero.slice(-8))) fones.push(fc);
     let end = endereco, bairro = "";
-    if (cadastroBom && (!endereco || generico === false)) {
+    // Regra do Wellington (07/12): se a observação tem endereço, vale o da observação, para qualquer cliente; o cadastro só quando a observação não tem.
+    // (se a observação repete a rua do cadastro, usa o cadastro, que já vem com número e bairro separados)
+    const ruaCad0 = normEndereco(p.endereco), mesmaRua = endereco && ruaCad0.length > 4 && normEndereco(endereco).includes(ruaCad0);
+    if (cadastroBom && (!endereco || mesmaRua)) {
       const compl = /^SEM COMPL/.test(sem(p.complemento)) ? "" : p.complemento;
       end = [p.endereco, p.numero && p.numero !== "0" ? p.numero : "", compl].filter(Boolean).join(", ");
       bairro = p.bairro && sem(p.bairro) !== "DIVERSOS" ? p.bairro : "";
