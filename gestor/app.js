@@ -1900,9 +1900,9 @@ function desenhaAbasLoja() {
   let falta = 0, html = "";
   MOTOBOYS.forEach(m => {
     const r = N.resumoPrestacao(LOJA.ents.filter(e => e.motoboy === m.nome)); falta += r.falta.length;
-    if (!r.totalPrestar) return;
-    html += `<div class="mbcard"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}</span>
-      <span class="mini">${r.totalFalta ? `<b style="color:#c62828">falta ${N.brl(r.totalFalta)}</b>` : '<b style="color:#0E7C3A">✅ tudo acertado</b>'} · recebido ${N.brl(r.totalRecebido)}</span></div>
+    if (!LOJA.ents.some(e => e.motoboy === m.nome)) return;
+    html += `<div class="mbcard"><div class="tit" data-prestmb="${esc(m.nome)}" style="cursor:pointer" title="Ver todos os pedidos de ${esc(m.nome)}"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)} <span class="mini" style="color:#305186">▸ ver pedidos</span></span>
+      <span class="mini">${!r.totalPrestar ? "nada a prestar (só PIX)" : r.totalFalta ? `<b style="color:#c62828">falta ${N.brl(r.totalFalta)}</b>` : '<b style="color:#0E7C3A">✅ tudo acertado</b>'}${r.totalPrestar ? " · recebido " + N.brl(r.totalRecebido) : ""}</span></div>
       ${r.falta.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente</th><th>Forma</th><th>Valor</th><th></th></tr>${r.falta.map(e => `<tr><td>${e.pedido}</td><td>${esc(e.nome)}</td>
         <td>${esc(N.PAG_ROTULO[N.formaDe(e)] || N.formaDe(e))}</td><td>${N.brl(N.valorPrestar(e) - (e.acerto_em ? Number(e.acerto_valor || 0) : 0))}</td>
         <td><button class="bt pri" style="padding:3px 8px;font-size:12px" data-prestnum="${e.pedido}">Receber</button></td></tr>`).join("")}</table>` : ""}</div>`;
@@ -1910,6 +1910,33 @@ function desenhaAbasLoja() {
   $("bdPrest").textContent = falta || "";
   $("lojaPrest").innerHTML = html || `<p class="mini">Nada a prestar neste dia.</p>`;
   document.querySelectorAll("[data-prestnum]").forEach(b => b.onclick = () => prestarLido(b.dataset.prestnum));
+  document.querySelectorAll("[data-prestmb]").forEach(b => b.onclick = () => detalhePrestacao(b.dataset.prestmb));
+}
+// Wellington 07/12: tocar no entregador na Prestação abre todos os pedidos do dia (cliente, forma, valor e situação).
+function detalhePrestacao(nome) {
+  const es = LOJA.ents.filter(e => e.motoboy === nome).sort((a, b) => new Date(a.bipado_em) - new Date(b.bipado_em));
+  const r = N.resumoPrestacao(es), hora = t => t ? new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" }) : "";
+  const sit = e => {
+    if (e.status === "rota") return '<span class="mini">🛵 na rua</span>';
+    if (e.status === "nao_entregue") return `<b style="color:#c62828">✖ não entregue</b>${e.acerto_em ? ' <span class="mini">· devolvido ' + hora(e.acerto_em) + "</span>" : ' <span class="mini">· devolver</span>'}`;
+    if (!N.precisaPrestar(e)) return '<span style="color:#0E7C3A">PIX · já pago</span>';
+    const v = N.valorPrestar(e), pago = e.acerto_em ? (e.acerto_valor != null && e.acerto_valor !== "" ? Number(e.acerto_valor) : v) : 0;
+    if (e.acerto_em && v - pago <= 0.009) return `<b style="color:#0E7C3A">✅ recebido ${N.brl(pago)}</b> <span class="mini">${hora(e.acerto_em)}</span>`;
+    return `<b style="color:#c62828">falta ${N.brl(v - pago)}</b>`;
+  };
+  const valor = e => N.precisaPrestar(e) ? N.valorPrestar(e) : Number(e.valor_recebido || e.total || e.valor_pedido || 0);
+  const formas = Object.entries(r.formas).filter(([, x]) => x.qtd);
+  janela(`<h2>💰 Prestação · ${esc(nome)}</h2>
+    <p class="mini">${es.length} pedido(s) hoje · ${r.totalFalta ? `<b style="color:#c62828">falta ${N.brl(r.totalFalta)}</b>` : r.totalPrestar ? '<b style="color:#0E7C3A">✅ tudo acertado</b>' : "nada a prestar"}${r.totalPrestar ? " · recebido " + N.brl(r.totalRecebido) + " de " + N.brl(r.totalPrestar) : ""}</p>
+    ${formas.length ? `<table class="tab"><tr><th>Forma</th><th>Qtd</th><th>Valor</th><th>Recebido</th><th>Falta</th></tr>${formas.map(([f, x]) => `<tr><td>${esc(f === "devolver" ? "Não entregue (devolver)" : N.PAG_ROTULO[f] || f)}</td><td>${x.qtd}</td><td>${N.brl(x.valor)}</td><td>${f === "pix" ? "já pago" : N.brl(x.recValor)}</td><td>${x.faltaValor ? `<b style="color:#c62828">${N.brl(x.faltaValor)}</b>` : "✔"}</td></tr>`).join("")}</table>` : ""}
+    <div style="max-height:52vh;overflow:auto;margin-top:8px"><table class="tab"><tr><th>Pedido</th><th>Cliente</th><th>Forma</th><th>Valor</th><th>Situação</th><th></th></tr>
+    ${es.map(e => { const deve = e.status !== "rota" && N.precisaPrestar(e) && !(e.acerto_em && N.valorPrestar(e) - (e.acerto_valor != null && e.acerto_valor !== "" ? Number(e.acerto_valor) : N.valorPrestar(e)) <= 0.009);
+      return `<tr><td>${e.pedido}</td><td>${esc(e.nome || e.cliente || "")}${e.bairro ? `<br><span class="mini">${esc(e.bairro)}</span>` : ""}</td><td>${esc(N.PAG_ROTULO[N.formaDe(e)] || N.formaDe(e) || "")}${e.trocoLevar || e.troco_levado ? `<br><span class="mini">levou troco p/ ${N.brl(Number(e.troco_levado || e.trocoLevar))}</span>` : ""}</td>
+        <td>${N.brl(valor(e))}</td><td>${sit(e)}</td><td>${deve ? `<button class="bt pri" style="padding:3px 8px;font-size:12px" data-dprest="${e.pedido}">Receber</button>` : ""}</td></tr>`; }).join("")}</table></div>
+    <div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-dprest]").forEach(b => b.onclick = () => { fechaJanela(); prestarLido(b.dataset.dprest); });
+  });
 }
 $("lojaBusca").onsubmit = ev => { ev.preventDefault(); const q = $("lojaBuscaTxt").value.trim(); if (q) buscaPedido(q); };
 function statusPedido(x) {
