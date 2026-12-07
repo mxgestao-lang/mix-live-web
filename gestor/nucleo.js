@@ -345,10 +345,13 @@
   function linkMaps(origem, paradas) {
     const pts = paradas.filter(p => p.lat != null).slice(0, 10);
     if (!pts.length) return null;
-    const ll = p => p.lat.toFixed(6) + "," + p.lng.toFixed(6);
+    // Local só achado pelo nome da rua (geocode) pode ficar a mais de 1 km em avenida longa ou rua de nome parecido:
+    // nesses o Maps recebe o endereço escrito (ele acha pelo número da casa). Local confirmado na entrega/pelo motoboy vai em coordenada.
+    const confirmado = p => p.fonteLocal && p.fonteLocal !== "geocode";
+    const ll = p => { if (!confirmado(p)) { const t = textoBusca(p); if (t) return t; } return p.lat.toFixed(6) + "," + p.lng.toFixed(6); };
     const dest = pts[pts.length - 1], meio = pts.slice(0, -1);
-    let u = "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + ll(dest);
-    if (origem) u += "&origin=" + ll(origem);
+    let u = "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + (/^-?\d/.test(ll(dest)) ? ll(dest) : encodeURIComponent(ll(dest)));
+    if (origem) u += "&origin=" + origem.lat.toFixed(6) + "," + origem.lng.toFixed(6);
     if (meio.length) u += "&waypoints=" + encodeURIComponent(meio.map(ll).join("|"));
     return u;
   }
@@ -362,6 +365,8 @@
     let s = 0, a = LOJA; for (const p of pts.concat([LOJA])) { s += distM(a, p); a = p; }
     return Math.round(s * 1.35 / 100) / 10; // ruas não são linha reta: +35%
   }
+  // Pedido com prioridade (cliente pediu urgência) vai na frente; o resto mantém a ordem que já tinha.
+  function prioridadeNaFrente(l) { return l.filter(p => p.prioridade).concat(l.filter(p => !p.prioridade)); }
   function montarRotasInteligentes(lista, o = {}) {
     const base = o.base || VAGAS_ROTA, max = o.max || 12, raio = o.raio || 3500, colado = o.colado || 1200;
     const fila = lista.filter(p => p.lat != null), semLocal = lista.filter(p => p.lat == null), rotas = [];
@@ -376,7 +381,7 @@
         if (!cabe) break;
         v.push(melhor); vg += x; fila.splice(fila.indexOf(melhor), 1);
       }
-      rotas.push(ordenarRota(LOJA, v));
+      rotas.push(prioridadeNaFrente(ordenarRota(LOJA, v)));
     }
     const porBairro = {};
     semLocal.forEach(p => { const b = sem(p.bairro || "") || "SEM BAIRRO"; (porBairro[b] = porBairro[b] || []).push(p); });
@@ -385,7 +390,7 @@
       bairros: [...new Set(v.map(p => p.bairro).filter(Boolean))].slice(0, 4) }));
   }
 
-  const api = { kmRota, montarRotasInteligentes, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
