@@ -113,3 +113,7 @@ body { padding-top: env(safe-area-inset-top); }
 
 #telaMotoboy.pausado .placar { opacity:.5; }
 #btAlmoco.pri { background:#e65100; border-color:#e65100; }
+
+.modo-mapa { background:#fff; border-radius:10px; box-shadow:0 2px 8px #0005; display:flex; overflow:hidden; }
+.modo-mapa button { border:0; background:#fff; padding:8px 12px; font-size:14px; font-weight:600; cursor:pointer; color:#37474f; }
+.modo-mapa button.ativo { background:#0E7C3A; color:#fff; }

@@ -323,7 +323,7 @@ function ligaBotoesCards() {
 function irPara(i) {
   if (i.lat != null) return abreExterno(N.linkMaps(POS, [i]));
   const q = [i.endereco, i.bairro, i.municipio || "Campina Grande", "PB"].filter(Boolean).join(", ");
-  abreExterno("https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q));
+  abreExterno("https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=" + encodeURIComponent(q));
 }
 async function mover(i, d) {
   const rota = MINHAS.filter(x => x.status === "rota");
@@ -957,7 +957,7 @@ function abastecimento() {
 }
 
 /* =============== LOJA =============== */
-let FOCO_MB = null, focoCtl = null, PAUSAS = {};
+let FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
@@ -1195,16 +1195,19 @@ function desenhaLoja() {
   $("lojaAvisos").innerHTML = AVISOS.length ? `<h3 style="margin-top:0">🔔 Avisos</h3>` + AVISOS.slice(0, 6).map(a => `<div class="aviso-item ${a.ok ? "" : "ruim"}">${esc(a.txt)} <span class="mini">${hora(a.em)}</span></div>`).join("") : "";
   document.querySelectorAll("[data-focomb]").forEach(c => c.onclick = ev => { if (ev.target.closest("button")) return; focaMotoboy(c.dataset.focomb); });
   document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.vermb));
+  desenhaModoMapa();
   if (FOCO_MB) return desenhaFoco();
   if (focoCtl) focoCtl.getContainer().classList.add("oculto");
-  // mapa
+  // mapa: "Rota atual" mostra só o que está na rua agora; "Dia todo" mostra tudo do dia
   camLoja.clearLayers();
   const pts = [];
   MOTOBOYS.forEach(m => {
-    const t = trilha.filter(x => x.motoboy === m.nome).map(x => [Number(x.lat), Number(x.lng)]);
+    const ini = MAPA_DIA ? null : inicioRotaAtual(m.nome);
+    if (!MAPA_DIA && !ini) return;
+    const t = trilha.filter(x => x.motoboy === m.nome && (!ini || new Date(x.em) >= ini)).map(x => [Number(x.lat), Number(x.lng)]);
     if (t.length > 1) L.polyline(t, { color: m.cor, weight: 4, opacity: .6 }).addTo(camLoja);
   });
-  ents.forEach(e => {
+  ents.filter(e => MAPA_DIA || daRotaAtual(e)).forEach(e => {
     if (e.lat == null) return;
     const cor = e.status === "entregue" ? "#0E7C3A" : e.status === "rota" ? "#e67e00" : "#c62828";
     pts.push([e.lat, e.lng]);
@@ -1229,6 +1232,22 @@ function criaFocoMapa() {
   const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa oculto"); L.DomEvent.disableClickPropagation(d); return d; } });
   focoCtl = new C({ position: "topleft" }).addTo(mapaLoja);
 }
+// Rota atual de um motoboy = desde o bipe mais antigo do que ainda está na rua com ele.
+function inicioRotaAtual(nome) {
+  const r = LOJA.ents.filter(e => e.motoboy === nome && e.status === "rota" && e.bipado_em).map(e => new Date(e.bipado_em).getTime());
+  return r.length ? new Date(Math.min(...r) - 2 * 60000) : null;
+}
+function daRotaAtual(e) { const ini = inicioRotaAtual(e.motoboy); return !!ini && e.bipado_em && new Date(e.bipado_em) >= ini; }
+function desenhaModoMapa() {
+  if (!modoCtl) {
+    const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "modo-mapa"); L.DomEvent.disableClickPropagation(d); return d; } });
+    modoCtl = new C({ position: "bottomleft" }).addTo(mapaLoja);
+  }
+  const d = modoCtl.getContainer();
+  d.innerHTML = `<button class="${MAPA_DIA ? "" : "ativo"}" data-modo="rota">🛵 Rota atual</button><button class="${MAPA_DIA ? "ativo" : ""}" data-modo="dia">📅 Entregas do dia</button>`;
+  d.querySelectorAll("[data-modo]").forEach(b => b.onclick = () => mudaModoMapa(b.dataset.modo === "dia"));
+}
+function mudaModoMapa(dia) { MAPA_DIA = dia; primeiraVista = true; desenhaLoja(); }
 function focaMotoboy(nome) {
   FOCO_MB = FOCO_MB === nome ? null : nome;
   primeiraVista = true; desenhaLoja();
@@ -1236,12 +1255,14 @@ function focaMotoboy(nome) {
 // Mapa só de um motoboy: entregas feitas (verde), problema (vermelho), rota que falta na ordem (laranja numerada), caminho do dia e onde ele está.
 function desenhaFoco() {
   const nome = FOCO_MB, cor = corMb(nome);
-  const minhas = LOJA.ents.filter(e => e.motoboy === nome), p = LOJA.pos.find(x => x.motoboy === nome);
+  const doDia = LOJA.ents.filter(e => e.motoboy === nome), p = LOJA.pos.find(x => x.motoboy === nome);
+  const ini = MAPA_DIA ? null : inicioRotaAtual(nome);
+  const minhas = MAPA_DIA ? doDia : doDia.filter(e => ini && e.bipado_em && new Date(e.bipado_em) >= ini);
   const feitas = minhas.filter(e => e.status === "entregue"), prob = minhas.filter(e => e.status === "nao_entregue");
   const faltam = minhas.filter(e => e.status === "rota").sort((a, b) => (a.ordem || 999) - (b.ordem || 999) || String(a.bipado_em).localeCompare(String(b.bipado_em)));
   camLoja.clearLayers();
   const pts = [];
-  const t = LOJA.trilha.filter(x => x.motoboy === nome).map(x => [Number(x.lat), Number(x.lng)]);
+  const t = MAPA_DIA || ini ? LOJA.trilha.filter(x => x.motoboy === nome && (!ini || new Date(x.em) >= ini)).map(x => [Number(x.lat), Number(x.lng)]) : [];
   if (t.length > 1) { L.polyline(t, { color: "#fff", weight: 7, opacity: .7 }).addTo(camLoja); L.polyline(t, { color: cor, weight: 4, opacity: .95 }).addTo(camLoja).bindPopup("Caminho que " + esc(nome) + " fez hoje"); t.forEach(x => pts.push(x)); }
   const pop = e => `<b>${esc(e.nome)}</b><br>${esc(e.endereco || "")}<br>Pedido ${e.pedido} · ${esc(N.PAG_ROTULO[e.forma_pag] || N.PAG_ROTULO[e.pag] || "")}<br>${esc({ rota: "Falta entregar", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || "")}`;
   feitas.concat(prob).forEach(e => { if (e.lat == null) return; pts.push([e.lat, e.lng]);
@@ -1255,6 +1276,7 @@ function desenhaFoco() {
   const sem = minhas.filter(e => e.lat == null).length;
   const d = focoCtl.getContainer(); d.classList.remove("oculto");
   d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ sem sinal</span>'}</div>
+    <div class="mini"><b>${MAPA_DIA ? "Dia todo" : ini ? "Rota atual (saiu " + hora(ini.getTime() + 2 * 60000) + ")" : "Sem rota na rua agora"}</b>${MAPA_DIA ? "" : ` · no dia: ${doDia.filter(e => e.status === "entregue").length} entregues`}</div>
     <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
     ${faltam[0] ? `<div class="mini">Próxima: ${esc(faltam[0].nome)}</div>` : ""}${sem ? `<div class="mini">${sem} pedido(s) sem local no mapa</div>` : ""}
     <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · - - - rota que falta</div>
@@ -1617,3 +1639,4 @@ async function rotasAutomaticas() {
     }
   } catch (e) { log("rotas auto", e.message); } finally { autoRodando = false; }
 }
+$("btDiaMapa").onclick = () => { FOCO_MB = null; mudaModoMapa(true); document.getElementById("mapaLoja").scrollIntoView({ behavior: "smooth" }); };
