@@ -217,7 +217,7 @@ function montaItem0(r) {
     motivo: r.motivo, obs_entrega: r.obs_entrega, bipado_em: r.bipado_em, finalizado_em: r.finalizado_em, motoboy: r.motoboy,
     pag: d.pag || r.pag_previsto || "", volume: Number(r.volume || 0), total: d.total || Number(r.valor_pedido || 0), semDados: !r.situacao,
     troco_levado: r.troco_levado != null ? Number(r.troco_levado) : d.trocoLevar, acerto_em: r.acerto_em || null, acerto_valor: r.acerto_valor != null ? Number(r.acerto_valor) : null,
-    acerto_por: r.acerto_por || "", prioridade: r.prio === true || r.prio === "t",
+    acerto_por: r.acerto_por || "", prioridade: r.prio === true || r.prio === "t" || r.prio === "true",
     freteExtra: Number(r.frete_extra || 0),
     e_lat: r.e_lat != null ? Number(r.e_lat) : null, e_lng: r.e_lng != null ? Number(r.e_lng) : null });
 }
@@ -997,7 +997,7 @@ function abastecimento() {
 }
 
 /* =============== LOJA =============== */
-let COMPARA = null, compCtl = null, FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
+let VER_ROTA = null, COMPARA = null, compCtl = null, FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
@@ -1043,7 +1043,7 @@ async function atualizaLoja() {
     // pedidos que já estão numa rota pronta (ainda não pega) ficam fora de "Aguardando", mas entram no reagrupamento
     const naRotaAberta = new Set();
     (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).forEach(x => naRotaAberta.add(Number(x.pedido))));
-    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" })).filter(d => !d.retirada);
+    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
     LOJA.pend = LOJA.pendTodos.filter(d => !naRotaAberta.has(d.pedido));
     LOJA.pos = pos; LOJA.trilha = trilha;
     avisaMudancas(dia);
@@ -1248,6 +1248,7 @@ function desenhaLoja() {
   document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.vermb));
   desenhaModoMapa();
   if (COMPARA) return desenhaCompara();
+  if (VER_ROTA) return desenhaRotaPronta();
   if (compCtl) compCtl.getContainer().classList.add("oculto");
   if (FOCO_MB) return desenhaFoco();
   if (focoCtl) focoCtl.getContainer().classList.add("oculto");
@@ -1302,6 +1303,7 @@ function desenhaModoMapa() {
 }
 function mudaModoMapa(dia) { MAPA_DIA = dia; primeiraVista = true; desenhaLoja(); }
 function focaMotoboy(nome) {
+  VER_ROTA = null; COMPARA = null;
   FOCO_MB = FOCO_MB === nome ? null : nome;
   primeiraVista = true; desenhaLoja();
 }
@@ -1341,7 +1343,7 @@ function desenhaFoco() {
 // Prioridade (pedido do Alessandro, 07/12): o cliente pediu urgência. O pedido sai na próxima rota automática na hora
 // (sem esperar 7 pedidos nem 20 min) e fica em 1º na ordem, também no app do motoboy. Fica gravado em entregas.evento.
 async function marcaPrioridade(pedido) {
-  const d = LOJA.pend.find(x => x.pedido === pedido); if (!d) return;
+  const d = (LOJA.pendTodos || LOJA.pend).find(x => x.pedido === pedido); if (!d) return;
   const on = !d.prioridade;
   try {
     await sql("insert into entregas.evento(tipo, pedido, dados) values ('prioridade', $1, $2::jsonb)", [pedido, JSON.stringify({ on, de: "loja" })]);
@@ -1417,14 +1419,20 @@ function desenhaRotas() {
   const rs = LOJA.rotas || [];
   $("qtRotas").innerHTML = "(" + rs.filter(r => r.status === "aberta").length + ` para pegar) <button class="bt sec" id="btAuto" style="padding:3px 8px;font-size:12px;float:right">${rotasAutoLigadas() ? "⚡ Automático: ligado" : "Automático: desligado"}</button>`;
   $("btAuto").onclick = () => { localStorage.setItem("ent_rotas_auto", rotasAutoLigadas() ? "0" : "1"); toast(rotasAutoLigadas() ? `Rotas automáticas ligadas: de ${ROTA_MIN} a ${ROTA_MAX} pedidos; quem espera mais de ${ROTA_ESPERA_MIN} min entra primeiro` : "Rotas automáticas desligadas"); desenhaRotas(); };
-  $("lojaRotas").innerHTML = rs.length ? rs.map(r => {
+  const cartaoRota = r => {
     const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
-    return `<div class="mbcard"><div class="tit"><span>Rota ${r.numero} · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}</span>
+    const vg = l.reduce((t, x) => { const d = (LOJA.pendTodos || []).find(p => p.pedido === Number(x.pedido)); return t + N.vagasPedido(d && d.volume); }, 0);
+    return `<div class="mbcard" ${r.status === "aberta" ? `data-vrota="${r.id}" title="Clique para ver a rota no mapa" style="cursor:pointer"` : ""}><div class="tit"><span>Rota ${r.numero} · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}${r.status === "aberta" && vg >= N.VAGAS_ROTA && l.length < ROTA_MIN ? ' <span class="mini" style="color:#e65100">📦 moto cheia (volume)</span>' : ""}</span>
       <span class="mini">${r.status === "aberta" ? '<span style="color:#e65100">aguardando motoboy</span>' : `<span class="bolinha" style="background:${esc(corMb(r.motoboy))}"></span>${esc(r.motoboy)} pegou ${hora(r.pega_em)}`}</span></div>
       <div class="mini">${esc(r.bairros || "")} · pedidos ${l.map(x => (x.prio ? "⭐" : "") + x.pedido).join(", ")}</div>
       ${r.status === "aberta" ? `<div class="linha">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-rpass="${r.id}" data-mb="${esc(m.nome)}">Passar p/ ${esc(m.nome)}</button>`).join("")}
+        <button class="bt sec" style="padding:4px 8px;font-size:12px" data-vrota="${r.id}">🗺️ Ver no mapa</button>
         <button class="bt sec" style="padding:4px 8px;font-size:12px;color:#c62828" data-rcanc="${r.id}">Desfazer rota</button></div>` : ""}</div>`;
-  }).join("") : `<div class="mini">Nenhuma rota pronta. ${rotasAutoLigadas() ? `O sistema monta sozinho quando juntar de ${ROTA_MIN} a ${ROTA_MAX} pedidos (quem espera mais de ${ROTA_ESPERA_MIN} min entra primeiro).` : 'Use "Montar rotas" abaixo.'}</div>`;
+  };
+  const abertasR = rs.filter(r => r.status === "aberta"), pegas = rs.filter(r => r.status !== "aberta");
+  $("lojaRotas").innerHTML = rs.length ? abertasR.map(cartaoRota).join("") + (abertasR.length ? "" : `<div class="mini">Nenhuma rota esperando motoboy agora.</div>`)
+    + (pegas.length ? `<details style="margin-top:10px"><summary class="mini" style="cursor:pointer;font-size:14px">Rotas já pegas hoje (${pegas.length})</summary>${pegas.map(cartaoRota).join("")}</details>` : "") : `<div class="mini">Nenhuma rota pronta. ${rotasAutoLigadas() ? `O sistema monta sozinho quando juntar de ${ROTA_MIN} a ${ROTA_MAX} pedidos (quem espera mais de ${ROTA_ESPERA_MIN} min entra primeiro).` : 'Use "Montar rotas" abaixo.'}</div>`;
+  document.querySelectorAll("[data-vrota]").forEach(b => b.onclick = ev => { if (ev.target.closest("[data-rpass],[data-rcanc]")) return; ev.stopPropagation(); verRotaMapa(Number(b.dataset.vrota)); });
   document.querySelectorAll("[data-rpass]").forEach(b => b.onclick = async () => {
     try { const x = await pegaRota(Number(b.dataset.rpass), b.dataset.mb, "loja"); toast(`Rota ${x.numero} com ${b.dataset.mb}`); atualizaLoja(); } catch (e) { toast(e.message, 4000); atualizaLoja(); }
   });
@@ -1691,9 +1699,12 @@ async function rotasAutomaticas() {
       || (idade(a) >= ROTA_ESPERA_MIN ? idade(c) - idade(a) : 0) || String(a.emissao).localeCompare(String(c.emissao)));
     const plano = N.montarRotasInteligentes(ordem, { max: N.VAGAS_ROTA, maxPedidos: ROTA_MAX, juntar: 20000 });
     const prontas = plano.filter(r => r.pedidos.length >= ROTA_MIN || r.vagas >= N.VAGAS_ROTA || r.pedidos.some(p => p.prioridade));
-    const abertas = (LOJA.rotas || []).filter(r => r.status === "aberta").map(r => ({ id: Number(r.id), numero: Number(r.numero), ped: (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).map(x => Number(x.pedido)) }));
+    const abertas = (LOJA.rotas || []).filter(r => r.status === "aberta").map(r => ({ id: Number(r.id), numero: Number(r.numero), ped: (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).map(x => Number(x.pedido)),
+      prio: (() => { const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos; return l.filter(x => x.prio).map(x => Number(x.pedido)).sort((a, b) => a - b).map(n => n + "*").join(","); })() }));
     const chave = l => l.slice().sort((x, y) => x - y).join(",");
-    const atual = abertas.map(r => chave(r.ped)).sort().join("|"), novo = prontas.map(r => chave(r.pedidos.map(p => p.pedido))).sort().join("|");
+    const prioDe = new Set(todos.filter(p => p.prioridade).map(p => p.pedido));
+    const chaveP = l => l.slice().sort((x, y) => x - y).map(n => n + (prioDe.has(n) ? "*" : "")).join(",");
+    const atual = abertas.map(r => chaveP(r.ped) + "/" + r.prio).sort().join("|"), novo = prontas.map(r => chaveP(r.pedidos.map(p => p.pedido)) + "/" + chaveP(r.pedidos.filter(p => p.prioridade).map(p => p.pedido))).sort().join("|");
     if (atual === novo) return;
     // só um painel reorganiza por vez (se tiver dois PCs abertos)
     const lid = await sql(`insert into entregas.evento(tipo, dados) select 'rotas_lider', $1::jsonb where not exists (select 1 from entregas.evento
@@ -1706,7 +1717,7 @@ async function rotasAutomaticas() {
       const ps = r.pedidos.map(p => p.pedido);
       livres.sort((x, y) => y.ped.filter(p => ps.includes(p)).length - x.ped.filter(p => ps.includes(p)).length || x.numero - y.numero);
       const ant = livres.length && livres[0].ped.some(p => ps.includes(p)) ? livres.shift() : null;
-      if (ant) { if (chave(ant.ped) !== chave(ps)) { await sql("update entregas.rota set pedidos = $2::jsonb, km = $3, bairros = $4 where id = $1 and status = 'aberta'", [ant.id, lista(r), r.km || null, r.bairros.join(", ")]); mexidas.push(ant.numero); } }
+      if (ant) { if (chave(ant.ped) !== chave(ps) || ant.prio !== chaveP(r.pedidos.filter(p => p.prioridade).map(p => p.pedido))) { await sql("update entregas.rota set pedidos = $2::jsonb, km = $3, bairros = $4 where id = $1 and status = 'aberta'", [ant.id, lista(r), r.km || null, r.bairros.join(", ")]); mexidas.push(ant.numero); } }
       else novas.push(r);
     }
     for (const r of livres) await sql("update entregas.rota set status = 'cancelada' where id = $1 and status = 'aberta'", [r.id]);
@@ -1965,3 +1976,30 @@ async function detalhePedido(x) {
   });
 }
 function esperaMin(d) { const v = JSON.parse(localStorage.getItem("ent_visto") || "{}")[d.pedido]; return v ? Math.round((Date.now() - v) / 60000) : 0; }
+
+// Rota pronta no mapa (Wellington 07/12): nome dos clientes, quem tem prioridade e botão para pôr/tirar prioridade.
+function verRotaMapa(id) { VER_ROTA = id; COMPARA = null; FOCO_MB = null; primeiraVista = true; desenhaLoja(); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); }
+function desenhaRotaPronta() {
+  const r = (LOJA.rotas || []).find(x => Number(x.id) === VER_ROTA && x.status === "aberta");
+  if (!r) { VER_ROTA = null; if (compCtl) compCtl.getContainer().classList.add("oculto"); return desenhaLoja(); }
+  if (focoCtl) focoCtl.getContainer().classList.add("oculto");
+  if (!compCtl) { const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa"); L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d); return d; } }); compCtl = new C({ position: "topleft" }).addTo(mapaLoja); }
+  camLoja.clearLayers();
+  const l = (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).map(x => Object.assign({}, x, (LOJA.pendTodos || []).find(p => p.pedido === Number(x.pedido)) || {}));
+  const pts = [[N.LOJA.lat, N.LOJA.lng]];
+  l.forEach((p, k) => { if (p.lat == null) return; pts.push([p.lat, p.lng]);
+    L.marker([p.lat, p.lng], { icon: iconeEntrega(p.prioridade ? "#ffb300" : "#305186", p.prioridade ? "⭐" : String(k + 1)), zIndexOffset: p.prioridade ? 500 : 0 }).addTo(camLoja)
+      .bindTooltip(`${k + 1}. ${esc(p.nome || "Pedido " + p.pedido)}${p.prioridade ? " ⭐" : ""}`, { permanent: true, direction: "right", offset: [12, -18], className: "rotulo-cli" }); });
+  if (pts.length > 1) L.polyline(pts, { color: "#ED2788", weight: 4, dashArray: "8 8", opacity: .9 }).addTo(camLoja);
+  const d = compCtl.getContainer(); d.classList.remove("oculto");
+  d.innerHTML = `<div class="tit"><b>Rota ${r.numero}</b> · ${l.length} pedido(s)${Number(r.km) ? " · ~" + Number(r.km).toLocaleString("pt-BR") + " km" : ""}</div>
+    <div class="mini">${esc(r.bairros || "")}</div>
+    <div style="max-height:260px;overflow:auto;margin:6px 0">${l.map((p, k) => `<div class="linha" style="justify-content:space-between;gap:6px;border-top:1px solid #eee;padding:4px 0">
+      <span style="font-size:13px"><b>${k + 1}.</b> ${esc(p.nome || "")} <span class="mini">· ${p.pedido}${p.bairro ? " · " + esc(p.bairro) : ""}${p.lat == null ? " · sem local" : ""}</span></span>
+      <button class="bt sec" style="padding:2px 6px;font-size:12px;white-space:nowrap${p.prioridade ? ";background:#ffb300;color:#000" : ""}" data-rprio="${p.pedido}">${p.prioridade ? "⭐ Tirar" : "☆ Prioridade"}</button></div>`).join("")}</div>
+    <div class="mini">⭐ prioridade vai primeiro, mas o motoboy termina o bairro antes de ir para outro.</div>
+    <div class="linha"><button class="bt sec" id="vrFecha">✕ Fechar</button></div>`;
+  d.querySelectorAll("[data-rprio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.rprio)));
+  d.querySelector("#vrFecha").onclick = () => { VER_ROTA = null; d.classList.add("oculto"); primeiraVista = true; desenhaLoja(); };
+  if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }); primeiraVista = false; }
+}

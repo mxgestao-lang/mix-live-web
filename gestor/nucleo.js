@@ -418,7 +418,20 @@
     return Math.round(s * 1.35 / 100) / 10; // ruas não são linha reta: +35%
   }
   // Pedido com prioridade (cliente pediu urgência) vai na frente; o resto mantém a ordem que já tinha.
-  function prioridadeNaFrente(l) { return l.filter(p => p.prioridade).concat(l.filter(p => !p.prioridade)); }
+  // Regra do Wellington (07/12): chegou num bairro, faz TODAS as entregas dele antes de ir para outro, mesmo com
+  // prioridade. Bairro = o do endereço; sem bairro, conta como o mesmo lugar quem está a até 500 m.
+  function agrupaBairro(l) {
+    const chave = p => { const b = sem(p.bairro || ""); return b && !/^(DIVERSOS|SEM BAIRRO|CAMPINA GRANDE)$/.test(b) ? b : null; };
+    const usados = new Set(), out = [];
+    l.forEach(p => {
+      if (usados.has(p)) return;
+      usados.add(p); out.push(p);
+      const k = chave(p);
+      l.forEach(q => { if (!usados.has(q) && ((k && chave(q) === k) || (p.lat != null && q.lat != null && distM(p, q) <= 500))) { usados.add(q); out.push(q); } });
+    });
+    return out;
+  }
+  function prioridadeNaFrente(l) { return agrupaBairro(l.filter(p => p.prioridade).concat(l.filter(p => !p.prioridade))); }
   function montarRotasInteligentes(lista, o = {}) {
     const base = o.base || VAGAS_ROTA, max = o.max || 12, raio = o.raio || 3500, colado = o.colado || 1200, maxPed = o.maxPedidos || Infinity;
     const fila = lista.filter(p => p.lat != null), semLocal = lista.filter(p => p.lat == null), rotas = [];
@@ -503,7 +516,7 @@
     l.forEach(e => { const u = g[g.length - 1]; if (u && new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000) u.push(e); else g.push([e]); });
     return g;
   }
-  const api = { celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
