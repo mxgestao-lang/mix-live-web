@@ -394,7 +394,7 @@
   }
 
   const brl = v => "R$ " + Number(v || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  function linkMaps(origem, paradas) {
+  function linkMaps(origem, paradas, modo) {
     const pts = paradas.filter(p => p.lat != null).slice(0, 10);
     if (!pts.length) return null;
     // Local só achado pelo nome da rua (geocode) pode ficar a mais de 1 km em avenida longa ou rua de nome parecido:
@@ -402,7 +402,7 @@
     const confirmado = p => p.fonteLocal && p.fonteLocal !== "geocode";
     const ll = p => { if (!confirmado(p)) { const t = textoBusca(p); if (t) return t; } return p.lat.toFixed(6) + "," + p.lng.toFixed(6); };
     const dest = pts[pts.length - 1], meio = pts.slice(0, -1);
-    let u = "https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=" + (/^-?\d/.test(ll(dest)) ? ll(dest) : encodeURIComponent(ll(dest)));
+    let u = "https://www.google.com/maps/dir/?api=1&travelmode=" + (modo || "two-wheeler") + "&destination=" + (/^-?\d/.test(ll(dest)) ? ll(dest) : encodeURIComponent(ll(dest)));
     if (origem) u += "&origin=" + origem.lat.toFixed(6) + "," + origem.lng.toFixed(6);
     if (meio.length) u += "&waypoints=" + encodeURIComponent(meio.map(ll).join("|"));
     return u;

@@ -357,9 +357,9 @@ function ligaBotoesCards() {
   on("desce", i => mover(i, +1));
 }
 function irPara(i) {
-  if (i.lat != null) return abreExterno(N.linkMaps(POS, [i]));
+  if (i.lat != null) return abreExterno(N.linkMaps(POS, [i], modoMaps()));
   const q = [i.endereco, i.bairro, i.municipio || "Campina Grande", "PB"].filter(Boolean).join(", ");
-  abreExterno("https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=" + encodeURIComponent(q));
+  abreExterno("https://www.google.com/maps/dir/?api=1&travelmode=" + modoMaps() + "&destination=" + encodeURIComponent(q));
 }
 async function mover(i, d) {
   const rota = MINHAS.filter(x => x.status === "rota");
@@ -405,7 +405,7 @@ async function rotaOSRM(origem, rota) {
 }
 $("btNavegar").onclick = () => {
   const rota = MINHAS.filter(x => x.status === "rota");
-  const u = N.linkMaps(POS, rota);
+  const u = N.linkMaps(POS, rota, modoMaps());
   if (!u) return toast("Nenhuma entrega com local no mapa. Use o botão Ir de cada uma.");
   if (rota.filter(x => x.lat != null).length > 10) toast("O Maps aceita 10 paradas: abri as 10 primeiras.");
   abreExterno(u);
@@ -938,10 +938,13 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
 });
 /* ----- placa da moto (uma vez por celular) e abastecimento ----- */
 function normPlaca(t) { return String(t || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+// Van (JOSENILDO) abre o Maps em modo carro; motoboys em modo moto (cadastro entregas.motoboy.veiculo).
+function modoMaps() { return localStorage.getItem("ent_veiculo") === "van" ? "driving" : "two-wheeler"; }
 async function confirmaPlaca() {
-  if (localStorage.getItem("ent_placa")) return;
+  if (localStorage.getItem("ent_placa") && localStorage.getItem("ent_veiculo")) return;
   try {
-    const r = await sql("select placa from entregas.motoboy where nome = $1", [EU]);
+    const r = await sql("select placa, veiculo from entregas.motoboy where nome = $1", [EU]);
+    if (r[0]) localStorage.setItem("ent_veiculo", r[0].veiculo || "moto");
     if (r[0] && r[0].placa) return localStorage.setItem("ent_placa", r[0].placa);
   } catch (e) { return; }
   pedePlaca(false);
@@ -1014,7 +1017,7 @@ async function atualizaLoja() {
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($1::date + 1)::timestamp at time zone 'America/Fortaleza')`;
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
-      sql("select nome, cor, teste, placa from entregas.motoboy where ativo order by teste, nome"),
+      sql("select nome, cor, teste, placa, veiculo from entregas.motoboy where ativo order by teste, nome"),
       sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
@@ -1199,7 +1202,7 @@ function desenhaLoja() {
   // cartões por motoboy
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
-    return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}</span>
+    return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}${m.veiculo === "van" ? ' <span class="mini">🚐 van</span>' : ""}</span>
       <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
       ${PAUSAS[m.nome] ? `<div class="linha" style="color:#e65100;font-weight:700">🍽️ Em almoço desde ${hora(PAUSAS[m.nome])}</div>` : ""}<div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
@@ -1995,7 +1998,7 @@ async function detalhePedido(x) {
 async function entreguePorFora(n, forma, total) {
   janela(`<h2>🚐 Pedido ${n} entregue por fora do app</h2>
     <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Se não for PIX, entra na prestação de quem entregou.</p>
-    <label>Quem entregou<br><input id="vfNome" value="${esc(localStorage.getItem("ent_vf_nome") || "VAN")}" style="width:100%;padding:8px;font-size:15px"></label>
+    <label>Quem entregou<br><input id="vfNome" value="${esc(localStorage.getItem("ent_vf_nome") || "JOSENILDO")}" style="width:100%;padding:8px;font-size:15px"></label>
     <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="vfOk">Confirmar entregue</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#vfOk").onclick = async () => {
