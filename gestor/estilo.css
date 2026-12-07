@@ -117,3 +117,13 @@ body { padding-top: env(safe-area-inset-top); }
 .modo-mapa { background:#fff; border-radius:10px; box-shadow:0 2px 8px #0005; display:flex; overflow:hidden; }
 .modo-mapa button { border:0; background:#fff; padding:8px 12px; font-size:14px; font-weight:600; cursor:pointer; color:#37474f; }
 .modo-mapa button.ativo { background:var(--marca); color:#fff; }
+
+.pc-aberto { border-color:#e67e00 !important; background:#fff6e8 !important; } .pc-aberto b { color:#b35f00; }
+.pc-ok { border-color:#0E7C3A !important; background:#e6f4ec !important; } .pc-ok b { color:#0E7C3A; }
+#pcPrest { cursor:pointer; }
+.card.prest { border-left:6px solid #e67e00; } .card.prest.ok { border-left-color:#0E7C3A; background:#f3fbf6; }
+.card.prest .pt { font-size:20px; font-weight:800; color:#b35f00; } .card.prest.ok .pt { color:#0E7C3A; }
+.card.prest .pl { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:4px 0; border-top:1px solid #eee; }
+.selo { margin-top:6px; padding:6px 10px; border-radius:8px; font-weight:700; font-size:14px; }
+.selo.aberto { background:#fff6e8; color:#b35f00; } .selo.ok { background:#e6f4ec; color:#0E7C3A; }
+#pcPrest b { white-space:nowrap; font-size:clamp(16px,5vw,24px); }

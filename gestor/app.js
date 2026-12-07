@@ -178,7 +178,7 @@ async function atualizaMinhas() {
         e.bipado_em, e.finalizado_em, e.pag_previsto, e.valor_pedido, e.lat as e_lat, e.lng as e_lng, e.troco_levado, e.acerto_em, e.acerto_valor, e.endereco_entrega, e.bairro_entrega, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = e.pedido order by ev.em desc limit 1) as prio, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra,
         p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
       from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
-      where e.motoboy = $1 and e.status <> 'cancelada' and (e.status in ('rota','nao_entregue') and e.bipado_em > now() - interval '3 days' or e.bipado_em >= ${HOJE_SQL} or e.finalizado_em >= ${HOJE_SQL})
+      where e.motoboy = $1 and e.status <> 'cancelada' and (e.status in ('rota','nao_entregue') and e.bipado_em > now() - interval '3 days' or e.bipado_em >= ${HOJE_SQL} or e.finalizado_em >= ${HOJE_SQL} or e.status = 'entregue' and e.acerto_em is null and coalesce(e.forma_pag, e.pag_previsto) in ('dinheiro','cartao','boleto') and e.finalizado_em > now() - interval '7 days')
       order by e.ordem nulls last, e.bipado_em`, [EU]);
     MINHAS = rows.map(montaItem);
     localStorage.setItem("ent_cache", JSON.stringify(MINHAS));
@@ -244,7 +244,11 @@ function desenhaMotoboy() {
   const a = N.acerto(MINHAS.filter(i => i.status !== "rota" || true));
   $("pcEntregues").textContent = feitas.length;
   $("pcRota").textContent = rota.filter(i => i.status === "rota").length;
-  $("pcCaixa").textContent = N.brl(a.caixa);
+  const pr = N.resumoPrestacao(MINHAS);
+  $("pcCaixa").textContent = pr.totalFalta ? N.brl(pr.totalFalta) : "✓ R$ 0";
+  $("pcCaixaRot").textContent = pr.totalFalta ? "em aberto" : pr.totalPrestar ? "tudo acertado" : "nada a prestar";
+  $("pcCaixa").parentNode.className = pr.totalFalta ? "pc-aberto" : pr.totalPrestar ? "pc-ok" : "";
+  avisaAcertos();
   const viagens = N.dividirViagens(rota);
   let n = 0;
   $("listaRota").innerHTML = rota.length ? viagens.map((v, k) => (viagens.length > 1 ? `<div class="viagem">Viagem ${k + 1} de ${viagens.length}${k ? " · volte à loja para carregar" : ""}</div>` : "") +
@@ -255,11 +259,39 @@ function desenhaMotoboy() {
   ligaBotoesCards();
   if (mapaMb && !$("abaMapa").classList.contains("oculto")) desenhaMapaMb();
 }
+// Quando a loja confirma o recebimento, o motoboy vê na hora (e recebe aviso).
+function avisaAcertos() {
+  const k = "ent_acertos_" + EU, antes = JSON.parse(localStorage.getItem(k) || "null"), agora = {};
+  MINHAS.forEach(i => { if (i.acerto_em && N.precisaPrestar(i)) agora[i.pedido] = Number(i.acerto_valor || 0); });
+  localStorage.setItem(k, JSON.stringify(agora));
+  if (!antes) return;
+  const novos = Object.keys(agora).filter(p => antes[p] !== agora[p]);
+  if (!novos.length) return;
+  const tot = novos.reduce((s, p) => s + agora[p], 0), r = N.resumoPrestacao(MINHAS);
+  const txt = `Loja confirmou ${novos.length === 1 ? "o pedido " + novos[0] : novos.length + " pedidos"}: ${N.brl(tot)}. ${r.totalFalta ? "Ainda em aberto: " + N.brl(r.totalFalta) : "Você não deve mais nada."}`;
+  toast("✅ " + txt);
+  const LN = plugin("LocalNotifications");
+  if (LN) LN.schedule({ notifications: [{ id: Date.now() % 2000000000, title: "Prestação de contas", body: txt }] }).catch(() => {});
+}
+function cardPrestacao() {
+  const r = N.resumoPrestacao(MINHAS);
+  if (!r.totalPrestar) return "";
+  const ok = MINHAS.filter(i => i.acerto_em && N.precisaPrestar(i) && !r.falta.includes(i));
+  const ult = ok.map(i => i.acerto_em).sort().pop();
+  const linha = (i, txt) => `<div class="pl"><span>Ped. ${i.pedido} · ${esc(N.PAG_ROTULO[N.formaDe ? N.formaDe(i) : i.forma_pag] || i.forma_pag || "")}</span><b>${txt}</b></div>`;
+  return `<div class="card prest ${r.totalFalta ? "aberto" : "ok"}">
+    <div class="pt">${r.totalFalta ? `⏳ Em aberto: ${N.brl(r.totalFalta)}` : "✅ Tudo acertado com a loja"}</div>
+    <div class="mini">${r.totalFalta ? `${r.falta.length} pedido${r.falta.length === 1 ? "" : "s"} ainda para prestar na loja.` : `Você não deve nada. Último acerto às ${hora(ult)}.`}</div>
+    ${r.falta.map(i => { const v = N.valorPrestar(i), pago = i.acerto_em ? Number(i.acerto_valor || 0) : 0;
+      return linha(i, pago ? `falta ${N.brl(v - pago)} (pagou ${N.brl(pago)})` : N.brl(v)); }).join("")}
+    ${ok.length ? `<div class="mini" style="margin-top:6px">Já acertado na loja: <b>${N.brl(r.totalRecebido)}</b></div>` + ok.map(i => linha(i, "✅ " + N.brl(i.acerto_valor) + " · " + hora(i.acerto_em))).join("") : ""}
+  </div>`;
+}
 function resumoFeitas(a) {
   const r = N.resumoPrestacao(MINHAS);
-  return `<div class="card"><b>Acerto de hoje</b><div class="mini">Dinheiro recebido ${N.brl(a.dinheiro)} − troco ${N.brl(a.troco)}${a.trocoLevado ? " + troco que levou " + N.brl(a.trocoLevado) : ""} = <b>${N.brl(a.caixa)}</b> para o caixa<br>
+  return cardPrestacao() + `<div class="card"><b>Resumo do dia</b><div class="mini">Dinheiro recebido ${N.brl(a.dinheiro)} − troco ${N.brl(a.troco)}${a.trocoLevado ? " + troco que levou " + N.brl(a.trocoLevado) : ""} = <b>${N.brl(a.caixa)}</b> para o caixa<br>
     Cartão ${N.brl(a.cartao)} · PIX ${N.brl(a.pix)} · Boletos entregues ${a.boletos}</div>
-    <div class="mini" style="margin-top:6px">Prestação de contas: já prestado <b>${N.brl(r.totalRecebido)}</b> · falta prestar <b>${N.brl(r.totalFalta)}</b> (${r.falta.length} pedido${r.falta.length === 1 ? "" : "s"})</div></div>`;
+    </div>`;
 }
 function rotuloPag(i) {
   const p = i.pag || "x";
@@ -290,7 +322,10 @@ function cardEntrega(i, n, naRota) {
     ${N.vagasPedido(i.volume) > 1 ? `<div class="st rota">📦 Pedido grande (~${Math.round(i.volume)} pacotes): ocupa ${N.vagasPedido(i.volume)} de ${N.VAGAS_ROTA} vagas da moto</div>` : ""}
     ${i.retirada ? `<div class="st nao_entregue">⚠️ A observação fala em RETIRADA: confirme com a loja se é entrega.</div>` : ""}
     ${i.troco && i.status !== "entregue" ? `<div class="st rota">💵 ${esc(i.troco)}${Number(i.troco_levado) ? ` · leve ${N.brl(i.troco_levado)} de troco da loja · na volta, prestar ${N.brl(i.total + Number(i.troco_levado))}` : ""}</div>` : ""}
-    ${i.status === "entregue" && N.precisaPrestar(i) ? `<div class="mini">${i.acerto_em ? "✅ Prestado na loja " + hora(i.acerto_em) : "⏳ Prestar contas na loja: " + N.brl(N.valorPrestar(i))}</div>` : ""}
+    ${i.status === "entregue" && N.precisaPrestar(i) ? (() => { const v = N.valorPrestar(i), pago = i.acerto_em ? Number(i.acerto_valor != null ? i.acerto_valor : v) : 0;
+      return !i.acerto_em ? `<div class="selo aberto">⏳ Em aberto: prestar ${N.brl(v)} na loja</div>`
+        : v - pago > 0.009 ? `<div class="selo aberto">⚠️ Loja recebeu ${N.brl(pago)} · falta ${N.brl(v - pago)}</div>`
+        : `<div class="selo ok">✅ Acertado na loja ${hora(i.acerto_em)} · ${N.brl(pago)} · nada a dever</div>`; })() : ""}
     ${i.status === "entregue" ? "" : rotuloPag(i)} ${st} ${feito}
     ${i.obs ? `<details><summary class="mini">Observação do pedido</summary><div class="obs">${esc(i.obs)}</div></details>` : ""}
     ${naRota ? `<div class="botoes">
@@ -1640,3 +1675,4 @@ async function rotasAutomaticas() {
   } catch (e) { log("rotas auto", e.message); } finally { autoRodando = false; }
 }
 $("btDiaMapa").onclick = () => { FOCO_MB = null; mudaModoMapa(true); document.getElementById("mapaLoja").scrollIntoView({ behavior: "smooth" }); };
+$("pcPrest").onclick = () => { const b = document.querySelector('[data-aba="feitas"]'); if (b) b.click(); };
