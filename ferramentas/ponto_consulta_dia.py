@@ -2,7 +2,7 @@
 # Usa só login, GET e Calcular (não altera nada). Grava um resumo por número de folha em rh.ponto_carga.
 import json, os, re, sys, urllib.request, urllib.parse, urllib.error, datetime as dt
 import psycopg
-cfg = json.loads(os.environ["PONTO_CFG"]); DIA = os.environ.get("DIA", "2026-12-08")
+cfg = json.loads(os.environ["PONTO_CFG"]); DIAS = os.environ.get("DIA", "2026-12-08").split(","); FOLHAS = [x for x in os.environ.get("FOLHAS", "").split(",") if x]
 AUT = "https://autenticador.secullum.com.br"
 API = "https://pontowebintegracaoexterna.secullum.com.br/IntegracaoExterna/"
 def req(url, metodo="GET", corpo=None, cab=None, form=False):
@@ -26,7 +26,7 @@ bancos = req(AUT + "/ContasSecullumExterno/ListarBancos/", cab={"Authorization":
 banco = ([b for b in bancos if str(achar(b, "clienteId")) == "3"] or bancos)[0]
 H = {"Authorization": "Bearer " + tok, "secullumidbancoselecionado": str(achar(banco, "id"))}
 # rotas GET de feriado (se existirem)
-for rota in ("Feriados", "Feriado", "Horarios"):
+for rota in ():
     try:
         r = req(API + rota, cab=H)
         if rota.startswith("Feriado"):
@@ -37,12 +37,13 @@ func = req(API + "Funcionarios", cab=H) or []
 cols_log = False
 for f in func:
     if achar(f, "Demissao"): continue
+    if FOLHAS and str(achar(f, "NumeroFolha")) not in FOLHAS: continue
     folha = achar(f, "NumeroFolha"); cpf = achar(f, "Cpf"); pis = achar(f, "NumeroPis")
     try:
-        r = req(API + "Calcular", "POST", {"FuncionarioCpf": cpf or "", "FuncionarioPis": pis or "", "DataInicial": DIA, "DataFinal": DIA}, cab=H)
+        r = req(API + "Calcular", "POST", {"FuncionarioCpf": cpf or "", "FuncionarioPis": pis or "", "DataInicial": min(DIAS), "DataFinal": max(DIAS)}, cab=H)
         cols = r.get("Colunas") or []
         if not cols_log: log("consulta colunas", True, json.dumps(cols, ensure_ascii=False)); cols_log = True
         for ln in r.get("Linhas") or []:
             vals = {k: v for k, v in zip(cols, ln.get("Value") or []) if v not in (None, "", "00:00")}
-            log("consulta " + DIA, True, "folha %s %s" % (folha, json.dumps(vals, ensure_ascii=False)))
-    except Exception as e: log("consulta " + DIA, False, "folha %s %s" % (folha, str(e)[:200]))
+            log("consulta", True, "folha %s %s" % (folha, json.dumps(vals, ensure_ascii=False)))
+    except Exception as e: log("consulta", False, "folha %s %s" % (folha, str(e)[:200]))

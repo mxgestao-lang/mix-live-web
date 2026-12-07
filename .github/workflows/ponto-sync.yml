@@ -27,7 +27,8 @@ jobs:
         env:
           PONTO_CFG: ${{ secrets.PONTO_CFG }}
           FORCAR_CALCULO: ${{ inputs.forcar_calculo }}
-          DIA: "2026-12-08"
+          DIA: "2026-12-07,2026-12-25"
+          FOLHAS: "3"
         run: |
           if [ -z "$PONTO_CFG" ]; then echo "sem PONTO_CFG ainda"; exit 0; fi
           pip install -q "psycopg[binary]" >/dev/null 2>&1
