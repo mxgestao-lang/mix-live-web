@@ -1040,6 +1040,8 @@ async function atualizaLoja() {
     setTimeout(aprendeSaidas, 3000);
     LOJA.rotas = await sql(`select id, numero, pedidos, km, bairros, status, motoboy, pega_em, criada_em from entregas.rota where status <> 'cancelada'
       and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
+    LOJA.avisos = await sql(`select pedido, fone, token, motoboy from entregas.aviso_cliente where enviado_em is null and erro is null and fone is not null
+      and criado_em > now() - interval '3 hours' order by criado_em`).catch(() => LOJA.avisos || []);
     MOTOBOYS = mbs;
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
     // retiradas não entram em Aguardando rota (só se o motoboy bipar)
@@ -1236,6 +1238,7 @@ function desenhaLoja() {
   $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
   $("lojaLista").innerHTML = tabEnts(entregues, "Nenhuma entrega feita neste dia.");
   $("qtRua").textContent = "(" + naRua.length + ")"; $("bdRua").textContent = naRua.length || "";
+  desenhaAvisos();
   document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
   document.querySelectorAll("[data-prio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.prio)));
   document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
@@ -2042,6 +2045,39 @@ async function entreguePorFora(n, forma, total) {
         localStorage.setItem("ent_vf_nome", nome); fechaJanela(); toast("✔ Pedido " + n + " entregue por " + nome); atualizaLoja();
       } catch (e) { toast("Erro: " + e.message); }
     };
+  });
+}
+// Aviso grátis ao cliente (Wellington 07/12: "não quero gastar nada"): quando o motoboy bipa, o banco põe o pedido na fila
+// (entregas.aviso_cliente, com o celular do FONE:). A expedição toca em Enviar: abre o WhatsApp (Web) da loja com a mensagem e o link prontos.
+let AVISOS_VISTOS = null;
+function textoAviso(a) {
+  const e = (LOJA.ents || []).find(x => x.pedido === Number(a.pedido)) || {};
+  const nome = e.generico ? (e.nome && e.nome !== "Consumidor final" ? e.nome : "") : (e.contato || "");
+  const pri = String(nome || "").trim().split(/\s+/)[0] || "", mb = String(a.motoboy || "").split(" ")[0];
+  return `Olá${pri ? ", " + pri.charAt(0) + pri.slice(1).toLowerCase() : ""}! Aqui é da MIX Embalagens. Seu pedido ${a.pedido} saiu para entrega${mb ? " com o motoboy " + mb.charAt(0) + mb.slice(1).toLowerCase() : ""}. Acompanhe em tempo real: ${RASTREIO_URL}${a.token}`;
+}
+function desenhaAvisos() {
+  const l = LOJA.avisos || [], box = $("lojaAvisaCli"); if (!box) return;
+  const novos = l.filter(a => AVISOS_VISTOS && !AVISOS_VISTOS.has(Number(a.pedido)));
+  if (novos.length) { toast(`📲 ${novos.length} cliente(s) para avisar que o pedido saiu (aba Em rota)`, 6000); bip(); }
+  AVISOS_VISTOS = new Set(l.map(a => Number(a.pedido)));
+  const nr = (LOJA.ents || []).filter(e => e.status !== "entregue").length;
+  $("bdRua").textContent = (nr || "") + (l.length ? " · 📲" + l.length : "");
+  box.innerHTML = l.length ? `<div class="mbcard" style="border:2px solid #ED2788"><div class="tit"><b>📲 Avisar clientes que o pedido saiu (${l.length})</b>
+    <span class="mini">abre o WhatsApp da loja com a mensagem pronta: é só enviar</span></div>
+    <table class="tab">${l.map(a => { const e = (LOJA.ents || []).find(x => x.pedido === Number(a.pedido)) || {};
+      return `<tr><td>${a.pedido}</td><td>${esc(e.nome || "")}<div class="mini">${esc(String(a.fone).replace(/^55(\d\d)(\d{5})(\d{4})$/, "($1) $2-$3"))} · ${esc(a.motoboy || "")}</div></td>
+      <td style="white-space:nowrap"><button class="bt pri" style="padding:4px 10px;font-size:13px" data-aviso="${a.pedido}">📲 Enviar</button>
+      <button class="bt sec" style="padding:4px 8px;font-size:12px" data-avpula="${a.pedido}" title="Não avisar este">✕</button></td></tr>`; }).join("")}</table></div>` : "";
+  box.querySelectorAll("[data-aviso]").forEach(b => b.onclick = async () => {
+    const a = l.find(x => String(x.pedido) === b.dataset.aviso); if (!a) return;
+    window.open("https://wa.me/" + a.fone + "?text=" + encodeURIComponent(textoAviso(a)), "whats_mix");
+    await sql("update entregas.aviso_cliente set enviado_em = now(), msg_id = 'whatsapp-loja' where pedido = $1", [a.pedido]).catch(() => {});
+    LOJA.avisos = l.filter(x => x !== a); desenhaAvisos();
+  });
+  box.querySelectorAll("[data-avpula]").forEach(b => b.onclick = async () => {
+    await sql("update entregas.aviso_cliente set erro = 'loja não quis avisar' where pedido = $1", [Number(b.dataset.avpula)]).catch(() => {});
+    LOJA.avisos = l.filter(x => String(x.pedido) !== b.dataset.avpula); desenhaAvisos();
   });
 }
 // Link de rastreio (Wellington 07/12): a vendedora passa ao cliente e ele acompanha a entrega em tempo real.
