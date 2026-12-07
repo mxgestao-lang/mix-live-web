@@ -887,6 +887,10 @@ function mapaSatelite(m) {
 }
 function novoMapa(id, satelite) {
   const m = L.map(id, { zoomControl: true, maxZoom: 19 }).setView([N.LOJA.lat, N.LOJA.lng], 13);
+  // Loja MIX no mapa: logomarca 3D flutuando sobre o endereço
+  L.marker([N.LOJA.lat, N.LOJA.lng], { zIndexOffset: 2000, interactive: true, keyboard: false, icon: L.divIcon({ className: "mix-loja", iconSize: [140, 70], iconAnchor: [70, 66],
+    html: '<div class="mix-flutua"><img src="mix-logo-3d.png" alt="MIX"></div><div class="mix-sombra"></div><div class="mix-ponto"></div>' }) })
+    .addTo(m).bindPopup("<b>MIX Embalagens e Descartáveis</b><br>Av. Mal. Floriano Peixoto, 2900 · Dinamérica");
   if (satelite) { mapaSatelite(m); return m; }
   mapaLocal().then(p => {
     if (p && window.protomapsL) protomapsL.leafletLayer({ url: p, flavor: "light", lang: "pt", maxDataZoom: 15, attribution: "© OpenStreetMap" }).addTo(m);
@@ -992,7 +996,7 @@ function abastecimento() {
 }
 
 /* =============== LOJA =============== */
-let FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
+let COMPARA = null, compCtl = null, FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
@@ -1028,6 +1032,7 @@ async function atualizaLoja() {
     PAUSAS = {};
     (await sql(`select distinct on (motoboy) motoboy, tipo, em from entregas.evento where tipo in ('pausa_inicio','pausa_fim') and em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]).catch(() => []))
       .forEach(r => { if (r.tipo === "pausa_inicio") PAUSAS[r.motoboy] = r.em; });
+    await limpaRotas();
     LOJA.rotas = await sql(`select id, numero, pedidos, km, bairros, status, motoboy, pega_em, criada_em from entregas.rota where status <> 'cancelada'
       and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
     MOTOBOYS = mbs;
@@ -1231,6 +1236,8 @@ function desenhaLoja() {
   document.querySelectorAll("[data-focomb]").forEach(c => c.onclick = ev => { if (ev.target.closest("button")) return; focaMotoboy(c.dataset.focomb); });
   document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.vermb));
   desenhaModoMapa();
+  if (COMPARA) return desenhaCompara();
+  if (compCtl) compCtl.getContainer().classList.add("oculto");
   if (FOCO_MB) return desenhaFoco();
   if (focoCtl) focoCtl.getContainer().classList.add("oculto");
   // mapa: "Rota atual" mostra só o que está na rua agora; "Dia todo" mostra tudo do dia
@@ -1315,8 +1322,9 @@ function desenhaFoco() {
     <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
     ${faltam[0] ? `<div class="mini">Próxima: ${esc(faltam[0].nome)}</div>` : ""}${sem ? `<div class="mini">${sem} pedido(s) sem local no mapa</div>` : ""}
     <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · - - - rota que falta</div>
-    <button class="bt sec" id="focoTodos">Ver todos os motoboys</button>`;
+    <div class="linha"><button class="bt sec" id="focoTodos">Ver todos os motoboys</button><button class="bt sec" id="focoSeguiu">🧭 Seguiu a rota?</button></div>`;
   d.querySelector("#focoTodos").onclick = () => focaMotoboy(nome);
+  d.querySelector("#focoSeguiu").onclick = () => abrirSeguiu(nome);
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [50, 50], maxZoom: 16 }); primeiraVista = false; }
 }
 // Prioridade (pedido do Alessandro, 07/12): o cliente pediu urgência. O pedido sai na próxima rota automática na hora
@@ -1417,6 +1425,7 @@ function desenhaRotas() {
 // App do motoboy: escolher uma das rotas prontas.
 async function pegarRotaApp() {
   let rs;
+  await limpaRotas();
   try { rs = await sql("select id, numero, pedidos, km, bairros from entregas.rota where status = 'aberta' order by dia, numero"); } catch (e) { return toast("Sem internet agora."); }
   if (!rs.length) return toast("Nenhuma rota pronta agora. A loja monta no painel.", 4000);
   janela(`<h2>🧭 Rotas prontas</h2>${rs.map(r => { const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
@@ -1676,3 +1685,98 @@ async function rotasAutomaticas() {
 }
 $("btDiaMapa").onclick = () => { FOCO_MB = null; mudaModoMapa(true); document.getElementById("mapaLoja").scrollIntoView({ behavior: "smooth" }); };
 $("pcPrest").onclick = () => { const b = document.querySelector('[data-aba="feitas"]'); if (b) b.click(); };
+
+// Rota pronta que ficou "aguardando" mas os pedidos já foram bipados direto pelo motoboy:
+// sai da lista (vira "pega" com quem bipou) ou perde os pedidos que já estão na rua.
+async function limpaRotas() {
+  const ativa = "exists (select 1 from entregas.entrega e where e.pedido = (v->>'pedido')::int and e.status <> 'cancelada')";
+  try {
+    await sql(`update entregas.rota r set status = 'pega', pega_em = coalesce(r.pega_em, now()),
+        motoboy = (select string_agg(distinct e.motoboy, ', ') from jsonb_array_elements(r.pedidos) v join entregas.entrega e on e.pedido = (v->>'pedido')::int and e.status <> 'cancelada')
+      where r.status = 'aberta' and jsonb_array_length(r.pedidos) > 0 and not exists (select 1 from jsonb_array_elements(r.pedidos) v where not ${ativa})`);
+    await sql(`update entregas.rota r set pedidos = (select jsonb_agg(v) from jsonb_array_elements(r.pedidos) v where not ${ativa})
+      where r.status = 'aberta' and exists (select 1 from jsonb_array_elements(r.pedidos) v where ${ativa})`);
+  } catch (e) { log("limpaRotas", e.message); }
+}
+
+// ---- Seguiu a rota? (pedido do Wellington 07/12) ----
+// Verde = rota que o sistema planejou (pelas ruas), azul = caminho que o GPS do motoboy fez, vermelho = desvios.
+const RUAS_CACHE = {};
+async function linhaPelasRuas(pontos) {
+  const k = pontos.map(p => p.lat.toFixed(5) + "," + p.lng.toFixed(5)).join(";");
+  if (RUAS_CACHE[k]) return RUAS_CACHE[k];
+  let r = null;
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
+    const j = await (await fetch("https://router.project-osrm.org/route/v1/driving/" + pontos.map(p => p.lng.toFixed(6) + "," + p.lat.toFixed(6)).join(";") + "?overview=full&geometries=geojson", { signal: ctl.signal })).json();
+    clearTimeout(to);
+    if (j.routes && j.routes[0]) r = { linha: j.routes[0].geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })), km: j.routes[0].distance / 1000, ruas: true };
+  } catch (e) { log("osrm", e.message); }
+  if (!r) { let km = 0; for (let i = 1; i < pontos.length; i++) km += N.distM(pontos[i - 1], pontos[i]) / 1000; r = { linha: pontos, km: km * 1.3, ruas: false }; }
+  return RUAS_CACHE[k] = r;
+}
+function localEnt(e) { return e.lat != null ? { lat: Number(e.lat), lng: Number(e.lng) } : e.e_lat != null ? { lat: e.e_lat, lng: e.e_lng } : null; }
+async function analisaSaida(nome, g, proxima) {
+  const ped = g.map(e => e.pedido);
+  const rota = (LOJA.rotas || []).find(r => r.status === "pega" && (r.motoboy || "").includes(nome) && (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).some(x => ped.includes(x.pedido)));
+  const com = g.filter(e => localEnt(e)).map(e => Object.assign({ pedido: e.pedido, nome: e.nome }, localEnt(e)));
+  let plano;
+  if (rota) { const l = (typeof rota.pedidos === "string" ? JSON.parse(rota.pedidos) : rota.pedidos).map(x => x.pedido); plano = com.slice().sort((a, b) => (l.indexOf(a.pedido) + 1 || 99) - (l.indexOf(b.pedido) + 1 || 99)); }
+  else plano = N.ordenarRota(N.LOJA, com);
+  const acabou = g.every(e => e.status !== "rota");
+  const ini = new Date(Math.min(...g.map(e => new Date(e.bipado_em)))) - 2 * 60000;
+  const ultFim = Math.max(...g.filter(e => e.finalizado_em).map(e => +new Date(e.finalizado_em)), ini);
+  let fim = acabou ? ultFim + 45 * 60000 : Date.now(); if (proxima) fim = Math.min(fim, +new Date(proxima) - 60000);
+  const trilha = LOJA.trilha.filter(x => x.motoboy === nome && +new Date(x.em) >= ini && +new Date(x.em) <= fim).map(x => ({ lat: Number(x.lat), lng: Number(x.lng) }));
+  const pontos = [N.LOJA].concat(plano).concat(acabou ? [N.LOJA] : []);
+  const ruas = plano.length ? await linhaPelasRuas(pontos) : { linha: [N.LOJA], km: 0, ruas: false };
+  const real = g.filter(e => e.finalizado_em).sort((a, b) => new Date(a.finalizado_em) - new Date(b.finalizado_em)).map(e => e.pedido);
+  const a = N.seguiuRota(ruas.linha, trilha, plano.map(x => x.pedido), real, ruas.km || null);
+  return Object.assign(a, { nome, ini, fim, rota: rota ? rota.numero : null, plano, linha: ruas.linha, pelasRuas: ruas.ruas, trilha, real, qtd: g.length, semLocal: g.length - com.length, acabou });
+}
+const NOTA_SEGUIU = { seguiu: ["✅ Seguiu a rota", "#0E7C3A"], parcial: ["⚠️ Seguiu em parte", "#e67e00"], outra: ["❌ Fez outro caminho", "#c62828"], sem_gps: ["— sem GPS", "#5f6b76"], gps_falho: ["📡 GPS incompleto", "#5f6b76"] };
+async function abrirSeguiu(soMb) {
+  janela(`<h2>🧭 Seguiu a rota?</h2><p class="mini">Calculando as saídas do dia…</p>`);
+  const lista = [];
+  for (const m of MOTOBOYS.filter(m => !ehTeste(m) && (!soMb || m.nome === soMb))) {
+    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome));
+    for (let i = 0; i < gs.length; i++) lista.push(await analisaSaida(m.nome, gs[i], gs[i + 1] && gs[i + 1][0].bipado_em));
+  }
+  window._SEGUIU = lista;
+  const pct = v => v == null ? "—" : v + "%";
+  janela(`<h2>🧭 Seguiu a rota? <small class="mini">${esc(diaLoja().split("-").reverse().join("/"))}</small></h2>
+    <p class="mini">Compara o caminho do GPS (azul) com a rota que o sistema planejou pelas ruas (verde). <b>Aderência</b> = parte do caminho feita em cima da rota (até 200 m). <b>Cobriu</b> = parte da rota planejada por onde ele passou. <b>Ordem</b> = entregas feitas na sequência planejada. "GPS incompleto" = o celular mandou pouca posição, não dá para afirmar.</p>
+    ${lista.length ? `<div style="overflow:auto"><table class="tab"><tr><th>Motoboy</th><th>Saída</th><th>Entregas</th><th>Aderência</th><th>Cobriu</th><th>Km plano</th><th>Km feito</th><th>Ordem</th><th>Resultado</th><th></th></tr>
+    ${lista.map((a, k) => `<tr><td><span class="bolinha" style="background:${esc(corMb(a.nome))}"></span>${esc(a.nome)}</td><td>${hora(new Date(a.ini + 2 * 60000))}${a.rota ? " · Rota " + a.rota : ""}${a.acabou ? "" : " · na rua"}</td>
+      <td>${a.qtd}${a.semLocal ? ` <span class="mini">(${a.semLocal} sem local)</span>` : ""}</td><td><b>${pct(a.aderencia)}</b></td><td>${pct(a.cobertura)}</td><td>${a.kmPlan != null ? a.kmPlan.toLocaleString("pt-BR") : "—"}</td>
+      <td>${a.kmFeito.toLocaleString("pt-BR")}${a.extra != null && a.aderencia != null ? ` <span class="mini" style="color:${a.extra > 30 ? "#c62828" : "#5f6b76"}">(${a.extra > 0 ? "+" : ""}${a.extra}%)</span>` : ""}</td>
+      <td>${a.total ? a.naOrdem + " de " + a.total : "—"}</td><td style="color:${NOTA_SEGUIU[a.nota][1]};font-weight:700">${NOTA_SEGUIU[a.nota][0]}${a.desvios.length ? `<div class="mini">${a.desvios.length} desvio(s)</div>` : ""}</td>
+      <td><button class="bt sec" style="padding:3px 8px;font-size:12px" data-vercomp="${k}">Ver no mapa</button></td></tr>`).join("")}</table></div>` : `<p>Nenhuma saída com entregas neste dia.</p>`}
+    ${lista.some(a => !a.pelasRuas) ? `<p class="mini">Sem acesso ao traçado das ruas agora: a rota planejada aparece em linha reta e a aderência fica menos precisa.</p>` : ""}
+    <div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-vercomp]").forEach(b => b.onclick = () => { COMPARA = lista[Number(b.dataset.vercomp)]; fechaJanela(); primeiraVista = true; desenhaLoja(); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); });
+  });
+}
+function desenhaCompara() {
+  const a = COMPARA;
+  if (focoCtl) focoCtl.getContainer().classList.add("oculto");
+  if (!compCtl) { const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa"); L.DomEvent.disableClickPropagation(d); return d; } }); compCtl = new C({ position: "topleft" }).addTo(mapaLoja); }
+  camLoja.clearLayers();
+  const ll = p => [p.lat, p.lng], pts = a.linha.map(ll).concat(a.trilha.map(ll));
+  L.polyline(a.linha.map(ll), { color: "#00c853", weight: 7, opacity: .85 }).addTo(camLoja);
+  if (a.trilha.length > 1) L.polyline(a.trilha.map(ll), { color: "#2979ff", weight: 4, opacity: .95 }).addTo(camLoja);
+  a.desvios.forEach(d => L.polyline(d.map(ll), { color: "#ff1744", weight: 6, opacity: .95 }).addTo(camLoja));
+  a.plano.forEach((p, i) => { const k = a.real.indexOf(p.pedido);
+    L.marker(ll(p), { icon: iconeEntrega("#00a843", String(i + 1)) }).addTo(camLoja).bindPopup(`<b>${i + 1}º no plano</b> · ped. ${p.pedido}<br>${esc(p.nome || "")}<br>${k >= 0 ? "Entregue em " + (k + 1) + "º" : "Ainda não entregue"}`); });
+  const [txt, cor] = NOTA_SEGUIU[a.nota], d = compCtl.getContainer(); d.classList.remove("oculto");
+  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(corMb(a.nome))}"></span><b>${esc(a.nome)}</b> · saída ${hora(new Date(a.ini + 2 * 60000))}${a.rota ? " · Rota " + a.rota : ""}</div>
+    <div style="color:${cor};font-weight:800;font-size:16px">${txt}</div>
+    <div class="mini">Aderência <b>${a.aderencia == null ? "—" : a.aderencia + "%"}</b> · cobriu ${a.cobertura == null ? "—" : a.cobertura + "%"} · ordem ${a.total ? a.naOrdem + " de " + a.total : "—"}<br>Km plano ${a.kmPlan != null ? a.kmPlan.toLocaleString("pt-BR") : "—"} · feito ${a.kmFeito.toLocaleString("pt-BR")}${a.desvios.length ? ` · ${a.desvios.length} desvio(s)` : ""}</div>
+    <div class="mini"><span style="color:#00c853">━</span> planejada · <span style="color:#2979ff">━</span> feita · <span style="color:#ff1744">━</span> desvio</div>
+    <div class="linha"><button class="bt sec" id="compVolta">Voltar à lista</button><button class="bt sec" id="compFecha">✕ Fechar</button></div>`;
+  d.querySelector("#compFecha").onclick = () => { COMPARA = null; primeiraVista = true; desenhaLoja(); };
+  d.querySelector("#compVolta").onclick = () => { COMPARA = null; desenhaLoja(); abrirSeguiu(); };
+  if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }); primeiraVista = false; }
+}
+$("btSeguiu").onclick = () => abrirSeguiu();

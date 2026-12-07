@@ -127,3 +127,11 @@ body { padding-top: env(safe-area-inset-top); }
 .selo { margin-top:6px; padding:6px 10px; border-radius:8px; font-weight:700; font-size:14px; }
 .selo.aberto { background:#fff6e8; color:#b35f00; } .selo.ok { background:#e6f4ec; color:#0E7C3A; }
 #pcPrest b { white-space:nowrap; font-size:clamp(16px,5vw,24px); }
+
+.mix-loja { background:none; border:0; }
+.mix-loja .mix-flutua { position:absolute; left:15px; top:12px; width:110px; animation:mixFlutua 3s ease-in-out infinite; }
+.leaflet-container .mix-loja img { width:110px !important; height:auto !important; display:block; filter:drop-shadow(0 3px 2px #0009) drop-shadow(0 0 6px #fff6); }
+.mix-loja .mix-sombra { position:absolute; left:50px; top:58px; width:40px; height:9px; border-radius:50%; background:#000a; filter:blur(2px); animation:mixSombra 3s ease-in-out infinite; }
+.mix-loja .mix-ponto { position:absolute; left:65px; top:58px; width:10px; height:10px; border-radius:50%; background:#ED2788; border:2px solid #fff; box-shadow:0 0 0 3px #ED278855; }
+@keyframes mixFlutua { 0%,100% { transform:translateY(0) } 50% { transform:translateY(-9px) } }
+@keyframes mixSombra { 0%,100% { transform:scale(1); opacity:.8 } 50% { transform:scale(.7); opacity:.45 } }

@@ -397,7 +397,49 @@
       bairros: [...new Set(v.map(p => p.bairro).filter(Boolean))].slice(0, 4) }));
   }
 
-  const api = { kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // ---- Seguiu a rota? Compara o caminho feito (GPS) com a rota planejada ----
+  function distPontoSeg(p, a, b) {
+    const k = 111320 * Math.cos(p.lat * Math.PI / 180), X = q => (q.lng - p.lng) * k, Y = q => (q.lat - p.lat) * 110540;
+    const ax = X(a), ay = Y(a), bx = X(b), by = Y(b), dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+    return Math.hypot(ax + t * dx, ay + t * dy);
+  }
+  function distPontoLinha(p, linha) {
+    let m = Infinity; for (let i = 1; i < linha.length; i++) m = Math.min(m, distPontoSeg(p, linha[i - 1], linha[i]));
+    return linha.length === 1 ? distM(p, linha[0]) : m;
+  }
+  function kmTrilha(t) { // ignora saltos de GPS (> 2 km entre pontos)
+    let s = 0; for (let i = 1; i < t.length; i++) { const d = distM(t[i - 1], t[i]); if (d < 2000) s += d; } return s / 1000;
+  }
+  // plano: linha planejada [{lat,lng}], trilha: GPS [{lat,lng}], ordemPlan / ordemReal: listas de pedidos
+  function seguiuRota(plano, trilha, ordemPlan, ordemReal, kmPlan, o = {}) {
+    const tol = o.tol || 200, perto = o.perto || 250;
+    const pts = trilha.filter(p => distM(p, LOJA) > perto); // perto da loja não conta
+    const fora = pts.map(p => distPontoLinha(p, plano) > tol);
+    const ader = pts.length ? Math.round(100 * fora.filter(f => !f).length / pts.length) : null;
+    const desvios = []; let cur = null;
+    pts.forEach((p, i) => { if (fora[i]) { (cur = cur || []).push(p); } else if (cur) { desvios.push(cur); cur = null; } });
+    if (cur) desvios.push(cur);
+    const grandes = desvios.filter(d => d.length > 1 && kmTrilha(d) >= 0.3);
+    const pos = {}; ordemPlan.forEach((x, i) => pos[x] = i);
+    const reais = ordemReal.filter(x => x in pos);
+    const lis = []; reais.map(x => pos[x]).forEach(v => { let i = lis.findIndex(w => w >= v); if (i < 0) lis.push(v); else lis[i] = v; }); const naOrdem = lis.length; // maior sequência na ordem planejada
+    const kmFeito = kmTrilha(trilha), extra = kmPlan ? Math.round(100 * (kmFeito - kmPlan) / kmPlan) : null;
+    // cobertura: quanto da rota planejada o GPS passou por perto (GPS desligado ou falhando derruba)
+    const amostra = []; for (let i = 1; i < plano.length; i++) { const d = distM(plano[i - 1], plano[i]), n = Math.max(1, Math.round(d / 100));
+      for (let j = 0; j < n; j++) amostra.push({ lat: plano[i - 1].lat + (plano[i].lat - plano[i - 1].lat) * j / n, lng: plano[i - 1].lng + (plano[i].lng - plano[i - 1].lng) * j / n }); }
+    const am = amostra.filter(p => distM(p, LOJA) > perto);
+    const cob = am.length && trilha.length > 1 ? Math.round(100 * am.filter(p => distPontoLinha(p, trilha) <= tol + 50).length / am.length) : null;
+    const nota = ader == null || cob == null ? "sem_gps" : ader < 55 ? "outra" : cob < 40 ? "gps_falho" : ader >= 80 && cob >= 70 && (extra == null || extra <= 30) ? "seguiu" : "parcial";
+    return { aderencia: ader, cobertura: cob, desvios: grandes, kmFeito: Math.round(kmFeito * 10) / 10, kmPlan: kmPlan != null ? Math.round(kmPlan * 10) / 10 : null, extra, naOrdem, total: reais.length, nota };
+  }
+  // separa o dia de um motoboy em saídas (nova saída quando o bipe tem mais de 30 min de intervalo)
+  function saidas(ents, gapMin = 30) {
+    const l = ents.filter(e => e.bipado_em).slice().sort((a, b) => new Date(a.bipado_em) - new Date(b.bipado_em)), g = [];
+    l.forEach(e => { const u = g[g.length - 1]; if (u && new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000) u.push(e); else g.push([e]); });
+    return g;
+  }
+  const api = { distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
