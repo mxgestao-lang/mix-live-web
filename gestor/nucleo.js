@@ -78,7 +78,7 @@
     let nome = "", endereco = "", referencia = [], nomeSemFone = false;
     // Formato novo do Mix FV (07/12): uma informação por linha, com rótulo (END:, COMP:, REF:, PGTO:, FONE:, CLIENTE:)
     const R = NOVO_FORMATO.test(obs) ? lerRotulos(obs) : null;
-    if (R) { nome = R.cliente; endereco = R.rua; referencia = [R.comp, R.ref].concat(R.outros).filter(Boolean); }
+    if (R) { nome = R.cliente; endereco = R.rua; referencia = [R.comp, R.ref].concat(R.outros).filter(Boolean); if (!R.bairro && R.rua) R.bairro = bairroDoTexto(R.rua) || ""; }
     for (let i = 0; !R && i < linhas.length; i++) {
       const l = linhas[i], L = sem(l);
       if (i === 0 && pagamentoPrevisto(l)) continue;
@@ -420,14 +420,14 @@
   // Pedido com prioridade (cliente pediu urgência) vai na frente; o resto mantém a ordem que já tinha.
   function prioridadeNaFrente(l) { return l.filter(p => p.prioridade).concat(l.filter(p => !p.prioridade)); }
   function montarRotasInteligentes(lista, o = {}) {
-    const base = o.base || VAGAS_ROTA, max = o.max || 12, raio = o.raio || 3500, colado = o.colado || 1200;
+    const base = o.base || VAGAS_ROTA, max = o.max || 12, raio = o.raio || 3500, colado = o.colado || 1200, maxPed = o.maxPedidos || Infinity;
     const fila = lista.filter(p => p.lat != null), semLocal = lista.filter(p => p.lat == null), rotas = [];
     while (fila.length) {
       const v = [fila.shift()]; let vg = Math.min(max, vagasPedido(v[0].volume));
       for (;;) {
         let melhor = null, dm = Infinity;
         for (const p of fila) { const d = Math.min(...v.map(x => distM(x, p))); if (d < dm) { dm = d; melhor = p; } }
-        if (!melhor) break;
+        if (!melhor || v.length >= maxPed) break;
         const x = vagasPedido(melhor.volume);
         const cabe = vg + x <= base ? dm <= raio : vg + x <= max && dm <= colado;
         if (!cabe) break;
@@ -435,9 +435,28 @@
       }
       rotas.push(prioridadeNaFrente(ordenarRota(LOJA, v)));
     }
+    // Junta rotas pequenas (Wellington 07/12: não quer rota picada de 1 ou 2 pedidos): duas rotas que somadas
+    // cabem em 7 vagas e ficam a até 5 km uma da outra viram uma só.
+    const vagas = v => v.reduce((t, p) => t + vagasPedido(p.volume), 0), juntar = o.juntar || 5000;
+    for (let mudou = true; mudou;) {
+      mudou = false; let par = null, dm = Infinity;
+      for (let i = 0; i < rotas.length; i++) for (let j = i + 1; j < rotas.length; j++) {
+        if (vagas(rotas[i]) + vagas(rotas[j]) > base || rotas[i].length + rotas[j].length > maxPed) continue;
+        const d = Math.min(...rotas[i].map(a => Math.min(...rotas[j].map(b => distM(a, b)))));
+        if (d <= juntar && d < dm) { dm = d; par = [i, j]; }
+      }
+      if (par) { const [i, j] = par; rotas[i] = prioridadeNaFrente(ordenarRota(LOJA, rotas[i].concat(rotas[j]))); rotas.splice(j, 1); mudou = true; }
+    }
+    // Pedido sem local no mapa: entra numa rota do mesmo bairro que tenha vaga; senão, junta por bairro
     const porBairro = {};
-    semLocal.forEach(p => { const b = sem(p.bairro || "") || "SEM BAIRRO"; (porBairro[b] = porBairro[b] || []).push(p); });
-    Object.values(porBairro).forEach(l => dividirViagens(l, base).forEach(v => rotas.push(v)));
+    semLocal.forEach(p => {
+      const b = sem(p.bairro || ""), r = b && rotas.find(v => vagas(v) + vagasPedido(p.volume) <= base && v.length < maxPed && v.some(x => sem(x.bairro || "") === b));
+      if (r) r.push(p); else (porBairro[b || "SEM BAIRRO"] = porBairro[b || "SEM BAIRRO"] || []).push(p);
+    });
+    Object.values(porBairro).forEach(l => dividirViagens(l, base).forEach(v => {
+      const r = rotas.filter(x => vagas(x) + vagas(v) <= base && x.length + v.length <= maxPed).sort((a, c) => vagas(a) - vagas(c))[0]; // completa a rota mais vazia
+      if (r) r.push(...v); else rotas.push(v);
+    }));
     return rotas.map((v, k) => ({ numero: k + 1, pedidos: v, vagas: v.reduce((t, p) => t + vagasPedido(p.volume), 0), km: kmRota(v),
       bairros: [...new Set(v.map(p => p.bairro).filter(Boolean))].slice(0, 4) }));
   }
