@@ -1213,9 +1213,9 @@ function desenhaLoja() {
     : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
   desenhaRotas();
   // lista do dia
-  $("qtDia").textContent = "(" + ents.length + ")";
+  $("qtDia").textContent = "(" + ents.filter(e => e.status === "entregue").length + ")";
   desenhaAbasLoja();
-  $("lojaLista").innerHTML = ents.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${ents.slice().reverse().map(e => `<tr>
+  const tabEnts = (lista, vazio) => lista.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${lista.slice().reverse().map(e => `<tr>
     <td>${hora(e.bipado_em)}${e.finalizado_em ? "<div class=mini>→ " + hora(e.finalizado_em) + "</div>" : ""}</td>
     <td><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span>${esc(e.motoboy)}</td>
     <td><b>${esc(e.nome)}</b><div class="mini">Ped. ${e.pedido} · ${esc(e.endereco || e.referencia || "")}</div></td>
@@ -1224,7 +1224,11 @@ function desenhaLoja() {
       ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
       ${N.precisaPrestar(e) ? (e.acerto_em ? `<div class="mini" style="color:#0E7C3A">✅ prestado</div>` : `<button class="bt sec" style="padding:2px 6px;font-size:12px;color:#c62828" data-prest="${e.pedido}">⏳ prestar</button>`) : ""}</td>
     <td>${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
-    : `<div class="mini">Nenhuma entrega registrada neste dia.</div>`;
+    : `<div class="mini">${vazio}</div>`;
+  const naRua = ents.filter(e => e.status !== "entregue"), entregues = ents.filter(e => e.status === "entregue");
+  $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
+  $("lojaLista").innerHTML = tabEnts(entregues, "Nenhuma entrega feita neste dia.");
+  $("qtRua").textContent = "(" + naRua.length + ")"; $("bdRua").textContent = naRua.length || "";
   document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
   document.querySelectorAll("[data-prio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.prio)));
   document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
@@ -1837,7 +1841,7 @@ document.querySelectorAll("[data-aloja]").forEach(b => b.onclick = () => abaLoja
 abaLoja(localStorage.getItem("ent_aba_loja") || "mb");
 function desenhaAbasLoja() {
   const rs = (LOJA.rotas || []).filter(r => r.status === "aberta").length;
-  $("bdRotas").textContent = rs || ""; $("bdPend").textContent = LOJA.pend.length || ""; $("bdDia").textContent = LOJA.ents.length || "";
+  $("bdRotas").textContent = rs || ""; $("bdPend").textContent = LOJA.pend.length || ""; $("bdDia").textContent = LOJA.ents.filter(e => e.status === "entregue").length || "";
   let falta = 0, html = "";
   MOTOBOYS.forEach(m => {
     const r = N.resumoPrestacao(LOJA.ents.filter(e => e.motoboy === m.nome)); falta += r.falta.length;

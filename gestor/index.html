@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#1A3263">
 <title>Mix Entregas</title>
 <link rel="stylesheet" href="lib/leaflet.css">
-<link rel="stylesheet" href="estilo.css?v=13c8c4c-1796662248">
+<link rel="stylesheet" href="estilo.css?v=07d0b01-1796662606">
 </head>
 <body>
 <!-- Escolha de quem usa -->
@@ -65,9 +65,10 @@
       <form id="lojaBusca" class="busca" autocomplete="off"><input id="lojaBuscaTxt" type="search" placeholder="🔍 Pesquisar pedido (nº), cliente ou telefone"><button class="bt pri" type="submit">Pesquisar</button></form>
       <nav class="abas-loja" id="abasLoja">
         <button data-aloja="mb" class="ativa">🛵 Motoboys</button>
-        <button data-aloja="rotas">🧭 Rotas <b id="bdRotas"></b></button>
-        <button data-aloja="pend">⏳ Aguardando <b id="bdPend"></b></button>
-        <button data-aloja="dia">📋 Entregas do dia <b id="bdDia"></b></button>
+        <button data-aloja="rotas">🧭 Rotas prontas <b id="bdRotas"></b></button>
+        <button data-aloja="pend">⏳ Aguardando rota <b id="bdPend"></b></button>
+        <button data-aloja="rua">🛵 Em rota <b id="bdRua"></b></button>
+        <button data-aloja="dia">✅ Entregues <b id="bdDia"></b></button>
         <button data-aloja="prest">💰 Prestação <b id="bdPrest"></b></button>
       </nav>
       <div class="aba-loja" data-aba-loja="mb">
@@ -82,8 +83,13 @@
         <h3>Aguardando rota <small id="qtPend"></small> <button class="bt pri" id="btMontar" style="padding:6px 10px;font-size:13px;float:right">🧭 Montar rotas</button></h3>
         <div id="lojaPend"></div>
       </div>
+      <div class="aba-loja oculto" data-aba-loja="rua">
+        <h3>🛵 Em rota agora <small id="qtRua"></small></h3>
+        <div class="mini" style="margin-bottom:6px">Pedidos que estão com os motoboys (e os que voltaram com problema).</div>
+        <div id="lojaRua"></div>
+      </div>
       <div class="aba-loja oculto" data-aba-loja="dia">
-        <h3>Entregas do dia <small id="qtDia"></small> <button class="bt sec" id="btSeguiu" style="padding:4px 8px;font-size:12px;float:right;margin-left:6px">🧭 Seguiu a rota?</button> <button class="bt sec" id="btDiaMapa" style="padding:4px 8px;font-size:12px;float:right">🗺️ Ver todas no mapa</button></h3>
+        <h3>✅ Entregues no dia <small id="qtDia"></small> <button class="bt sec" id="btSeguiu" style="padding:4px 8px;font-size:12px;float:right;margin-left:6px">🧭 Seguiu a rota?</button> <button class="bt sec" id="btDiaMapa" style="padding:4px 8px;font-size:12px;float:right">🗺️ Ver todas no mapa</button></h3>
         <div id="lojaLista"></div>
       </div>
       <div class="aba-loja oculto" data-aba-loja="prest">
@@ -100,11 +106,11 @@
 <div id="toast" class="toast oculto"></div>
 
 <script src="lib/capacitor.js"></script>
-<script src="config.js?v=13c8c4c-1796662248"></script>
+<script src="config.js?v=07d0b01-1796662606"></script>
 <script src="lib/leaflet.js"></script>
   <script src="lib/pmtiles.js"></script>
   <script src="lib/protomaps-leaflet.js"></script>
-<script src="nucleo.js?v=13c8c4c-1796662248"></script>
-<script src="app.js?v=13c8c4c-1796662248"></script>
+<script src="nucleo.js?v=07d0b01-1796662606"></script>
+<script src="app.js?v=07d0b01-1796662606"></script>
 </body>
 </html>
