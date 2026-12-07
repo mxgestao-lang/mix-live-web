@@ -230,7 +230,8 @@ async function carregaLocais(itens) {
 }
 function posicionaItem(i) {
   if (i.e_lat != null) { i.lat = i.e_lat; i.lng = i.e_lng; i.fonteLocal = "entrega"; return; }
-  const ks = N.chavesLocal(i);
+  // Endereço mudado pela loja/motoboy: não usa o local antigo do cliente (cadastro/telefone), só o do endereço novo
+  const ks = i.endInformado ? N.chavesLocal(i).filter(k => k.startsWith("end:")) : N.chavesLocal(i);
   // GPS de entrega anterior vale mais que endereço achado no mapa
   let best = null;
   for (const k of ks) { const l = LOCAIS[k]; if (l && (!best || (l.fonte !== "geocode" && best.fonte === "geocode"))) best = l; }
@@ -1024,7 +1025,7 @@ async function atualizaLoja() {
         where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
           or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
         order by e.bipado_em`, [dia]),
-      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio from entregas.v_pedidos p where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
+      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, ep.endereco as end_novo, ep.bairro as bai_novo from entregas.v_pedidos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
         and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
         order by p.emissao`, [dia, INICIO_APP]),
       sql(`select distinct on (motoboy) motoboy, lat, lng, precisao, velocidade, bateria, em from entregas.posicao
@@ -1048,7 +1049,7 @@ async function atualizaLoja() {
     // pedidos que já estão numa rota pronta (ainda não pega) ficam fora de "Aguardando", mas entram no reagrupamento
     const naRotaAberta = new Set();
     (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).forEach(x => naRotaAberta.add(Number(x.pedido))));
-    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
+    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), r.end_novo ? { endereco: r.end_novo, bairro: r.bai_novo || "", endInformado: true } : {}, { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
     LOJA.pend = LOJA.pendTodos.filter(d => !naRotaAberta.has(d.pedido));
     LOJA.pos = pos; LOJA.trilha = trilha;
     avisaMudancas(dia);
@@ -1991,7 +1992,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
-      baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
+      endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
   if (x.e) {
     tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
@@ -2012,6 +2013,7 @@ async function detalhePedido(x) {
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
+      ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dEnd">📍 Mudar endereço</button>` : ""}
       ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue sem bipar / van</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
@@ -2021,7 +2023,36 @@ async function detalhePedido(x) {
     on("#dPrest", () => prestarLido(String(x.n)));
     on("#dPrio", () => marcaPrioridade(x.n));
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
+    on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
     on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
+  });
+}
+// Mudar endereço (Wellington 07/12): cliente muda no meio do trajeto, ou o pedido sai com endereço a corrigir.
+// Vale para pedido aguardando, em rota pronta ou já com o motoboy: grava em entregas.endereco_pedido (o gatilho passa para a
+// entrega quando for bipado) e, se já está com o motoboy, atualiza a entrega e manda recado para ele na hora.
+function mudarEndereco(n, i, e) {
+  janela(`<h2>📍 Mudar endereço · pedido ${n}</h2><div class="mini">${esc(i.nome || "")}</div>
+    <p class="mini">Atual: ${esc(i.endereco || "sem endereço")}${i.bairro ? " · " + esc(i.bairro) : ""}</p>
+    <label>Novo endereço (rua, número, complemento)</label><input id="meEnd" style="width:100%;font-size:16px;padding:8px" value="${esc(i.endereco || "")}">
+    <label>Bairro</label><input id="meBai" style="width:100%;font-size:16px;padding:8px" value="${esc(i.bairro || "")}">
+    <label>Referência / recado (opcional)</label><input id="meRef" style="width:100%;font-size:16px;padding:8px" placeholder="ex.: casa azul, falar com Maria">
+    ${e && e.status === "rota" ? `<p class="aviso" style="text-align:left">O pedido está com ${esc(e.motoboy)}: ele recebe um aviso no app na hora.</p>` : ""}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="meOk">Salvar endereço</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#meOk").onclick = async () => {
+      const end = c.querySelector("#meEnd").value.trim(), bai = c.querySelector("#meBai").value.trim(), ref = c.querySelector("#meRef").value.trim();
+      if (!end) return toast("Digite o endereço");
+      try {
+        await sql(`insert into entregas.endereco_pedido(pedido, endereco, bairro, referencia, por) values ($1,$2,$3,$4,'loja')
+          on conflict (pedido) do update set endereco = excluded.endereco, bairro = excluded.bairro, referencia = excluded.referencia, por = 'loja', em = now()`, [n, end, bai || null, ref || null]);
+        const ent = await sql("update entregas.entrega set endereco_entrega = $2, bairro_entrega = $3, lat = null, lng = null, atualizado_em = now() where pedido = $1 and status = 'rota' returning motoboy", [n, end, bai || null]);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'endereco_mudado',$2,$3::jsonb)", [ent[0] ? ent[0].motoboy : null, n, JSON.stringify({ de: i.endereco || "", para: end, bairro: bai, ref })]);
+        if (ent[0]) await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [ent[0].motoboy,
+          JSON.stringify({ texto: `📍 O pedido ${n} (${i.nome || ""}) MUDOU DE ENDEREÇO: ${end}${bai ? " - " + bai : ""}${ref ? ". " + ref : ""}`, de: "loja" })]);
+        fechaJanela(); toast("📍 Endereço do pedido " + n + " atualizado" + (ent[0] ? ". " + ent[0].motoboy + " foi avisado." : ""), 5000);
+        GEO_TENTADO.delete(end); atualizaLoja();
+      } catch (er) { toast("Erro: " + er.message); }
+    };
   });
 }
 // Entrega feita fora do app (van, outro entregador). Wellington 07/12: 14860 foi na van, pelo Josenildo.
@@ -2049,7 +2080,9 @@ async function entreguePorFora(n, forma, total) {
 }
 // Aviso grátis ao cliente (Wellington 07/12: "não quero gastar nada"): quando o motoboy bipa, o banco põe o pedido na fila
 // (entregas.aviso_cliente, com o celular do FONE:). A expedição toca em Enviar: abre o WhatsApp (Web) da loja com a mensagem e o link prontos.
-let AVISOS_VISTOS = null;
+let AVISOS_VISTOS = null, AVISO_SEQ = false;
+// Voltou do WhatsApp para o painel: deixa o "Próximo" focado (Enter manda o próximo)
+window.addEventListener("focus", () => { const b = document.getElementById("avProx"); if (AVISO_SEQ && b) { abaLoja("rua"); b.focus(); } });
 function textoAviso(a) {
   const e = (LOJA.ents || []).find(x => x.pedido === Number(a.pedido)) || {};
   const nome = e.generico ? (e.nome && e.nome !== "Consumidor final" ? e.nome : "") : (e.contato || "");
@@ -2063,17 +2096,23 @@ function desenhaAvisos() {
   AVISOS_VISTOS = new Set(l.map(a => Number(a.pedido)));
   const nr = (LOJA.ents || []).filter(e => e.status !== "entregue").length;
   $("bdRua").textContent = (nr || "") + (l.length ? " · 📲" + l.length : "");
+  const prox = l[0];
   box.innerHTML = l.length ? `<div class="mbcard" style="border:2px solid #ED2788"><div class="tit"><b>📲 Avisar clientes que o pedido saiu (${l.length})</b>
     <span class="mini">abre o WhatsApp da loja com a mensagem pronta: é só enviar</span></div>
+    <button class="bt pri" id="avProx" style="width:100%;margin:6px 0;font-size:16px;background:#ED2788">${AVISO_SEQ ? "▶ Próximo" : "📲 Avisar todos em sequência"}: ${prox.pedido} · ${esc(((LOJA.ents || []).find(x => x.pedido === Number(prox.pedido)) || {}).nome || "")} (${l.length} restante${l.length > 1 ? "s" : ""})</button>
+    <div class="mini" style="margin-bottom:4px">Envie no WhatsApp e volte para esta tela: o botão já fica pronto para o próximo (toque ou aperte Enter).</div>
     <table class="tab">${l.map(a => { const e = (LOJA.ents || []).find(x => x.pedido === Number(a.pedido)) || {};
       return `<tr><td>${a.pedido}</td><td>${esc(e.nome || "")}<div class="mini">${esc(String(a.fone).replace(/^55(\d\d)(\d{5})(\d{4})$/, "($1) $2-$3"))} · ${esc(a.motoboy || "")}</div></td>
       <td style="white-space:nowrap"><button class="bt pri" style="padding:4px 10px;font-size:13px" data-aviso="${a.pedido}">📲 Enviar</button>
       <button class="bt sec" style="padding:4px 8px;font-size:12px" data-avpula="${a.pedido}" title="Não avisar este">✕</button></td></tr>`; }).join("")}</table></div>` : "";
-  box.querySelectorAll("[data-aviso]").forEach(b => b.onclick = async () => {
-    const a = l.find(x => String(x.pedido) === b.dataset.aviso); if (!a) return;
+  const envia = async a => {
     window.open("https://wa.me/" + a.fone + "?text=" + encodeURIComponent(textoAviso(a)), "whats_mix");
     await sql("update entregas.aviso_cliente set enviado_em = now(), msg_id = 'whatsapp-loja' where pedido = $1", [a.pedido]).catch(() => {});
-    LOJA.avisos = l.filter(x => x !== a); desenhaAvisos();
+    LOJA.avisos = (LOJA.avisos || []).filter(x => x !== a); AVISO_SEQ = LOJA.avisos.length > 0; desenhaAvisos();
+  };
+  const bp = box.querySelector("#avProx"); if (bp) bp.onclick = () => envia(prox);
+  box.querySelectorAll("[data-aviso]").forEach(b => b.onclick = async () => {
+    const a = l.find(x => String(x.pedido) === b.dataset.aviso); if (a) envia(a);
   });
   box.querySelectorAll("[data-avpula]").forEach(b => b.onclick = async () => {
     await sql("update entregas.aviso_cliente set erro = 'loja não quis avisar' where pedido = $1", [Number(b.dataset.avpula)]).catch(() => {});
