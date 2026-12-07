@@ -153,3 +153,19 @@ body { padding-top: env(safe-area-inset-top); }
 
 .rotulo-cli { background:#fff; border:1px solid #305186; border-radius:6px; padding:1px 6px; font-weight:700; font-size:12px; color:#0F2F5C; box-shadow:0 1px 3px #0004; }
 .rotulo-cli::before { display:none; }
+
+/* Painel do dia: gráficos de entregas e tempo (Wellington 07/12) */
+.painel-dia { margin-top: 14px; border-top: 1px solid #e3e7f0; padding-top: 10px; }
+.painel-dia h4 { margin: 12px 0 4px; font-size: 14px; color: #1A3263; }
+.pd-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pd-tile { background: #fff; border-radius: 10px; padding: 8px 10px; box-shadow: 0 1px 4px rgba(26,50,99,.08); }
+.pd-tile b { display: block; font-size: 22px; color: #1A3263; } .pd-tile span { font-size: 12px; color: #5b6478; }
+.pd-graf { background: #fff; border-radius: 10px; padding: 6px; box-shadow: 0 1px 4px rgba(26,50,99,.08); position: relative; }
+.pd-graf svg { width: 100%; height: auto; display: block; }
+.pd-graf .eixo { font-size: 11px; fill: #6b7385; }
+.pd-graf .grade { stroke: #eef1f6; stroke-width: 1; }
+.pd-graf [data-tip] { cursor: pointer; }
+.pd-graf [data-tip]:hover { opacity: .8; }
+.pd-tip { position: fixed; z-index: 3000; background: #1A3263; color: #fff; font-size: 12px; padding: 6px 8px; border-radius: 6px; pointer-events: none; max-width: 260px; box-shadow: 0 2px 8px rgba(0,0,0,.25); white-space: pre-line; }
+.pd-leg { width: 100%; font-size: 13px; border-collapse: collapse; margin-top: 6px; }
+.pd-leg td, .pd-leg th { padding: 3px 4px; text-align: left; border-top: 1px solid #eef1f6; } .pd-leg th { font-size: 11px; color: #6b7385; font-weight: 600; }

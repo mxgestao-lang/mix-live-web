@@ -1913,8 +1913,84 @@ function desenhaAbasLoja() {
   });
   $("bdPrest").textContent = falta || "";
   $("lojaPrest").innerHTML = html || `<p class="mini">Nada a prestar neste dia.</p>`;
+  desenhaPainelDia();
   document.querySelectorAll("[data-prestnum]").forEach(b => b.onclick = () => prestarLido(b.dataset.prestnum));
   document.querySelectorAll("[data-prestmb]").forEach(b => b.onclick = () => detalhePrestacao(b.dataset.prestmb));
+}
+// Painel do dia (Wellington 07/12): entregas por hora e tempo de cada entrega, com detalhe ao passar o mouse/tocar.
+// Tempo = do bipe (saiu com o motoboy) até a entrega confirmada no app.
+function desenhaPainelDia() {
+  const box = $("painelDia"); if (!box) return;
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m)), cor = n => (MOTOBOYS.find(m => m.nome === n) || {}).cor || "#8a93a6";
+  const ok = (LOJA.ents || []).filter(e => e.status === "entregue" && e.finalizado_em);
+  const hr = t => Number(new Date(t).toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" })) % 24;
+  const hm = t => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" });
+  const min = e => e.bipado_em ? Math.max(0, Math.round((new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000)) : null;
+  const tempos = ok.map(min).filter(v => v != null && v <= 600);
+  const media = l => l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null;
+  const naRua = (LOJA.ents || []).filter(e => e.status === "rota").length;
+  if (!ok.length && !naRua) { box.innerHTML = ""; return; }
+  const W = 560, esc2 = esc;
+  // 1) entregas por hora, empilhadas por entregador (ordem fixa = ordem do cadastro)
+  const horas = ok.map(e => hr(e.finalizado_em)), h0 = Math.min(...horas, 8), h1 = Math.max(...horas, 17);
+  const porHora = {}; ok.forEach(e => { const h = hr(e.finalizado_em); (porHora[h] = porHora[h] || {})[e.motoboy] = ((porHora[h] || {})[e.motoboy] || 0) + 1; });
+  const maxH = Math.max(1, ...Object.values(porHora).map(o => Object.values(o).reduce((a, b) => a + b, 0)));
+  const H1 = 178, top = 18, base = H1 - 22, esq = 26, n = h1 - h0 + 1, larg = (W - esq - 6) / n, bw = Math.max(6, larg - 8);
+  const y1 = v => base - (base - top) * v / maxH;
+  const nomes = mbs.map(m => m.nome).concat([...new Set(ok.map(e => e.motoboy))].filter(x => !mbs.some(m => m.nome === x)));
+  let g1 = "";
+  const passo = maxH > 8 ? Math.ceil(maxH / 4) : maxH > 4 ? 2 : 1;
+  for (let v = 0; v <= maxH; v += passo) g1 += `<line class="grade" x1="${esq}" x2="${W}" y1="${y1(v)}" y2="${y1(v)}"/><text class="eixo" x="${esq - 4}" y="${y1(v) + 4}" text-anchor="end">${v}</text>`;
+  for (let h = h0; h <= h1; h++) {
+    const x = esq + (h - h0) * larg + (larg - bw) / 2, o = porHora[h] || {}; let acc = 0;
+    const tot = Object.values(o).reduce((a, b) => a + b, 0);
+    const tip = `${h}h às ${h + 1}h: ${tot} entrega${tot === 1 ? "" : "s"}` + nomes.filter(k => o[k]).map(k => `\n${k}: ${o[k]}`).join("");
+    nomes.filter(k => o[k]).forEach((k, i, arr) => {
+      const yA = y1(acc + o[k]), yB = y1(acc), alto = Math.max(1, yB - yA - (acc ? 2 : 0)); acc += o[k];
+      const r = i === arr.length - 1 ? 4 : 0;
+      g1 += `<path data-tip="${esc2(tip)}" fill="${esc2(cor(k))}" d="M${x},${yA + alto}V${yA + r}${r ? `q0,-${r} ${r},-${r}h${bw - 2 * r}q${r},0 ${r},${r}` : `h${bw}`}V${yA + alto}Z"/>`;
+    });
+    if (tot) g1 += `<text class="eixo" x="${x + bw / 2}" y="${y1(tot) - 4}" text-anchor="middle" style="fill:#1A3263;font-weight:600">${tot}</text>`;
+    g1 += `<rect data-tip="${esc2(tip)}" x="${esq + (h - h0) * larg}" y="${top}" width="${larg}" height="${base - top}" fill="transparent"/>`;
+    g1 += `<text class="eixo" x="${x + bw / 2}" y="${H1 - 6}" text-anchor="middle">${h}h</text>`;
+  }
+  // 2) tempo de cada entrega (min): um ponto por entrega; tocar abre o pedido
+  const H2 = 190, b2 = H2 - 22, maxT = Math.min(240, Math.max(30, ...tempos)) , t0 = new Date(ok.length ? Math.min(...ok.map(e => +new Date(e.finalizado_em))) : Date.now()), t1 = new Date(ok.length ? Math.max(...ok.map(e => +new Date(e.finalizado_em))) : Date.now());
+  const xa = +t0 - 15 * 60000, xb = Math.max(+t1, +t0 + 3600000) + 15 * 60000;
+  const x2 = t => esq + 4 + (W - esq - 14) * (t - xa) / (xb - xa), y2 = v => b2 - (b2 - top) * Math.min(v, maxT) / maxT;
+  let g2 = "";
+  const pT = maxT > 120 ? 60 : 30;
+  for (let v = 0; v <= maxT; v += pT) g2 += `<line class="grade" x1="${esq}" x2="${W}" y1="${y2(v)}" y2="${y2(v)}"/><text class="eixo" x="${esq - 4}" y="${y2(v) + 4}" text-anchor="end">${v}</text>`;
+  for (let h = new Date(xa).getTime() - (xa % 3600000) + 3600000; h < xb; h += 3600000) g2 += `<text class="eixo" x="${x2(h)}" y="${H2 - 6}" text-anchor="middle">${hr(h)}h</text>`;
+  const md = media(tempos);
+  if (md != null) g2 += `<line x1="${esq}" x2="${W}" y1="${y2(md)}" y2="${y2(md)}" stroke="#ED2788" stroke-width="1.5" stroke-dasharray="5 4"/><text class="eixo" x="${W - 4}" y="${y2(md) - 4}" text-anchor="end" style="fill:#1A3263">média ${md} min</text>`;
+  ok.forEach(e => { const m = min(e); if (m == null) return;
+    const tip = `Pedido ${e.pedido} · ${e.nome || ""}\n${e.motoboy} · saiu ${e.bipado_em ? hm(e.bipado_em) : "?"} · entregue ${hm(e.finalizado_em)}\n${m} min${m > maxT ? " (fora da escala)" : ""}${e.bairro ? " · " + e.bairro : ""}`;
+    g2 += `<circle data-tip="${esc2(tip)}" data-pd="${e.pedido}" cx="${x2(+new Date(e.finalizado_em))}" cy="${y2(m)}" r="5" fill="${esc2(cor(e.motoboy))}" stroke="#fff" stroke-width="2"/>`; });
+  // tabela/legenda por entregador (identidade nunca só pela cor)
+  const linhas = nomes.map(k => { const l = ok.filter(e => e.motoboy === k), t = l.map(min).filter(v => v != null && v <= 600).sort((a, b) => a - b);
+    return { k, n: l.length, med: media(t), mediana: t.length ? t[Math.floor(t.length / 2)] : null, rua: (LOJA.ents || []).filter(e => e.motoboy === k && e.status === "rota").length }; }).filter(r => r.n || r.rua);
+  box.innerHTML = `<h4>📊 Resumo do dia</h4>
+    <div class="pd-tiles"><div class="pd-tile"><b>${ok.length}</b><span>entregas feitas</span></div>
+      <div class="pd-tile"><b>${md != null ? md + " min" : "—"}</b><span>tempo médio (saiu → entregue)</span></div>
+      <div class="pd-tile"><b>${naRua}</b><span>na rua agora</span></div></div>
+    <h4>Por entregador</h4><div class="pd-graf" style="padding:8px 10px">${linhas.map(r => { const mx = Math.max(1, ...linhas.map(x => x.n));
+      return `<div data-tip="${esc2(`${r.k}\n${r.n} entrega${r.n === 1 ? "" : "s"} feita${r.n === 1 ? "" : "s"} · ${r.rua} na rua\ntempo médio ${r.med != null ? r.med + " min" : "—"} · mediana ${r.mediana != null ? r.mediana + " min" : "—"}`)}" data-pmb="${esc2(r.k)}" style="display:grid;grid-template-columns:110px 1fr 120px;align-items:center;gap:8px;margin:5px 0">
+        <b style="font-size:13px;color:#1A3263">${esc2(r.k)}</b>
+        <div style="background:#eef1f6;border-radius:4px;height:16px"><div style="width:${Math.round(100 * r.n / mx)}%;min-width:${r.n ? 4 : 0}px;height:16px;border-radius:4px;background:${esc2(cor(r.k))}"></div></div>
+        <span style="font-size:13px"><b>${r.n}</b> · ${r.med != null ? r.med + " min" : "—"}</span></div>`; }).join("")}</div>
+    <div class="mini" style="margin-top:6px">${linhas.map(r => `<span style="margin-right:10px;white-space:nowrap"><span class="bolinha" style="background:${esc2(cor(r.k))}"></span>${esc2(r.k)}</span>`).join("")}</div>
+    <h4>Entregas por hora</h4><div class="pd-graf"><svg viewBox="0 0 ${W} ${H1}" role="img" aria-label="Entregas por hora">${g1}</svg></div>
+    <h4>Tempo de cada entrega (minutos) <span class="mini">· toque no ponto para abrir o pedido</span></h4><div class="pd-graf"><svg viewBox="0 0 ${W} ${H2}" role="img" aria-label="Tempo de cada entrega">${g2}</svg></div>
+    <table class="pd-leg"><tr><th>Entregador</th><th>Entregas</th><th>Na rua</th><th>Tempo médio</th><th>Mediana</th></tr>
+    ${linhas.map(r => `<tr><td><span class="bolinha" style="background:${esc2(cor(r.k))}"></span>${esc2(r.k)}</td><td>${r.n}</td><td>${r.rua}</td><td>${r.med != null ? r.med + " min" : "—"}</td><td>${r.mediana != null ? r.mediana + " min" : "—"}</td></tr>`).join("")}</table>`;
+  let tipEl = document.querySelector(".pd-tip"); if (!tipEl) { tipEl = document.createElement("div"); tipEl.className = "pd-tip oculto"; document.body.appendChild(tipEl); }
+  tipEl.classList.add("oculto");
+  box.querySelectorAll("[data-tip]").forEach(el => {
+    el.onmousemove = ev => { tipEl.textContent = el.dataset.tip; tipEl.classList.remove("oculto"); tipEl.style.left = Math.min(ev.clientX + 12, innerWidth - 270) + "px"; tipEl.style.top = (ev.clientY + 12) + "px"; };
+    el.onmouseleave = () => tipEl.classList.add("oculto");
+    el.onclick = ev => { if (el.dataset.pmb) { tipEl.classList.add("oculto"); return detalhePrestacao(el.dataset.pmb); } if (el.dataset.pd) { tipEl.classList.add("oculto"); return buscaPedido(el.dataset.pd); } el.onmousemove(ev); };
+  });
 }
 // Wellington 07/12: tocar no entregador na Prestação abre todos os pedidos do dia (cliente, forma, valor e situação).
 function detalhePrestacao(nome) {
