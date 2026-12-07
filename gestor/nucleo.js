@@ -251,6 +251,9 @@
       .replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA|LOJA)\b[\s.:]*\w*/g, " ").replace(/\bSEM COMPLEMENTO\b/g, " ")
       .replace(/\s[-–]\s|\s-|-\s/g, ", ").replace(/\s*,\s*(,\s*)+/g, ", ").replace(/\s+/g, " ").replace(/^[,\s]+|[,\s]+$/g, "").trim();
     if (!e) return "";
+    // "RESIDENCIAL X 1, RUA Y, 220, BAIRRO": começa na rua/avenida quando ela vem depois de outro texto
+    const r = e.match(/(^|,\s*|\s)((RUA|R\.|AV\.?|AVENIDA|TRAVESSA|TV\.?|ALAMEDA)\s+[A-Z].*)$/);
+    if (r && r.index > 0) e = r[2];
     return [e, i.bairro, "Campina Grande", "PB"].filter(Boolean).join(", ");
   }
   // Regra do Alessandro (05/12): pedido com muita marmita vai com poucos pedidos por rota.
@@ -335,7 +338,8 @@
   }
   // Bairro escrito no fim do endereço da observação ("RUA X 89 - LIBERDADE")
   function bairroDoTexto(e) {
-    const m = sem(e).match(/\d+\s*[A-Z]?\b(.*)$/); if (!m) return "";
+    const limpo = sem(e).replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA|LOJA)\b[\s.:]*\w*/g, " ");
+    const m = limpo.match(/\d+\s*[A-Z]?\b([^0-9]*)$/); if (!m) return ""; // o que vem depois do último número
     const t = m[1].replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA)\b[\s.:]*\w*/g, " ").replace(/\b(BAIRRO|EM UMA|POR TRAS|PERTO)\b.*$/, x => x.startsWith("BAIRRO") ? x.slice(6) : "")
       .replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").trim();
     return t.split(" ").length <= 4 ? t : "";
