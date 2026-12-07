@@ -1667,11 +1667,12 @@ $("btAlmoco").onclick = () => alternaPausa();
 desenhaPausa();
 
 // Grava uma rota pronta. Não grava se algum pedido já estiver em outra rota (dois painéis abertos não duplicam). Número = próximo do dia.
+// Só trava se o pedido já estiver numa rota ABERTA. Sobra de rota pega (motoboy bipou só parte) volta a ser livre; quem já saiu tem registro em entregas.entrega.
 async function salvaRota(r) {
   const lista = r.pedidos.map((p, n) => ({ pedido: p.pedido, ordem: n + 1, pag: p.pag || null, total: p.total || null, troco: p.trocoLevar || null, prio: p.prioridade || undefined }));
   const x = await sql(`insert into entregas.rota(dia, numero, pedidos, km, bairros)
     select $1::date, coalesce((select max(numero) from entregas.rota where dia = $1::date), 0) + 1, $2::jsonb, $3, $4
-    where not exists (select 1 from entregas.rota r, jsonb_array_elements($2::jsonb) v where r.status <> 'cancelada'
+    where not exists (select 1 from entregas.rota r, jsonb_array_elements($2::jsonb) v where r.status = 'aberta'
       and r.pedidos @> jsonb_build_array(jsonb_build_object('pedido', (v->>'pedido')::int)))
       and not exists (select 1 from entregas.entrega e, jsonb_array_elements($2::jsonb) v where e.status <> 'cancelada' and e.pedido = (v->>'pedido')::int)
     returning numero`, [diaLoja(), JSON.stringify(lista), r.km || null, r.bairros.join(", ")]);
@@ -1683,6 +1684,7 @@ function hojeLocal() { return new Date(Date.now() - 3 * 3600000).toISOString().s
 const ROTA_ESPERA_MIN = 20;
 let autoRodando = false;
 function rotasAutoLigadas() { return localStorage.getItem("ent_rotas_auto") !== "0"; }
+const REORG = { novo: "", em: 0 };
 async function rotasAutomaticas() {
   const todos = LOJA.pendTodos || [];
   if (autoRodando || !rotasAutoLigadas() || !todos.length) return;
@@ -1706,10 +1708,17 @@ async function rotasAutomaticas() {
     const chaveP = l => l.slice().sort((x, y) => x - y).map(n => n + (prioDe.has(n) ? "*" : "")).join(",");
     const atual = abertas.map(r => chaveP(r.ped) + "/" + r.prio).sort().join("|"), novo = prontas.map(r => chaveP(r.pedidos.map(p => p.pedido)) + "/" + chaveP(r.pedidos.filter(p => p.prioridade).map(p => p.pedido))).sort().join("|");
     if (atual === novo) return;
-    // só um painel reorganiza por vez (se tiver dois PCs abertos)
-    const lid = await sql(`insert into entregas.evento(tipo, dados) select 'rotas_lider', $1::jsonb where not exists (select 1 from entregas.evento
-      where tipo = 'rotas_lider' and em > now() - interval '40 seconds' and dados->>'id' <> $2) returning id`, [JSON.stringify({ id: PAINEL_ID }), PAINEL_ID]).catch(() => []);
-    if (!lid.length) return;
+    // Mesmo plano que já tentou há pouco e não "pegou" (ex.: pedido preso em outra rota): não fica tentando em loop (07/12: 1.456 eventos em 40 min).
+    if (novo === REORG.novo && Date.now() - REORG.em < 5 * 60000) return;
+    // só um painel reorganiza por vez (se tiver dois PCs abertos). Quem já é líder não grava evento de novo a cada volta.
+    const ult = await sql("select dados->>'id' as id from entregas.evento where tipo = 'rotas_lider' and em > now() - interval '40 seconds' order by em desc limit 1").catch(() => null);
+    if (!ult || (ult[0] && ult[0].id !== PAINEL_ID)) return;
+    if (!ult[0]) {
+      const lid = await sql(`insert into entregas.evento(tipo, dados) select 'rotas_lider', $1::jsonb where not exists (select 1 from entregas.evento
+        where tipo = 'rotas_lider' and em > now() - interval '40 seconds' and dados->>'id' <> $2) returning id`, [JSON.stringify({ id: PAINEL_ID }), PAINEL_ID]).catch(() => []);
+      if (!lid.length) return;
+    }
+    REORG.novo = novo; REORG.em = Date.now();
     const lista = r => JSON.stringify(r.pedidos.map((p, n) => ({ pedido: p.pedido, ordem: n + 1, pag: p.pag || null, total: p.total || null, troco: p.trocoLevar || null, prio: p.prioridade || undefined })));
     // aproveita o número das rotas que já existiam (a que mais se parece), cancela as que sobraram e cria as que faltam
     const livres = abertas.slice(), novas = [], mexidas = [];
