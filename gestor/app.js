@@ -173,6 +173,7 @@ async function autoteste(t) {
 }
 async function atualizaMinhas() {
   try {
+    carregaAprendido();
     await enviaFila();
     const rows = await sql(`select e.pedido, e.status, e.ordem, e.forma_pag, e.valor_recebido, e.troco, e.motivo, e.obs as obs_entrega,
         e.bipado_em, e.finalizado_em, e.pag_previsto, e.valor_pedido, e.lat as e_lat, e.lng as e_lng, e.troco_levado, e.acerto_em, e.acerto_valor, e.endereco_entrega, e.bairro_entrega, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = e.pedido order by ev.em desc limit 1) as prio, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra,
@@ -1033,6 +1034,7 @@ async function atualizaLoja() {
     (await sql(`select distinct on (motoboy) motoboy, tipo, em from entregas.evento where tipo in ('pausa_inicio','pausa_fim') and em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]).catch(() => []))
       .forEach(r => { if (r.tipo === "pausa_inicio") PAUSAS[r.motoboy] = r.em; });
     await limpaRotas();
+    setTimeout(aprendeSaidas, 3000);
     LOJA.rotas = await sql(`select id, numero, pedidos, km, bairros, status, motoboy, pega_em, criada_em from entregas.rota where status <> 'cancelada'
       and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
     MOTOBOYS = mbs;
@@ -1727,14 +1729,18 @@ async function analisaSaida(nome, g, proxima) {
   const ini = new Date(Math.min(...g.map(e => new Date(e.bipado_em)))) - 2 * 60000;
   const ultFim = Math.max(...g.filter(e => e.finalizado_em).map(e => +new Date(e.finalizado_em)), ini);
   let fim = acabou ? ultFim + 45 * 60000 : Date.now(); if (proxima) fim = Math.min(fim, +new Date(proxima) - 60000);
-  const trilha = LOJA.trilha.filter(x => x.motoboy === nome && +new Date(x.em) >= ini && +new Date(x.em) <= fim).map(x => ({ lat: Number(x.lat), lng: Number(x.lng) }));
+  const trilha = LOJA.trilha.filter(x => x.motoboy === nome && +new Date(x.em) >= ini && +new Date(x.em) <= fim).map(x => ({ lat: Number(x.lat), lng: Number(x.lng), t: +new Date(x.em) }));
   const pontos = [N.LOJA].concat(plano).concat(acabou ? [N.LOJA] : []);
   const ruas = plano.length ? await linhaPelasRuas(pontos) : { linha: [N.LOJA], km: 0, ruas: false };
   const real = g.filter(e => e.finalizado_em).sort((a, b) => new Date(a.finalizado_em) - new Date(b.finalizado_em)).map(e => e.pedido);
   const a = N.seguiuRota(ruas.linha, trilha, plano.map(x => x.pedido), real, ruas.km || null);
-  return Object.assign(a, { nome, ini, fim, rota: rota ? rota.numero : null, plano, linha: ruas.linha, pelasRuas: ruas.ruas, trilha, real, qtd: g.length, semLocal: g.length - com.length, acabou });
+  const feitasLoc = g.filter(e => e.finalizado_em && e.status === "entregue" && localEnt(e)).sort((x, y) => new Date(x.finalizado_em) - new Date(y.finalizado_em))
+    .map(e => Object.assign({ t: e.finalizado_em }, e.e_lat != null ? { lat: e.e_lat, lng: e.e_lng } : localEnt(e)));
+  const trechos = N.trechosDaSaida(ini + 2 * 60000, feitasLoc, trilha);
+  const minutos = Math.round((ultFim - ini) / 60000);
+  return Object.assign(a, { trechos, minutos, nome, ini, fim, rota: rota ? rota.numero : null, plano, linha: ruas.linha, pelasRuas: ruas.ruas, trilha, real, qtd: g.length, semLocal: g.length - com.length, acabou });
 }
-const NOTA_SEGUIU = { seguiu: ["✅ Seguiu a rota", "#0E7C3A"], parcial: ["⚠️ Seguiu em parte", "#e67e00"], outra: ["❌ Fez outro caminho", "#c62828"], sem_gps: ["— sem GPS", "#5f6b76"], gps_falho: ["📡 GPS incompleto", "#5f6b76"] };
+const NOTA_SEGUIU = { melhor: ["👍 Outro caminho, rendeu igual ou melhor", "#0E7C3A"], seguiu: ["✅ Seguiu a rota", "#0E7C3A"], parcial: ["⚠️ Seguiu em parte", "#e67e00"], outra: ["❌ Fez outro caminho", "#c62828"], sem_gps: ["— sem GPS", "#5f6b76"], gps_falho: ["📡 GPS incompleto", "#5f6b76"] };
 async function abrirSeguiu(soMb) {
   janela(`<h2>🧭 Seguiu a rota?</h2><p class="mini">Calculando as saídas do dia…</p>`);
   const lista = [];
@@ -1743,6 +1749,7 @@ async function abrirSeguiu(soMb) {
     for (let i = 0; i < gs.length; i++) lista.push(await analisaSaida(m.nome, gs[i], gs[i + 1] && gs[i + 1][0].bipado_em));
   }
   window._SEGUIU = lista;
+  const ap = await sql("select (select count(*) from entregas.trecho_aprendido where n >= 3) as prontos, (select count(*) from entregas.trecho_aprendido) as trechos, (select count(*) from entregas.rota_feita) as saidas").catch(() => [{}]);
   const pct = v => v == null ? "—" : v + "%";
   janela(`<h2>🧭 Seguiu a rota? <small class="mini">${esc(diaLoja().split("-").reverse().join("/"))}</small></h2>
     <p class="mini">Compara o caminho do GPS (azul) com a rota que o sistema planejou pelas ruas (verde). <b>Aderência</b> = parte do caminho feita em cima da rota (até 200 m). <b>Cobriu</b> = parte da rota planejada por onde ele passou. <b>Ordem</b> = entregas feitas na sequência planejada. "GPS incompleto" = o celular mandou pouca posição, não dá para afirmar.</p>
@@ -1752,6 +1759,7 @@ async function abrirSeguiu(soMb) {
       <td>${a.kmFeito.toLocaleString("pt-BR")}${a.extra != null && a.aderencia != null ? ` <span class="mini" style="color:${a.extra > 30 ? "#c62828" : "#5f6b76"}">(${a.extra > 0 ? "+" : ""}${a.extra}%)</span>` : ""}</td>
       <td>${a.total ? a.naOrdem + " de " + a.total : "—"}</td><td style="color:${NOTA_SEGUIU[a.nota][1]};font-weight:700">${NOTA_SEGUIU[a.nota][0]}${a.desvios.length ? `<div class="mini">${a.desvios.length} desvio(s)</div>` : ""}</td>
       <td><button class="bt sec" style="padding:3px 8px;font-size:12px" data-vercomp="${k}">Ver no mapa</button></td></tr>`).join("")}</table></div>` : `<p>Nenhuma saída com entregas neste dia.</p>`}
+    <p class="mini">🧠 Aprendizado: ${ap[0].saidas || 0} saída(s) gravada(s), ${ap[0].trechos || 0} trecho(s) medido(s) pelo GPS, ${ap[0].prontos || 0} já usado(s) para montar as rotas (3 passagens ou mais). Quando o motoboy faz outro caminho e roda igual ou menos, isso entra no aprendizado.</p>
     ${lista.some(a => !a.pelasRuas) ? `<p class="mini">Sem acesso ao traçado das ruas agora: a rota planejada aparece em linha reta e a aderência fica menos precisa.</p>` : ""}
     <div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
@@ -1780,3 +1788,39 @@ function desenhaCompara() {
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }); primeiraVista = false; }
 }
 $("btSeguiu").onclick = () => abrirSeguiu();
+
+// Grava cada saída concluída (uma vez) e o km/tempo real de cada trecho para o aprendizado de rotas.
+let ultAprendeu = 0, ultCarregou = 0;
+const SAIDAS_GRAVADAS = new Set();
+async function carregaAprendido(forca) {
+  if (!forca && Date.now() - ultCarregou < 10 * 60000) return;
+  ultCarregou = Date.now();
+  try { N.setAprendido(await sql("select de, para, n, km_med from entregas.trecho_aprendido where n >= 3")); } catch (e) { log("aprendido", e.message); }
+}
+async function aprendeSaidas() {
+  carregaAprendido();
+  if (Date.now() - ultAprendeu < 5 * 60000) return;
+  ultAprendeu = Date.now();
+  for (const m of MOTOBOYS.filter(m => !ehTeste(m))) {
+    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome));
+    for (let i = 0; i < gs.length; i++) {
+      const g = gs[i], prox = gs[i + 1] && gs[i + 1][0].bipado_em;
+      if (g.some(e => e.status === "rota")) continue;
+      const ini = new Date(Math.min(...g.map(e => new Date(e.bipado_em)))).toISOString(), k = m.nome + "|" + ini;
+      if (SAIDAS_GRAVADAS.has(k)) continue;
+      const ultFim = Math.max(...g.filter(e => e.finalizado_em).map(e => +new Date(e.finalizado_em)), 0);
+      if (!prox && Date.now() - ultFim < 45 * 60000) continue; // espera ele voltar à loja
+      try {
+        const a = await analisaSaida(m.nome, g, prox);
+        const r = await sql(`insert into entregas.rota_feita(dia, motoboy, saida_ini, rota_numero, plano, real, km_plan, km_feito, minutos, aderencia, cobertura, nota, desvios)
+          values ($1::date, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12, $13) on conflict (motoboy, saida_ini) do nothing returning id`,
+          [diaLoja(), m.nome, ini, a.rota, JSON.stringify(a.plano.map(p => p.pedido)), JSON.stringify(a.real), a.kmPlan, a.kmFeito, a.minutos, a.aderencia, a.cobertura, a.nota, a.desvios.length]);
+        SAIDAS_GRAVADAS.add(k);
+        if (r.length && a.nota !== "outra") // caminho pior que o plano não ensina
+          for (const t of a.trechos) await sql(`insert into entregas.trecho_aprendido(de, para, n, km_med, min_med) values ($1, $2, 1, $3, $4)
+            on conflict (de, para) do update set km_med = round((trecho_aprendido.km_med * trecho_aprendido.n + excluded.km_med) / (trecho_aprendido.n + 1), 2),
+              min_med = round((trecho_aprendido.min_med * trecho_aprendido.n + excluded.min_med) / (trecho_aprendido.n + 1), 1), n = trecho_aprendido.n + 1, atualizado_em = now()`, [t.de, t.para, t.km, t.min]);
+      } catch (e) { log("aprendeSaidas", e.message); }
+    }
+  }
+}

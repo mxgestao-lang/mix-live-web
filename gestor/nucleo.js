@@ -157,7 +157,34 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   }
+  // ---- Aprendizado de percurso (Wellington 07/12) ----
+  // O mapa é dividido em quadradinhos de ~650 m. Cada saída concluída grava quanto o motoboy rodou de verdade (GPS)
+  // entre um ponto e o próximo. Com 3 ou mais passagens num trecho, a montagem da rota usa o km real aprendido
+  // no lugar da linha reta × 1,35. Assim, caminho que rende melhor na prática passa a ser o sugerido.
+  const CEL = 0.006, FATOR_RUA = 1.35, MIN_APRENDE = 3;
+  let APRENDIDO = {};
+  function celula(p) { return Math.round(p.lat / CEL) + "_" + Math.round(p.lng / CEL); }
+  function setAprendido(rows) { APRENDIDO = {}; (rows || []).forEach(r => { if (Number(r.n) >= MIN_APRENDE) APRENDIDO[r.de + ">" + r.para] = Number(r.km_med) * 1000; }); return Object.keys(APRENDIDO).length; }
+  function custoTrecho(a, b) {
+    const d = distM(a, b);
+    if (d < 150) return d * FATOR_RUA;
+    const k = APRENDIDO[celula(a) + ">" + celula(b)];
+    return k != null ? k : d * FATOR_RUA;
+  }
+  // trechos de uma saída: [{de, para, km, min}] a partir das entregas na ordem feita e da trilha com horário
+  function trechosDaSaida(ini, paradas, trilha) {
+    const out = []; let a = { lat: LOJA.lat, lng: LOJA.lng, t: ini };
+    paradas.forEach(b => {
+      const tb = +new Date(b.t), pts = trilha.filter(x => x.t >= a.t && x.t <= tb);
+      const km = kmTrilha(pts), reta = distM(a, b) / 1000, min = (tb - a.t) / 60000;
+      if (pts.length >= 3 && km > 0.1 && km < Math.max(1, reta * 4) && min > 0 && min < 120 && celula(a) !== celula(b))
+        out.push({ de: celula(a), para: celula(b), km: Math.round(km * 100) / 100, min: Math.round(min * 10) / 10 });
+      a = { lat: b.lat, lng: b.lng, t: tb };
+    });
+    return out;
+  }
   // Rota simples: vizinho mais próximo + melhoria 2-opt. Paradas sem local vão para o fim.
+  // O custo de cada trecho é o km real aprendido (quando já tem) ou a linha reta × 1,35.
   function ordenarRota(origem, paradas) {
     const com = paradas.filter(p => p.lat != null), sem_ = paradas.filter(p => p.lat == null);
     if (!origem || com.length < 2) return com.concat(sem_);
@@ -165,10 +192,10 @@
     let atual = origem;
     while (rest.length) {
       let mi = 0, md = Infinity;
-      rest.forEach((p, i) => { const d = distM(atual, p); if (d < md) { md = d; mi = i; } });
+      rest.forEach((p, i) => { const d = custoTrecho(atual, p); if (d < md) { md = d; mi = i; } });
       atual = rest.splice(mi, 1)[0]; rota.push(atual);
     }
-    const custo = r => r.reduce((s, p, i) => s + distM(i ? r[i - 1] : origem, p), 0);
+    const custo = r => r.reduce((s, p, i) => s + custoTrecho(i ? r[i - 1] : origem, p), 0);
     let melhorou = true, voltas = 0;
     while (melhorou && voltas++ < 50) {
       melhorou = false;
@@ -430,7 +457,7 @@
       for (let j = 0; j < n; j++) amostra.push({ lat: plano[i - 1].lat + (plano[i].lat - plano[i - 1].lat) * j / n, lng: plano[i - 1].lng + (plano[i].lng - plano[i - 1].lng) * j / n }); }
     const am = amostra.filter(p => distM(p, LOJA) > perto);
     const cob = am.length && trilha.length > 1 ? Math.round(100 * am.filter(p => distPontoLinha(p, trilha) <= tol + 50).length / am.length) : null;
-    const nota = ader == null || cob == null ? "sem_gps" : ader < 55 ? "outra" : cob < 40 ? "gps_falho" : ader >= 80 && cob >= 70 && (extra == null || extra <= 30) ? "seguiu" : "parcial";
+    const nota = ader == null || cob == null ? "sem_gps" : ader < 80 && extra != null && extra <= 5 && cob != null && cob >= 40 && kmFeito > 0.5 ? "melhor" : ader < 55 ? "outra" : cob < 40 ? "gps_falho" : ader >= 80 && cob >= 70 && (extra == null || extra <= 30) ? "seguiu" : "parcial";
     return { aderencia: ader, cobertura: cob, desvios: grandes, kmFeito: Math.round(kmFeito * 10) / 10, kmPlan: kmPlan != null ? Math.round(kmPlan * 10) / 10 : null, extra, naOrdem, total: reais.length, nota };
   }
   // separa o dia de um motoboy em saídas (nova saída quando o bipe tem mais de 30 min de intervalo)
@@ -439,7 +466,7 @@
     l.forEach(e => { const u = g[g.length - 1]; if (u && new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000) u.push(e); else g.push([e]); });
     return g;
   }
-  const api = { distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
