@@ -53,6 +53,21 @@
   const RUIDO = /^(PIX|CARTAO|CARTÃO|BOLETO|DINHEIRO|A VISTA|NOTA FISCAL|NF|ENTREGA|PAGO|TROCO)\b/;
 
   // Lê nome, telefone e endereço da observação (CONSUMIDOR FINAL) ou do cadastro do VR.
+  const NOVO_FORMATO = /^\s*(END|FONE|PGTO)\s*:/im;
+  function lerRotulos(obs) {
+    const r = { end: "", comp: "", ref: "", pgto: "", fone: "", cliente: "", outros: [], modo: "" };
+    const chave = { END: "end", COMP: "comp", REF: "ref", PGTO: "pgto", FONE: "fone", CLIENTE: "cliente" };
+    String(obs || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((l, i) => {
+      const m = l.match(/^(END|COMP|REF|PGTO|FONE|CLIENTE)\s*:\s*(.*)$/i);
+      if (m) { r[chave[m[1].toUpperCase()]] = m[2].trim(); return; }
+      if (i === 0 && /^(ENTREGA|RETIRADA)\b/i.test(l)) { r.modo = sem(l); return; }
+      r.outros.push(l);
+    });
+    const k = r.end.lastIndexOf(" - "); // "RUA X, 220 - BAIRRO"
+    r.rua = (k > 0 ? r.end.slice(0, k) : r.end).trim();
+    r.bairro = k > 0 ? r.end.slice(k + 3).trim() : "";
+    return r;
+  }
   function lerPedido(p) {
     const obs = String(p.observacao || "");
     // Cada linha pode ter pedaços "NOME 9999-9999 / PIX - ENTREGA(8,00)": tira os pedaços de pagamento/frete
@@ -61,7 +76,10 @@
     const generico = sem(p.cliente) === "CONSUMIDOR FINAL" || GENERICOS.has(Number(p.id_cliente));
     const fonesObs = telefones(obs);
     let nome = "", endereco = "", referencia = [], nomeSemFone = false;
-    for (let i = 0; i < linhas.length; i++) {
+    // Formato novo do Mix FV (07/12): uma informação por linha, com rótulo (END:, COMP:, REF:, PGTO:, FONE:, CLIENTE:)
+    const R = NOVO_FORMATO.test(obs) ? lerRotulos(obs) : null;
+    if (R) { nome = R.cliente; endereco = R.rua; referencia = [R.comp, R.ref].concat(R.outros).filter(Boolean); }
+    for (let i = 0; !R && i < linhas.length; i++) {
       const l = linhas[i], L = sem(l);
       if (i === 0 && pagamentoPrevisto(l)) continue;
       if (RUIDO.test(L) && !RUA.test(L)) continue;
@@ -81,7 +99,7 @@
     const fc = foneCadastro(p.telefone);
     fonesObs.forEach(f => fones.push(f));
     if (fc && !generico && !fones.some(f => f.numero.slice(-8) === fc.numero.slice(-8))) fones.push(fc);
-    let end = endereco, bairro = "";
+    let end = endereco, bairro = R ? R.bairro : "";
     // Regra do Wellington (07/12): se a observação tem endereço, vale o da observação, para qualquer cliente; o cadastro só quando a observação não tem.
     // (se a observação repete a rua do cadastro, usa o cadastro, que já vem com número e bairro separados)
     const ruaCad0 = normEndereco(p.endereco), mesmaRua = endereco && ruaCad0.length > 4 && normEndereco(endereco).includes(ruaCad0);
@@ -95,12 +113,12 @@
     const T = sem(obs);
     // Se a observação fala em ENTREGA, é entrega (ex.: "ENTREGA GRATIS / DANIEL RETIRADA" — Wellington, 06/12)
     // "X - ENTREGA" na 1ª linha é o modelo da vendedora; "ENTREGA GRATIS"/"ENTREGAR" é entrega de verdade.
-    const retirada = /RETIRAR|VAI LEVAR|VEM BUSCAR|VAI BUSCAR|BUSCA NA LOJA|PEGA NA LOJA/.test(T) ||
+    const retirada = R && R.modo ? /^RETIRADA/.test(R.modo) : /RETIRAR|VAI LEVAR|VEM BUSCAR|VAI BUSCAR|BUSCA NA LOJA|PEGA NA LOJA/.test(T) ||
       (/RETIRADA/.test(T) && !/ENTREGA GRATIS|FRETE GRATIS|ENTREGAR\b|ENTREGA NO\b|ENTREGA NA\b/.test(T));
     let troco = "";
     // "TROCO P/ 100", "RECEBER 10,00" (cliente paga com 10) = troco para; "MANDAR 11 DE TROCO", "LEVAR TROCO DE 11" = levar
     const V = "(?:R\\$\\s*)?(\\d+(?:[.,]\\d{2})?)";
-    const mt = T.match(new RegExp("TROCO\\s*(?:P\\/?|PARA|PRA)\\s*" + V)) || T.match(new RegExp("\\bRECEBER\\s*(?:EM DINHEIRO\\s*)?" + V)) ||
+    const mt = (R && R.pgto && sem(R.pgto).match(new RegExp("TROCO\\s*(?:P\\/?|PARA|PRA)?\\s*" + V))) || T.match(new RegExp("TROCO\\s*(?:P\\/?|PARA|PRA)\\s*" + V)) || T.match(new RegExp("\\bRECEBER\\s*(?:EM DINHEIRO\\s*)?" + V)) ||
       T.match(new RegExp("(?:MANDAR|LEVAR)\\s*" + V + "\\s*(?:REAIS\\s*)?DE TROCO")) || T.match(new RegExp("(?:LEVAR|LEVA|MANDAR)\\s*TROCO\\s*DE\\s*" + V));
     let trocoLevar = 0, trocoPara = 0;
     if (mt) {
