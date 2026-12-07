@@ -1732,7 +1732,7 @@ async function rotasAutomaticas() {
     for (const r of livres) await sql("update entregas.rota set status = 'cancelada' where id = $1 and status = 'aberta'", [r.id]);
     const feitas = [];
     for (const r of novas) { const n = await salvaRota(r); if (n) feitas.push(n); }
-    await sql("insert into entregas.evento(tipo, dados) values ('rotas_automaticas', $1::jsonb)", [JSON.stringify({ novas: feitas, mexidas, juntadas: livres.map(r => r.numero) })]).catch(() => {});
+    if (feitas.length || mexidas.length || livres.length) await sql("insert into entregas.evento(tipo, dados) values ('rotas_automaticas', $1::jsonb)", [JSON.stringify({ novas: feitas, mexidas, juntadas: livres.map(r => r.numero) })]).catch(() => {});
     if (feitas.length || livres.length) { toast(`🧭 Rotas reorganizadas: ${prontas.length} pronta(s) para pegar`, 5000); if (feitas.length) bip(); }
     atualizaLoja();
   } catch (e) { log("rotas auto", e.message); } finally { autoRodando = false; }
@@ -1752,6 +1752,9 @@ async function limpaRotas() {
       where r.status = 'aberta' and jsonb_array_length(r.pedidos) > 0 and not exists (select 1 from jsonb_array_elements(r.pedidos) v where not ${ativa})`);
     await sql(`update entregas.rota r set pedidos = (select jsonb_agg(v) from jsonb_array_elements(r.pedidos) v where not ${ativa})
       where r.status = 'aberta' and exists (select 1 from jsonb_array_elements(r.pedidos) v where ${ativa})`);
+    // Rota "pega" por bipe: o que o motoboy não bipou em 10 min sai dela (07/12: 14860 ficou preso em 3 rotas pegas pelo ARLEUDO sem ele ter levado)
+    await sql(`update entregas.rota r set pedidos = coalesce((select jsonb_agg(v) from jsonb_array_elements(r.pedidos) v where ${ativa}), '[]'::jsonb)
+      where r.status = 'pega' and r.dia >= current_date - 1 and r.pega_em < now() - interval '10 minutes' and exists (select 1 from jsonb_array_elements(r.pedidos) v where not ${ativa})`);
   } catch (e) { log("limpaRotas", e.message); }
 }
 
@@ -1975,6 +1978,7 @@ async function detalhePedido(x) {
       ${x.e && x.e.status === "rota" ? `<button class="bt sec" id="dPassa">⇄ Passar p/ outro</button><button class="bt sec" id="dMapa">Ver no mapa</button>` : ""}
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
+      ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
@@ -1982,6 +1986,32 @@ async function detalhePedido(x) {
     on("#dMapa", () => { FOCO_MB = null; focaMotoboy(x.e.motoboy); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); });
     on("#dPrest", () => prestarLido(String(x.n)));
     on("#dPrio", () => marcaPrioridade(x.n));
+    on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
+  });
+}
+// Link de rastreio (Wellington 07/12): a vendedora passa ao cliente e ele acompanha a entrega em tempo real.
+// A página pública só vê ESTE pedido (função entregas.rastreio, usuário rastreio_web sem acesso às tabelas);
+// a posição do motoboy só aparece enquanto o pedido está com ele, e o link expira depois da entrega.
+const RASTREIO_URL = "https://mxgestao-lang.github.io/mix-live-web/rastreio/?t=";
+async function linkRastreio(n, fone, nome) {
+  let t;
+  try { t = (await sql(`insert into entregas.rastreio_link(pedido, criado_por) values ($1, $2) on conflict (pedido) do update set pedido = excluded.pedido returning token`, [n, "gestao"]))[0].token; }
+  catch (e) { return toast("Erro ao gerar o link: " + e.message); }
+  const url = RASTREIO_URL + t, primeiro = String(nome || "").trim().split(/\s+/)[0] || "";
+  const texto = `Olá${primeiro ? " " + primeiro.charAt(0) + primeiro.slice(1).toLowerCase() : ""}! Aqui é da MIX. Acompanhe a entrega do seu pedido ${n} em tempo real: ${url}`;
+  janela(`<h2>🔗 Link de rastreio · pedido ${n}</h2>
+    <p class="mini">Mande para o cliente. Ele vê só este pedido: se está separando, a caminho (com o motoboy no mapa e quantas entregas faltam antes da dele) ou entregue. O link para de funcionar 12 h depois da entrega.</p>
+    <input id="lkUrl" readonly value="${esc(url)}" style="width:100%;font-size:13px;padding:8px">
+    <div class="linha-bt" style="flex-wrap:wrap">
+      <button class="bt sec" id="lkCopia">📋 Copiar mensagem</button>
+      ${fone ? `<a class="bt sec" style="text-decoration:none;text-align:center" href="${esc(N.linkWhats(fone, texto))}" target="_blank">WhatsApp do cliente</a>` : ""}
+      <a class="bt sec" style="text-decoration:none;text-align:center" href="${esc(url)}" target="_blank">Abrir</a>
+      <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#lkCopia").onclick = async () => {
+      try { await navigator.clipboard.writeText(texto); toast("Mensagem copiada. Cole no WhatsApp."); }
+      catch (e) { const i = c.querySelector("#lkUrl"); i.select(); document.execCommand("copy"); toast("Link copiado."); }
+    };
   });
 }
 function esperaMin(d) { const v = JSON.parse(localStorage.getItem("ent_visto") || "{}")[d.pedido]; return v ? Math.round((Date.now() - v) / 60000) : 0; }
