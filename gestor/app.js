@@ -2,7 +2,7 @@
 "use strict";
 // Pedidos emitidos antes do primeiro dia de uso do app já foram entregues sem registro: não entram em Aguardando rota nem em rota automática.
 const INICIO_APP = "2026-12-07";
-const VERSAO = "1.0.0";
+let VERSAO = "1.0.0";
 const N = window.Nucleo;
 const CFG = Object.assign({ db: "", pinLoja: "" }, window.ENTREGAS_CONFIG || {});
 const $ = id => document.getElementById(id);
@@ -113,6 +113,8 @@ async function abreConexaoCifrada() {
   }
 }
 async function inicio() {
+  // Versão real do APK (versionName do build); o gestor mostra a versão de cada motoboy ao lado da bateria (Wellington 08/12)
+  try { const A = plugin("App"); if (A) VERSAO = (await A.getInfo()).version || VERSAO; } catch (e) {}
   document.querySelectorAll(".v").forEach(e => e.textContent = VERSAO);
   await abreConexaoCifrada();
   if (!nativo && window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
@@ -157,6 +159,7 @@ async function abreMotoboy(nome) {
   ligaGPS();
   await atualizaMinhas();
   confirmaPlaca();
+  if (nativo) grava("update entregas.motoboy set versao_app = $2, versao_em = now() where nome = $1 and versao_app is distinct from $2", [EU, VERSAO]);
   setInterval(() => { enviaFila().then(atualizaMinhas); }, 60000);
   if (CFG.autoteste) autoteste(CFG.autoteste);
 }
@@ -1202,7 +1205,7 @@ async function atualizaLoja() {
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($1::date + 1)::timestamp at time zone 'America/Fortaleza')`;
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
-      sql("select nome, cor, teste, placa, veiculo, telefone from entregas.motoboy where ativo order by teste, nome"),
+      sql("select nome, cor, teste, placa, veiculo, telefone, versao_app from entregas.motoboy where ativo order by teste, nome"),
       sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
@@ -1401,7 +1404,7 @@ function desenhaLoja() {
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
     return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}${m.veiculo === "van" ? ' <span class="mini">🚐 van</span>' : ""}</span>
-      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
+      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}${seloVersao(m)}</span></div>
       ${PAUSAS[m.nome] ? `<div class="linha" style="color:#e65100;font-weight:700">🍽️ Em almoço desde ${hora(PAUSAS[m.nome])}</div>` : ""}<div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
       <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}" title="${esc(m.telefone ? "Fone: " + m.telefone + " (clique direito para trocar)" : "Cadastrar o celular")}">WhatsApp${m.telefone ? "" : " ⚠️"}</button>
@@ -1566,6 +1569,15 @@ async function lojaAtribui(pedido, mb) {
 /* ----- gestor: WhatsApp, recado e montar rotas ----- */
 // Telefone do motoboy fica no banco (entregas.motoboy.telefone): o gestor usa no botão WhatsApp e a 1ª mensagem ao cliente
 // ("saiu para entrega") leva o nome e o telefone dele (Wellington 08/12).
+// Versão do app de cada motoboy: laranja quando está atrás da mais nova em uso. Apps até 1.0.75 não mandavam a versão.
+const cmpVersao = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let k = 0; k < 3; k++) { if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) - (y[k] || 0); } return 0; };
+function seloVersao(m) {
+  if (ehTeste(m)) return "";
+  const mais = MOTOBOYS.map(x => x.versao_app).filter(Boolean).sort(cmpVersao).pop();
+  if (!m.versao_app) return mais ? ` · <b style="color:#e65100" title="App antigo: atualize para a ${esc(mais)}">⚠️ app antigo</b>` : "";
+  const velho = mais && cmpVersao(m.versao_app, mais) < 0;
+  return ` · <span ${velho ? `style="color:#e65100;font-weight:bold" title="Desatualizado: a mais nova em uso é a ${esc(mais)}"` : 'title="Versão do app"'}>${velho ? "⚠️ " : ""}v${esc(m.versao_app)}</span>`;
+}
 function zapMotoboy(mb, trocar) {
   const m = MOTOBOYS.find(x => x.nome === mb) || {};
   let f = trocar ? "" : (m.telefone || localStorage.getItem("ent_fone_" + mb) || "");
