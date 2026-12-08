@@ -1097,11 +1097,9 @@ function desenhaMapaMb() {
   setTimeout(() => mapaMb.invalidateSize(), 50);
   camadaMb.clearLayers();
   const pts = [];
-  MINHAS.filter(i => i.status === "rota").forEach((i, n) => {
-    if (i.lat == null) return;
-    pts.push([i.lat, i.lng]);
-    L.marker([i.lat, i.lng], { icon: iconeEntrega("#e67e00", n + 1) }).addTo(camadaMb).bindPopup(`<b>${esc(i.nome)}</b><br>${esc(i.endereco)}<br>Pedido ${i.pedido}`);
-  });
+  const faltam = naRota();
+  faltam.forEach(i => { if (i.lat != null) pts.push([i.lat, i.lng]); });
+  desenhaFaltam(camadaMb, POS ? { lat: POS.lat, lng: POS.lng } : null, faltam, (i, dist) => `<b>${esc(i.nome)}</b><br>${esc(i.endereco)}<br>Pedido ${[i.pedido].concat(i.junto || []).join(" + ")}${dist ? `<br><b>A ${dist}</b>` : ""}`);
   if (POS) { pts.push([POS.lat, POS.lng]); L.marker([POS.lat, POS.lng], { icon: iconeMotoboy("#305186", "🛵") }).addTo(camadaMb); }
   if (pts.length) mapaMb.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
 }
@@ -1193,7 +1191,7 @@ function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
   mostra("telaLoja");
   if (!$("lojaDia").value) $("lojaDia").value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja", true); camLoja = L.layerGroup().addTo(mapaLoja); criaFocoMapa(); }
+  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja", true); camLoja = L.layerGroup().addTo(mapaLoja); criaFocoMapa(); ligaBotoesPino(mapaLoja); }
   setTimeout(() => mapaLoja.invalidateSize(), 100);
   atualizaLoja();
   clearInterval(lojaTimer); lojaTimer = setInterval(atualizaLoja, 15000);
@@ -1451,6 +1449,8 @@ function desenhaLoja() {
   document.querySelectorAll("[data-focomb]").forEach(c => c.onclick = ev => { if (ev.target.closest("button")) return; focaMotoboy(c.dataset.focomb); });
   document.querySelectorAll("[data-vermb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.vermb));
   desenhaModoMapa();
+  // Balão de um pino aberto (para mudar endereço / mover pino): não redesenha o mapa embaixo dele
+  if (!primeiraVista && mapaLoja._popup && mapaLoja.hasLayer(mapaLoja._popup)) return;
   if (COMPARA) return desenhaCompara();
   if (VER_ROTA) return desenhaRotaPronta();
   if (compCtl) compCtl.getContainer().classList.add("oculto");
@@ -1470,12 +1470,12 @@ function desenhaLoja() {
     const cor = e.status === "entregue" ? "#0E7C3A" : e.status === "rota" ? "#e67e00" : "#c62828";
     pts.push([e.lat, e.lng]);
     L.marker([e.lat, e.lng], { icon: iconeEntrega(cor, e.motoboy ? e.motoboy[0] : "?") }).addTo(camLoja)
-      .bindPopup(`<b>${esc(e.nome)}</b><br>${esc(e.endereco)}<br>Pedido ${e.pedido} · ${esc(e.motoboy)}<br>${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue" }[e.status] || "")}`);
+      .bindPopup(`<b>${esc(e.nome)}</b><br>${esc(e.endereco)}<br>Pedido ${e.pedido} · ${esc(e.motoboy)}<br>${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue" }[e.status] || "")}` + botoesPino(e));
   });
   pend.forEach(d => {
     if (d.lat == null) return;
     pts.push([d.lat, d.lng]);
-    L.marker([d.lat, d.lng], { icon: iconeEntrega("#607d8b", "•") }).addTo(camLoja).bindPopup(`<b>${esc(d.nome)}</b><br>${esc(d.endereco)}<br>Pedido ${d.pedido} · aguardando motoboy`);
+    L.marker([d.lat, d.lng], { icon: iconeEntrega("#607d8b", "•") }).addTo(camLoja).bindPopup(`<b>${esc(d.nome)}</b><br>${esc(d.endereco)}<br>Pedido ${d.pedido} · aguardando motoboy` + botoesPino(d));
   });
   pos.forEach(p => {
     const ll = [Number(p.lat), Number(p.lng)]; pts.push(ll);
@@ -1526,10 +1526,8 @@ function desenhaFoco() {
   const pop = e => `<b>${esc(e.nome)}</b><br>${esc(e.endereco || "")}<br>Pedido ${e.pedido} · ${esc(N.PAG_ROTULO[e.forma_pag] || N.PAG_ROTULO[e.pag] || "")}<br>${esc({ rota: "Falta entregar", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || "")}`;
   feitas.concat(prob).forEach(e => { if (e.lat == null) return; pts.push([e.lat, e.lng]);
     L.marker([e.lat, e.lng], { icon: iconeEntrega(e.status === "entregue" ? "#0E7C3A" : "#c62828", e.status === "entregue" ? "✓" : "!") }).addTo(camLoja).bindPopup(pop(e)); });
-  const linha = p ? [[Number(p.lat), Number(p.lng)]] : [];
-  faltam.forEach((e, n) => { if (e.lat == null) return; pts.push([e.lat, e.lng]); linha.push([e.lat, e.lng]);
-    L.marker([e.lat, e.lng], { icon: iconeEntrega("#e67e00", n + 1), zIndexOffset: 500 }).addTo(camLoja).bindPopup(pop(e)); });
-  if (linha.length > 1) L.polyline(linha, { color: "#ffb300", weight: 4, dashArray: "8 8", opacity: .95 }).addTo(camLoja).bindPopup("Rota que falta, na ordem");
+  faltam.forEach(e => { if (e.lat != null) pts.push([e.lat, e.lng]); });
+  desenhaFaltam(camLoja, p ? { lat: Number(p.lat), lng: Number(p.lng) } : null, faltam, (e, dist) => pop(e) + (dist ? `<br><b>A ${dist}</b> de onde ele está` : "") + botoesPino(e));
   if (p) { const ll = [Number(p.lat), Number(p.lng)]; pts.push(ll);
     L.marker(ll, { icon: iconeMotoboy(cor, "🛵"), zIndexOffset: 1000 }).addTo(camLoja).bindPopup(`<b>${esc(nome)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${p.velocidade ? "<br>" + Math.round(p.velocidade * 3.6) + " km/h" : ""}`); }
   const sem = minhas.filter(e => e.lat == null).length;
@@ -1538,7 +1536,7 @@ function desenhaFoco() {
     <div class="mini"><b>${MAPA_DIA ? "Dia todo" : ini ? "Rota atual (saiu " + hora(ini.getTime() + 2 * 60000) + ")" : "Sem rota na rua agora"}</b>${MAPA_DIA ? "" : ` · no dia: ${doDia.filter(e => e.status === "entregue").length} entregues`}</div>
     <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
     ${faltam[0] ? `<div class="mini">Próxima: ${esc(faltam[0].nome)}</div>` : ""}${sem ? `<div class="mini">${sem} pedido(s) sem local no mapa</div>` : ""}
-    <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · - - - rota que falta</div>
+    <div class="mini">${p ? "GPS " + haQuanto(p.em) : "sem GPS hoje"} · — caminho feito · <span style="color:#e69500">━ rota que falta</span> · toque no pino para mudar</div>
     <div class="linha"><button class="bt sec" id="focoTodos">Ver todos os motoboys</button><button class="bt sec" id="focoSeguiu">🧭 Seguiu a rota?</button></div>`;
   d.querySelector("#focoTodos").onclick = () => focaMotoboy(nome);
   d.querySelector("#focoSeguiu").onclick = () => abrirSeguiu(nome);
@@ -1973,10 +1971,33 @@ async function linhaPelasRuas(pontos) {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
     const j = await (await fetch("https://router.project-osrm.org/route/v1/driving/" + pontos.map(p => p.lng.toFixed(6) + "," + p.lat.toFixed(6)).join(";") + "?overview=full&geometries=geojson", { signal: ctl.signal })).json();
     clearTimeout(to);
-    if (j.routes && j.routes[0]) r = { linha: j.routes[0].geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })), km: j.routes[0].distance / 1000, ruas: true };
+    if (j.routes && j.routes[0]) r = { linha: j.routes[0].geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })), km: j.routes[0].distance / 1000, ruas: true,
+      trechos: (j.routes[0].legs || []).map(l => ({ km: l.distance / 1000, min: l.duration / 60 })) };
   } catch (e) { log("osrm", e.message); }
-  if (!r) { let km = 0; for (let i = 1; i < pontos.length; i++) km += N.distM(pontos[i - 1], pontos[i]) / 1000; r = { linha: pontos, km: km * 1.3, ruas: false }; }
+  if (!r) { const trechos = []; for (let i = 1; i < pontos.length; i++) { const km = N.distM(pontos[i - 1], pontos[i]) / 1000 * 1.3; trechos.push({ km, min: km / 25 * 60 }); }
+    r = { linha: pontos, km: trechos.reduce((a, t) => a + t.km, 0), ruas: false, trechos }; }
   return RUAS_CACHE[k] = r;
+}
+// Rota que falta (Wellington 08/12): desenhada pelas ruas (OSRM grátis; sem internet/servidor, linha reta), pinos numerados
+// com distância e tempo acumulados desde onde o motoboy está. Navegação continua pelo Google Maps ("Ir").
+let ROTA_DESENHO = 0;
+function desenhaFaltam(camada, origem, faltam, popup, cor) {
+  const token = ++ROTA_DESENHO, com = faltam.filter(e => e.lat != null);
+  const marcas = com.map((e, n) => L.marker([e.lat, e.lng], { icon: iconeEntrega(cor || "#e67e00", n + 1), zIndexOffset: 500 }).addTo(camada).bindPopup(popup(e, null)));
+  const pontos = (origem ? [origem] : []).concat(com.map(e => ({ lat: Number(e.lat), lng: Number(e.lng) })));
+  if (pontos.length < 2) return marcas;
+  const reta = L.polyline(pontos.map(p => [p.lat, p.lng]), { color: "#ffb300", weight: 4, dashArray: "8 8", opacity: .9 }).addTo(camada);
+  linhaPelasRuas(pontos).then(r => {
+    if (token !== ROTA_DESENHO || !camada.hasLayer(reta)) return;
+    if (r.ruas) { camada.removeLayer(reta);
+      L.polyline(r.linha.map(p => [p.lat, p.lng]), { color: "#fff", weight: 7, opacity: .8 }).addTo(camada);
+      L.polyline(r.linha.map(p => [p.lat, p.lng]), { color: "#ffb300", weight: 4, opacity: .95 }).addTo(camada).bindPopup(`Rota que falta: ${r.km.toFixed(1).replace(".", ",")} km pelas ruas`); }
+    let km = 0, min = 0; const off = origem ? 0 : 1;
+    marcas.forEach((m, n) => { const t = r.trechos[n - off]; if (!t) return; km += t.km; min += t.min;
+      const txt = `${km.toFixed(1).replace(".", ",")} km · ${Math.max(1, Math.round(min))} min`;
+      m.bindTooltip(`${n + 1}º · ${txt}`, { direction: "top", offset: [0, -28] }); m.setPopupContent(popup(com[n], txt)); });
+  }).catch(() => {});
+  return marcas;
 }
 function localEnt(e) { return e.lat != null ? { lat: Number(e.lat), lng: Number(e.lng) } : e.e_lat != null ? { lat: e.e_lat, lng: e.e_lng } : null; }
 async function analisaSaida(nome, g, proxima) {
@@ -2415,6 +2436,50 @@ async function detalhePedido(x) {
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
     on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
     on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
+  });
+}
+// Gestor (Wellington 08/12): tocar no pino e já mudar o endereço ou arrastar o pino para o lugar certo.
+function botoesPino(e) {
+  if (!e || e.status === "entregue" || e.status === "nao_entregue") return "";
+  return `<div style="display:flex;gap:6px;margin-top:8px"><button class="bt sec" style="padding:5px 8px;font-size:13px" data-pend="${e.pedido}">📍 Mudar endereço</button><button class="bt sec" style="padding:5px 8px;font-size:13px" data-ppino="${e.pedido}">✋ Mover pino</button></div>`;
+}
+function achaPedidoMapa(n) { n = Number(n); return (LOJA.ents || []).find(x => x.pedido === n && x.status === "rota") || (LOJA.pendTodos || LOJA.pend || []).find(x => x.pedido === n); }
+function ligaBotoesPino(m) {
+  m.on("popupopen", ev => {
+    const el = ev.popup.getElement(); if (!el) return;
+    el.querySelectorAll("[data-pend]").forEach(b => b.onclick = () => { const e = achaPedidoMapa(b.dataset.pend); if (!e) return; m.closePopup();
+      mudarEndereco(e.pedido, e, e.status === "rota" ? e : null); });
+    el.querySelectorAll("[data-ppino]").forEach(b => b.onclick = () => { const e = achaPedidoMapa(b.dataset.ppino); if (!e) return; m.closePopup(); moverPinoGestor(e); });
+  });
+}
+function moverPinoGestor(e) {
+  const ini = e.lat != null ? { lat: Number(e.lat), lng: Number(e.lng) } : N.LOJA;
+  janela(`<h2>✋ Mover pino · pedido ${e.pedido}</h2><div class="mini">${esc(e.nome || "")} · ${esc(e.endereco || "")}${e.bairro ? " — " + esc(e.bairro) : ""}</div>
+    <p class="mini">Arraste o pino vermelho (ou clique no mapa) até a porta do cliente. Fica guardado como local confirmado deste cliente.</p>
+    <div id="mapaPino" style="height:55vh;border-radius:10px"></div>
+    ${e.status === "rota" && e.motoboy ? `<p class="aviso" style="text-align:left">O pedido está com ${esc(e.motoboy)}: o mapa dele atualiza e ele recebe um aviso.</p>` : ""}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Salvar aqui</button></div>`, c => {
+    const m = novoMapa("mapaPino", true); m.setView([ini.lat, ini.lng], 17);
+    const pino = L.marker([ini.lat, ini.lng], { draggable: true, icon: iconeEntrega("#d32f2f", "📍") }).addTo(m);
+    m.on("click", ev => pino.setLatLng(ev.latlng));
+    setTimeout(() => m.invalidateSize(), 60);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = async () => {
+      const ll = pino.getLatLng(), lat = +ll.lat.toFixed(6), lng = +ll.lng.toFixed(6);
+      const ks = e.endInformado ? N.chavesLocal(e).filter(k => k.startsWith("end:")) : N.chavesLocal(e);
+      if (!ks.length) return toast("Pedido sem telefone nem endereço: não tem como guardar o local.");
+      const end = [e.endereco, e.bairro].filter(Boolean).join(" - ");
+      try {
+        for (const k of ks) await sql(`insert into entregas.local_cliente(chave, lat, lng, fonte, endereco) values ($1,$2,$3,'manual',$4)
+          on conflict (chave) do update set lat = excluded.lat, lng = excluded.lng, fonte = 'manual', endereco = excluded.endereco, atualizado_em = now()`, [k, lat, lng, end]);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'local_corrigido',$2,$3::jsonb)", [e.motoboy || null, e.pedido, JSON.stringify({ lat, lng, por: "loja", antes: e.lat != null ? { lat: e.lat, lng: e.lng } : null })]);
+        if (e.status === "rota" && e.motoboy) await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [e.motoboy,
+          JSON.stringify({ texto: `📍 A loja corrigiu no mapa o local de ${e.nome || "cliente"} (pedido ${e.pedido}). Use "Organizar rota" se quiser refazer a ordem.`, de: "loja" })]);
+        ks.forEach(k => LOCAIS[k] = { lat, lng, fonte: "manual", endereco: end });
+        fechaJanela(); toast("📍 Local do pedido " + e.pedido + " salvo" + (e.status === "rota" && e.motoboy ? ". " + e.motoboy + " foi avisado." : ""), 5000);
+        atualizaLoja();
+      } catch (er) { toast("Erro: " + er.message); }
+    };
   });
 }
 // Mudar endereço (Wellington 07/12): cliente muda no meio do trajeto, ou o pedido sai com endereço a corrigir.
