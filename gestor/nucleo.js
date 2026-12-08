@@ -542,7 +542,39 @@
     if (uteis <= 1) return "cobrar";
     return "atrasado";
   }
-  const api = { prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // Pedidos do mesmo cliente na mesma rota (Wellington 08/12: cliente fez um pedido e depois outro, paga tudo de uma vez).
+  // Junta quem tem o mesmo cliente (não genérico), o mesmo telefone ou o mesmo endereço. Devolve grupos na ordem da rota;
+  // o 1º de cada grupo é o "líder" (o cartão que aparece). separados = pedidos que o motoboy pediu para não juntar.
+  function juntarMesmoCliente(itens, separados) {
+    const sep = separados || new Set(), dono = {}, grupos = [];
+    for (const i of itens) {
+      if (sep.has(Number(i.pedido))) { grupos.push([i]); continue; }
+      const ks = chavesLocal(Object.assign({ fones: [] }, i));
+      const g = ks.map(k => dono[k]).find(Boolean);
+      if (g) g.push(i); else grupos.push([i]);
+      const alvo = g || grupos[grupos.length - 1];
+      ks.forEach(k => { if (!dono[k]) dono[k] = alvo; });
+    }
+    // O pedido sem endereço (ex.: o 2º pedido só com FONE/PGTO) usa o endereço do outro pedido do mesmo cliente
+    grupos.forEach(g => {
+      const com = g.find(i => i.endereco);
+      if (com) g.forEach(i => { if (!i.endereco) { i.endereco = com.endereco; i.bairro = com.bairro || ""; if (!i.referencia) i.referencia = com.referencia; i.endDoPedido = com.pedido; } });
+      const loc = g.find(i => i.lat != null);
+      if (loc) g.forEach(i => { if (i.lat == null) { i.lat = loc.lat; i.lng = loc.lng; i.fonteLocal = loc.fonteLocal; } });
+    });
+    return grupos;
+  }
+  // Um pagamento só para vários pedidos: cada pedido fica com o seu valor; o 1º leva a sobra (ou a falta) e o troco.
+  function dividirPagamento(itens, valor, troco) {
+    if (valor == null) return itens.map(() => ({ valor: null, troco: troco == null ? null : 0 }));
+    const r = x => Math.round(x * 100) / 100;
+    let resto = Number(valor);
+    const out = itens.map(() => null);
+    for (let k = itens.length - 1; k >= 1; k--) { const v = r(Math.min(Number(itens[k].total || 0), Math.max(0, resto))); out[k] = { valor: v, troco: troco == null ? null : 0 }; resto = r(resto - v); }
+    out[0] = { valor: r(resto), troco: troco == null ? null : Number(troco) };
+    return out;
+  }
+  const api = { juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

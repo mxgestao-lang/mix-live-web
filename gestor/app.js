@@ -242,8 +242,30 @@ function posicionaItem(i) {
   if (!i.endereco) for (const k of ks) { const l = LOCAIS[k]; if (k.startsWith("tel:") && l && l.endereco) { i.endereco = l.endereco; i.endPeloFone = true; break; } }
 }
 
+// Pedidos do mesmo cliente na rota viram um cartão só, com um pagamento só (Wellington 08/12, ex.: 014985 + 014993 da KAILA).
+// Cada pedido continua com o seu número, o seu valor e a sua prestação. O motoboy pode separar.
+const SEPARADOS = new Set(JSON.parse(localStorage.getItem("ent_separados") || "[]"));
+function agrupaRota() {
+  MINHAS.forEach(i => { delete i.junto; delete i._membroDe; });
+  N.juntarMesmoCliente(MINHAS.filter(i => i.status === "rota"), SEPARADOS).forEach(g => {
+    if (g.length < 2) return;
+    g[0].junto = g.slice(1).map(x => x.pedido);
+    g.slice(1).forEach(x => x._membroDe = g[0].pedido);
+  });
+}
+const membros = i => [i].concat((i.junto || []).map(p => item(p)).filter(Boolean));
+const totalGrupo = i => Math.round(membros(i).reduce((a, x) => a + Number(x.total || 0), 0) * 100) / 100;
+const lider = i => i && i._membroDe ? item(i._membroDe) || i : i;
+const naRota = () => MINHAS.filter(x => x.status === "rota" && !x._membroDe);
+async function separaPedidos(i) {
+  if (!await pergunta("Separar pedidos", `Os pedidos ${membros(i).map(x => x.pedido).join(" + ")} vão voltar a ser entregas separadas, cada uma com o seu pagamento.`, "Separar")) return;
+  (i.junto || []).forEach(p => SEPARADOS.add(Number(p)));
+  localStorage.setItem("ent_separados", JSON.stringify([...SEPARADOS].slice(-200)));
+  desenhaMotoboy();
+}
 function desenhaMotoboy() {
-  const rota = MINHAS.filter(i => i.status === "rota" || i.status === "nao_entregue");
+  agrupaRota();
+  const rota = MINHAS.filter(i => (i.status === "rota" && !i._membroDe) || i.status === "nao_entregue");
   const feitas = MINHAS.filter(i => i.status === "entregue");
   const a = N.acerto(MINHAS.filter(i => i.status !== "rota" || true));
   $("pcEntregues").textContent = feitas.length;
@@ -324,7 +346,7 @@ function resumoFeitas(a) {
 function rotuloPag(i) {
   const p = i.pag || "x";
   let t = N.PAG_ROTULO[i.pag] || "Pagamento?";
-  if (i.pag === "dinheiro" || i.pag === "cartao") t += " · cobrar " + N.brl(i.total);
+  if (i.pag === "dinheiro" || i.pag === "cartao") t += " · cobrar " + N.brl(i.status === "rota" ? totalGrupo(i) : i.total);
   if (i.pag === "boleto") t += " · entregar boleto";
   if (i.pag === "pix") t += " · conferir pago";
   return `<span class="pag ${p}">${esc(t)}</span>`;
@@ -339,6 +361,8 @@ function cardEntrega(i, n, naRota) {
     <div class="l1"><div>${n ? `<span class="num">${n}</span> ` : ""}<span class="cli">${esc(i.nome)}</span>
       <div class="mini">Pedido ${i.pedido}${i.vendedor ? " · " + esc(i.vendedor) : ""}${i.total ? " · " + N.brl(i.total) : ""}${i.situacao && i.situacao !== "FINALIZADO" ? " · ⚠️ " + esc(i.situacao) + " no VR" : ""}</div></div>
       ${naRota && i.status === "rota" ? `<div class="mover"><button data-sobe="${i.pedido}">▲</button><button data-desce="${i.pedido}">▼</button></div>` : ""}</div>
+    ${i.junto && i.junto.length && i.status === "rota" ? `<div class="st rota">🧾 Mesmo cliente: <b>${membros(i).length} pedidos juntos</b> (${membros(i).map(x => x.pedido + " " + N.brl(x.total)).join(" + ")}) · <b>cobrar ${N.brl(totalGrupo(i))}</b> numa passada só</div>` : ""}
+    ${i.endDoPedido ? `<div class="ref">📦 Endereço do pedido ${i.endDoPedido} (mesmo cliente)</div>` : ""}
     ${i.prioridade && i.status === "rota" ? `<div class="st nao_entregue">⭐ PRIORIDADE: o cliente pediu urgência, entregue primeiro.</div>` : ""}
     ${i.semDados ? `<div class="ref">Dados do pedido ainda não chegaram do VR (até 10 min).</div>` : ""}
     <div class="end">${esc(i.endereco || "Endereço não informado")}${i.bairro ? " — " + esc(i.bairro) : ""}</div>
@@ -367,6 +391,7 @@ function cardEntrega(i, n, naRota) {
       <button class="bt sec" data-end="${i.pedido}">✏️ Endereço</button>
       <button class="bt sec" data-ajusta="${i.pedido}" style="grid-column:span 2">✋ Ajustar no mapa</button>
       <button class="bt sec" data-passa="${i.pedido}" style="grid-column:span 2">⇄ Passar para colega</button>
+      ${i.junto && i.junto.length ? `<button class="bt sec" data-separa="${i.pedido}" style="grid-column:span 2">✂️ Separar pedidos</button>` : ""}
     </div>` : ""}
     ${i.status === "entregue" ? `<div class="botoes"><button class="bt sec" data-ajusta="${i.pedido}" style="grid-column:span 2">✋ Ajustar local no mapa</button></div>` : ""}
   </div>`;
@@ -380,6 +405,7 @@ function ligaBotoesCards() {
   on("ok", i => dialogEntregue(i));
   on("prob", i => opcoesChegada(i, false));
   on("passa", i => oferecerTransferencia(i));
+  on("separa", i => separaPedidos(i));
   on("aqui", i => clienteAqui(i));
   on("end", i => pedirEndereco(i, "", !(Number(i.frete) > 0) && !i.freteExtra && (i.retirada || i.endInformado)));
   on("ajusta", i => ajustaNoMapa(i));
@@ -594,10 +620,13 @@ function pedirEndereco(i, motivo, comFrete) {
 }
 
 /* ----- entregue / problema ----- */
-function dialogEntregue(i) {
+function dialogEntregue(i0) {
+  // Vários pedidos do mesmo cliente: a tela mostra o total somado e o troco somado; finalizaGrupo divide por pedido
+  const ms = membros(i0), i = Object.assign({}, i0, ms.length > 1 ? { total: totalGrupo(i0), pedido: ms.map(x => x.pedido).join(" + "),
+    troco_levado: ms.reduce((a, x) => a + Number(x.troco_levado || 0), 0) || i0.troco_levado } : {});
   let forma = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag] || "";
   janela(`<h2>Entrega finalizada — ${esc(i.nome)}</h2>
-    <div class="mini">Pedido ${i.pedido} · total ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
+    <div class="mini">Pedido${ms.length > 1 ? "s" : ""} ${i.pedido} · total ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
     <label>Como o cliente pagou?</label>
     <div class="opcoes">${["dinheiro", "cartao", "pix", "boleto", "pago", "outro"].map(f => `<button class="bt sec ${f === forma ? "marcado" : ""}" data-f="${f}">${esc({ dinheiro: "💵 Dinheiro", cartao: "💳 Cartão", pix: "PIX", boleto: "🧾 Boleto entregue", pago: "Já estava pago", outro: "Outro / não pagou" }[f])}</button>`).join("")}</div>
     <div id="jValores"></div>
@@ -626,9 +655,16 @@ function dialogEntregue(i) {
       const valor = rec ? Number(rec.value || 0) : null, troco = tr ? Number(tr.value || 0) : null;
       const obs = c.querySelector("#jObs").value.trim();
       fechaJanela();
-      await finaliza(i, "entregue", { forma, valor, troco, obs });
+      await finalizaGrupo(i0, "entregue", { forma, valor, troco, obs });
     };
   });
+}
+async function finalizaGrupo(i, status, o) {
+  const ms = membros(lider(i));
+  if (ms.length < 2) return finaliza(i, status, o);
+  const partes = status === "entregue" ? N.dividirPagamento(ms, o.valor, o.troco) : ms.map(() => ({ valor: o.valor, troco: o.troco }));
+  const junto = ms.map(x => x.pedido);
+  for (let k = 0; k < ms.length; k++) await finaliza(ms[k], status, Object.assign({}, o, partes[k], { junto }));
 }
 async function finaliza(i, status, o) {
   const p = POS && POS.precisao <= 150 ? POS : null;
@@ -637,7 +673,7 @@ async function finaliza(i, status, o) {
     [i.pedido, EU, status, new Date().toISOString(), o.forma || null, o.valor, o.troco, o.motivo || null, o.obs || null, p && p.lat, p && p.lng, p && p.precisao, Number(i.troco_levado) || null]);
   if (status === "entregue" && p && p.precisao <= 80) aprendeLocal(i, p, "gps_entrega");
   grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,$2,$3,$4::jsonb)", [EU, status === "entregue" ? "entrega_finalizada" : "nao_entregue", i.pedido,
-    JSON.stringify({ forma: o.forma || null, valor: o.valor, chegada: !!i.chegadaPerguntada,
+    JSON.stringify({ forma: o.forma || null, valor: o.valor, junto: o.junto || undefined, chegada: !!i.chegadaPerguntada,
       // conferência do endereço: distância entre onde o sistema achava que era o cliente e onde o motoboy entregou
       dist_m: status === "entregue" && p && i.lat != null && i.fonteLocal !== "entrega" ? Math.round(N.distM(i, p)) : null, fonte_antes: i.fonteLocal || (i.lat == null ? "sem_local" : null),
       gps: status === "entregue" && p ? { lat: p.lat, lng: p.lng, precisao: Math.round(p.precisao || 0) } : null })]);
@@ -773,7 +809,7 @@ const PERGUNTADO = new Set(JSON.parse(localStorage.getItem("ent_chegada") || "[]
 let chegadaPendente = null;
 function verificaChegada() {
   if (!POS || POS.precisao > 120 || !$("janela").classList.contains("oculto") && !document.hidden) return;
-  const i = MINHAS.find(x => x.status === "rota" && x.lat != null && !PERGUNTADO.has(x.pedido) && N.chegou(POS, x));
+  const i = naRota().find(x => x.lat != null && !PERGUNTADO.has(x.pedido) && N.chegou(POS, x));
   if (!i) return;
   PERGUNTADO.add(i.pedido); localStorage.setItem("ent_chegada", JSON.stringify([...PERGUNTADO].slice(-200)));
   i.chegadaPerguntada = true;
@@ -799,42 +835,67 @@ const BOLHA = { ativa: false, pedido: 0 };
 async function mostraBolha(i) {
   const B = plugin("Bolha"); if (!B || !i) return null;
   let pode = false; try { pode = (await B.pode()).ok; } catch (e) { return null; }
-  if (!pode) {
-    if (localStorage.getItem("ent_bolha_nao")) return null;
-    if (await pergunta("Botão por cima do mapa", "Para finalizar a entrega sem sair do Google Maps, permita que o Mix Entregas apareça sobre outros apps. Na tela que abrir, ative a opção e volte para o app.", "Permitir", "Agora não")) {
-      await B.pedirPermissao().catch(() => {}); return "permissao";
-    }
-    localStorage.setItem("ent_bolha_nao", "1"); return null;
-  }
-  const resto = MINHAS.filter(x => x.status === "rota").length;
+  const resto = naRota().length;
   const pag = N.PAG_ROTULO[i.pag] || "Pagamento?";
-  await B.mostrar({ pedido: i.pedido, titulo: (i.nome || "Pedido " + i.pedido),
-    texto: `Pedido ${i.pedido} · ${pag}${i.pag === "dinheiro" || i.pag === "cartao" ? " · cobrar " + N.brl(i.total) : ""}${i.troco ? " · " + i.troco : ""}\n${resto} entrega${resto === 1 ? "" : "s"} na rota` }).catch(() => {});
-  BOLHA.ativa = true; BOLHA.pedido = i.pedido;
+  const titulo = (i.nome || "Pedido " + i.pedido) + (i.junto && i.junto.length ? " (" + (i.junto.length + 1) + " pedidos)" : "");
+  const texto = `Pedido ${[i.pedido].concat(i.junto || []).join(" + ")} · ${pag}${i.pag === "dinheiro" || i.pag === "cartao" ? " · cobrar " + N.brl(totalGrupo(i)) : ""}${i.troco ? " · " + i.troco : ""}\n${resto} entrega${resto === 1 ? "" : "s"} na rota`;
+  if (!pode) {
+    // 1.0.73: em muitos celulares o Android bloqueia "sobrepor a outros apps" para app instalado fora da Play Store
+    // ("Acesso negado ao app / permissão restrita"). Sem a permissão, o mesmo botão vai numa notificação fixa:
+    // ele puxa a barra de cima por cima do Maps e toca "✅ Entregue ▶ Próxima". Pede a sobreposição só uma vez.
+    if (!localStorage.getItem("ent_bolha_nao")) {
+      localStorage.setItem("ent_bolha_nao", "1");
+      if (await pergunta("Botão por cima do mapa", "Para finalizar a entrega sem sair do Google Maps, permita que o Mix Entregas apareça sobre outros apps. Se o Android mostrar \"Acesso negado\", toque em Fechar: o botão fica na barra de notificações (puxe a barra de cima).", "Permitir", "Usar notificação")) {
+        await B.pedirPermissao().catch(() => {}); return "permissao";
+      }
+    }
+    if (!await notificaBolha(i, titulo, texto)) return null;
+    BOLHA.ativa = true; BOLHA.pedido = i.pedido; BOLHA.notif = true;
+    return "ok";
+  }
+  await B.mostrar({ pedido: i.pedido, titulo, texto }).catch(() => {});
+  BOLHA.ativa = true; BOLHA.pedido = i.pedido; BOLHA.notif = false;
   return "ok";
+}
+// Botão "Entregue ▶ Próxima" numa notificação fixa (não precisa de permissão restrita)
+async function notificaBolha(i, titulo, texto) {
+  const LN = plugin("LocalNotifications"); if (!LN) return false;
+  try {
+    ligaAcoesChegada(LN);
+    await LN.cancel({ notifications: [{ id: 777100 }] }).catch(() => {});
+    await LN.schedule({ notifications: [{ id: 777100, title: "🛵 " + titulo, body: texto.replace("\n", " · "), largeBody: texto, ongoing: true, autoCancel: false,
+      actionTypeId: "rota", extra: { pedido: i.pedido } }] });
+    return true;
+  } catch (e) { log("notificaBolha", e.message); return false; }
+}
+function escondeBolha() {
+  const B = plugin("Bolha"); if (B) B.esconder().catch(() => {});
+  const LN = plugin("LocalNotifications"); if (LN) LN.cancel({ notifications: [{ id: 777100 }] }).catch(() => {});
+  BOLHA.ativa = false;
 }
 function atualizaBolha() {
   const B = plugin("Bolha"); if (!B) return;
-  const n = MINHAS.find(x => x.status === "rota");
-  if (n) mostraBolha(n); else { B.esconder().catch(() => {}); BOLHA.ativa = false; }
+  const n = naRota()[0];
+  if (n) mostraBolha(n); else escondeBolha();
 }
 // Entrega com um toque: usa a forma combinada no pedido. Sem forma no pedido, abre a tela normal para escolher.
 async function entregaRapida(i) {
   const f = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag];
   if (!f) { toast("Escolha como o cliente pagou", 4000); dialogEntregue(i); return false; }
   let valor = null, troco = null;
-  if (f === "dinheiro") { valor = Math.max(i.total || 0, i.trocoPara || 0, (i.total || 0) + Number(i.troco_levado || 0)); troco = Math.max(0, Math.round((valor - (i.total || 0)) * 100) / 100); }
-  await finaliza(i, "entregue", { forma: f, valor, troco, obs: "finalizado pelo botão sobre o mapa" });
+  const T = totalGrupo(i), TL = membros(i).reduce((a, x) => a + Number(x.troco_levado || 0), 0);
+  if (f === "dinheiro") { valor = Math.max(T, i.trocoPara || 0, T + TL); troco = Math.max(0, Math.round((valor - T) * 100) / 100); }
+  await finalizaGrupo(i, "entregue", { forma: f, valor, troco, obs: "finalizado pelo botão sobre o mapa" });
   return true;
 }
 function seguirProxima() {
-  const n = MINHAS.find(x => x.status === "rota");
+  const n = naRota()[0];
   if (n) { toast("▶ Próxima: " + (n.nome || "pedido " + n.pedido), 2500); setTimeout(() => irPara(n), 700); }
-  else { const B = plugin("Bolha"); if (B) B.esconder().catch(() => {}); BOLHA.ativa = false; toast("🎉 Rota concluída! Pode voltar para a loja.", 6000); }
+  else { escondeBolha(); toast("🎉 Rota concluída! Pode voltar para a loja.", 6000); }
 }
 async function acaoNoMapa(acao, pedido) {
   fechaJanela(); chegadaPendente = null;
-  const i = MINHAS.find(x => x.pedido === Number(pedido));
+  const i = lider(MINHAS.find(x => x.pedido === Number(pedido)));
   if (!i || i.status !== "rota") return seguirProxima();
   PERGUNTADO.add(i.pedido);
   if (acao === "entregue") { if (await entregaRapida(i)) seguirProxima(); }
@@ -846,7 +907,8 @@ async function acaoNoMapa(acao, pedido) {
 let acoesLigadas = false;
 function ligaAcoesChegada(LN) {
   if (acoesLigadas) return; acoesLigadas = true;
-  LN.registerActionTypes({ types: [{ id: "chegada", actions: [{ id: "entregue", title: "✅ Entregue" }, { id: "fechado", title: "🔒 Fechado" }, { id: "depois", title: "⏰ Voltar depois" }] }] }).catch(() => {});
+  LN.registerActionTypes({ types: [{ id: "chegada", actions: [{ id: "entregue", title: "✅ Entregue" }, { id: "fechado", title: "🔒 Fechado" }, { id: "depois", title: "⏰ Voltar depois" }] },
+    { id: "rota", actions: [{ id: "entregue", title: "✅ Entregue ▶ Próxima" }, { id: "abrir", title: "⋯ Opções" }] }] }).catch(() => {});
   LN.addListener("localNotificationActionPerformed", a => {
     const p = a && a.notification && a.notification.extra && a.notification.extra.pedido;
     if (!p) return;
@@ -933,7 +995,7 @@ async function ocorrencia(i, k) {
     await salvaOrdem(rota);
     return toast("⏰ " + i.nome + " foi para o fim da rota");
   }
-  await finaliza(i, "nao_entregue", { motivo: o.motivo, obs: det, foto: !!foto });
+  await finalizaGrupo(i, "nao_entregue", { motivo: o.motivo, obs: det, foto: !!foto });
 }
 // Foto pela câmera do celular (input de arquivo com captura). Volta JPEG pequeno em base64.
 function tirarFoto() {
@@ -1287,9 +1349,15 @@ function dialogPrestar(e) {
          <label>Valor TOTAL recebido do motoboy neste pedido (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
       : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
          <p class="aviso" id="jDif"></p>`}
+    <p class="mini" id="jJunto"></p>
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
       ${precisa && (!e.acerto_em || faltaPagar) && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ ${faltaPagar ? "Receber o que falta" : "Recebido"}</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
+    // Pago junto com outro pedido do mesmo cliente (1.0.73): avisa para a loja conferir os dois
+    sql("select dados->>'junto' as j from entregas.evento where tipo = 'entrega_finalizada' and pedido = $1 and dados ? 'junto' order by em desc limit 1", [e.pedido]).then(r => {
+      const j = r[0] && JSON.parse(r[0].j || "[]").filter(p => Number(p) !== Number(e.pedido)); const el = c.querySelector("#jJunto");
+      if (j && j.length && el) el.innerHTML = `🧾 Cliente pagou junto com o${j.length > 1 ? "s pedidos" : " pedido"} <b>${j.join(", ")}</b> (um comprovante só). Bipe ${j.length > 1 ? "eles" : "ele"} também.`;
+    }).catch(() => {});
     const f2 = c.querySelector("#jFecha"); if (f2) f2.onclick = fechaJanela;
     const val = c.querySelector("#jVal");
     if (val) val.oninput = () => { const d = Number(val.value || 0) - v; c.querySelector("#jDif").textContent = Math.abs(d) >= 0.01 ? (d < 0 ? "⚠️ Faltando " : "Sobrando ") + N.brl(Math.abs(d)) : ""; };
