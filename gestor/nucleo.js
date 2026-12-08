@@ -516,7 +516,33 @@
     l.forEach(e => { const u = g[g.length - 1]; if (u && new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000) u.push(e); else g.push([e]); });
     return g;
   }
-  const api = { agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // Quando o motoboy saiu da loja com o pedido: primeiro ponto de GPS dele depois do bipe a mais de 300 m da loja
+  // (e antes da entrega). Divide o tempo em "parado na loja" (bipe → saída) e "na rua" (saída → entrega).
+  function temposEntrega(e, trilhaDele, raio = 300) {
+    const bip = e.bipado_em ? +new Date(e.bipado_em) : null, fim = e.finalizado_em ? +new Date(e.finalizado_em) : null;
+    if (!bip) return { loja: null, rua: null, total: null, saida: null };
+    let saida = null;
+    for (const p of trilhaDele || []) {
+      const t = +new Date(p.em); if (t < bip) continue; if (fim && t > fim) break;
+      if (distM({ lat: Number(p.lat), lng: Number(p.lng) }, LOJA) > raio) { saida = t; break; }
+    }
+    const m = ms => Math.max(0, Math.round(ms / 60000));
+    return { saida, total: fim ? m(fim - bip) : null, loja: saida ? m(saida - bip) : null, rua: saida && fim ? m(fim - saida) : null };
+  }
+  // Prazo da prestação (Wellington 08/12): a loja fecha às 18h e a última leva sai por volta das 18h.
+  // Entregue até 17h30 → prestar no mesmo dia ("hoje"). Depois disso → "amanha" (acertar cedo no próximo dia, não é atraso).
+  // De dia anterior: "cobrar" (acertar já na abertura); aberto há mais de 1 dia útil (domingo não conta) → "atrasado".
+  function prazoPrestacao(finalizado, agora = Date.now()) {
+    const loc = t => new Date(+new Date(t) - 3 * 3600e3), f = loc(finalizado), n = loc(agora);
+    const dia = d => d.toISOString().slice(0, 10), minF = f.getUTCHours() * 60 + f.getUTCMinutes();
+    if (dia(f) === dia(n)) return minF < 17 * 60 + 30 ? "hoje" : "amanha";
+    let uteis = 0; const d = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
+    while (true) { d.setUTCDate(d.getUTCDate() + 1); if (dia(d) > dia(n)) break; if (d.getUTCDay() !== 0) uteis++; }
+    // uteis = dias úteis desde a entrega até hoje (contando hoje)
+    if (uteis <= 1) return "cobrar";
+    return "atrasado";
+  }
+  const api = { prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

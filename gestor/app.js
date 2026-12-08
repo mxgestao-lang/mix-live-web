@@ -257,7 +257,9 @@ function desenhaMotoboy() {
   let n = 0;
   $("listaRota").innerHTML = rota.length ? viagens.map((v, k) => (viagens.length > 1 ? `<div class="viagem">Viagem ${k + 1} de ${viagens.length}${k ? " · volte à loja para carregar" : ""}</div>` : "") +
     v.map(i => cardEntrega(i, ++n, true)).join("")).join("") :
+    (pr.totalFalta ? `<div class="vazio" style="padding:10px 0 4px">Rota terminada. <b>Acerte na loja</b> (o que entregou depois das 17h30 fica para amanhã cedo):</div>` + cardPrestacao() : "") +
     `<div class="vazio">Nenhuma entrega na rota.<br>Bipe o código do pedido para começar.</div>`;
+  lembraPrestacao(rota.length, pr);
   $("listaFeitas").innerHTML = feitas.length ? resumoFeitas(a) + feitas.slice().reverse().map(i => cardEntrega(i, null, false)).join("") :
     `<div class="vazio">Nenhuma entrega feita hoje ainda.</div>`;
   ligaBotoesCards();
@@ -277,6 +279,27 @@ function avisaAcertos() {
   const LN = plugin("LocalNotifications");
   if (LN) LN.schedule({ notifications: [{ id: Date.now() % 2000000000, title: "Prestação de contas", body: txt }] }).catch(() => {});
 }
+// Prestação no mesmo dia (Wellington 08/12): a partir das 17h, ou quando ele volta para a loja com a rota vazia,
+// o app mostra o que falta acertar (uma vez por dia às 17h; na loja, no máximo de hora em hora).
+function lembraPrestacao(naRota, pr, naLoja) {
+  if (!pr || !pr.totalFalta || !$("janela").classList.contains("oculto")) return;
+  const h = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" })) % 24, dia = new Date().toDateString();
+  const cl = pr.falta.map(i => ({ i, pz: i.finalizado_em ? N.prazoPrestacao(i.finalizado_em) : "hoje" }));
+  const antigas = cl.filter(x => x.pz === "cobrar" || x.pz === "atrasado"), deHoje = cl.filter(x => x.pz === "hoje");
+  let lista, titulo;
+  const kManha = "ent_lpman_" + EU, k17 = "ent_lp17_" + EU, kLoja = "ent_lploja_" + EU;
+  if (antigas.length && localStorage.getItem(kManha) !== dia) { localStorage.setItem(kManha, dia); lista = antigas; titulo = "💰 Acerte agora: prestação de dias anteriores"; }
+  else if (naLoja && !naRota && (antigas.length || deHoje.length) && Date.now() - Number(localStorage.getItem(kLoja) || 0) > 3600e3) { localStorage.setItem(kLoja, Date.now()); lista = antigas.concat(deHoje); titulo = "💰 Você está na loja: acerte a prestação"; }
+  else if (!naRota && h >= 17 && deHoje.length && localStorage.getItem(k17) !== dia) { localStorage.setItem(k17, dia); lista = deHoje; titulo = "💰 Acerte antes de a loja fechar (18h)"; }
+  else return;
+  const tot = lista.reduce((a, x) => a + N.valorPrestar(x.i) - (x.i.acerto_em ? Number(x.i.acerto_valor || 0) : 0), 0);
+  janela(`<h2>${titulo}</h2><p>Falta prestar <b>${N.brl(tot)}</b> de ${lista.length} pedido${lista.length === 1 ? "" : "s"}:</p>
+    ${lista.map(x => `<div class="pl" style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid #eee"><span>Ped. ${x.i.pedido} · ${esc(N.PAG_ROTULO[N.formaDe(x.i)] || "")}${x.pz === "atrasado" ? ' <b style="color:#c62828">⚠️ atrasado</b>' : ""}</span><b>${N.brl(N.valorPrestar(x.i))}</b></div>`).join("")}
+    <p class="mini">Entregue o dinheiro e os comprovantes no caixa. A loja bipa cada pedido para confirmar. O que você entregar depois das 17h30 fica para acertar amanhã cedo.</p>
+    <div class="linha-bt"><button class="bt pri" id="jSim">OK, vou acertar</button></div>`, c => c.querySelector("#jSim").onclick = fechaJanela);
+  const LN = plugin("LocalNotifications");
+  if (LN && document.hidden) LN.schedule({ notifications: [{ id: 777001, title: "Acerte a prestação na loja", body: `Falta prestar ${N.brl(tot)} de ${lista.length} pedido(s).` }] }).catch(() => {});
+}
 function cardPrestacao() {
   const r = N.resumoPrestacao(MINHAS);
   if (!r.totalPrestar) return "";
@@ -286,8 +309,9 @@ function cardPrestacao() {
   return `<div class="card prest ${r.totalFalta ? "aberto" : "ok"}">
     <div class="pt">${r.totalFalta ? `⏳ Em aberto: ${N.brl(r.totalFalta)}` : "✅ Tudo acertado com a loja"}</div>
     <div class="mini">${r.totalFalta ? `${r.falta.length} pedido${r.falta.length === 1 ? "" : "s"} ainda para prestar na loja.` : `Você não deve nada. Último acerto às ${hora(ult)}.`}</div>
-    ${r.falta.map(i => { const v = N.valorPrestar(i), pago = i.acerto_em ? Number(i.acerto_valor || 0) : 0;
-      return linha(i, pago ? `falta ${N.brl(v - pago)} (pagou ${N.brl(pago)})` : N.brl(v)); }).join("")}
+    ${r.falta.map(i => { const v = N.valorPrestar(i), pago = i.acerto_em ? Number(i.acerto_valor || 0) : 0, pz = i.finalizado_em ? N.prazoPrestacao(i.finalizado_em) : "hoje";
+      const tag = { amanha: ` <span class="mini">· acertar amanhã cedo</span>`, cobrar: ` <span class="mini" style="color:#c62828">· de ontem: acertar agora</span>`, atrasado: ` <b style="color:#c62828">· ⚠️ atrasado</b>` }[pz] || "";
+      return linha(i, (pago ? `falta ${N.brl(v - pago)} (pagou ${N.brl(pago)})` : N.brl(v)) + tag); }).join("")}
     ${ok.length ? `<div class="mini" style="margin-top:6px">Já acertado na loja: <b>${N.brl(r.totalRecebido)}</b></div>` + ok.map(i => linha(i, "✅ " + N.brl(i.acerto_valor) + " · " + hora(i.acerto_em))).join("") : ""}
   </div>`;
 }
@@ -707,6 +731,7 @@ async function ligaGPS() {
     $("gpsInfo").textContent = "GPS ligado · ±" + Math.round(POS.precisao) + " m";
     enviaPosicao(false);
     verificaChegada();
+    if (N.distM(POS, N.LOJA) < 200) lembraPrestacao(MINHAS.filter(i => i.status === "rota").length, N.resumoPrestacao(MINHAS), true);
   };
   if (BG) {
     try {
@@ -1140,6 +1165,9 @@ async function atualizaLoja() {
     setTimeout(aprendeSaidas, 3000);
     LOJA.rotas = await sql(`select id, numero, pedidos, km, bairros, status, motoboy, pega_em, criada_em from entregas.rota where status <> 'cancelada'
       and (dia = $1::date or status = 'aberta') order by status, numero`, [dia]).catch(() => []);
+    LOJA.prestAntigas = await sql(`select pedido, motoboy, status, troco, forma_pag, pag_previsto, valor_recebido, valor_pedido, troco_levado, finalizado_em, acerto_em, acerto_valor from entregas.entrega
+      where status = 'entregue' and acerto_em is null and coalesce(forma_pag, pag_previsto) in ('dinheiro','cartao','boleto')
+      and finalizado_em < ${ini} and finalizado_em > now() - interval '7 days' order by finalizado_em`, [dia]).catch(() => LOJA.prestAntigas || []);
     LOJA.transf = await sql(`select id, em, motoboy, pedido, tipo, dados from entregas.evento where tipo in ('transferencia','transf_oferta') and pedido is not null
       and em > now() - interval '12 hours' and em >= $1::date order by em desc limit 30`, [dia]).catch(() => LOJA.transf || []);
     LOJA.avisos = await sql(`select a.pedido, a.fone, a.token, a.motoboy from entregas.aviso_cliente a where a.enviado_em is null and a.erro is null and a.fone is not null
@@ -1152,7 +1180,7 @@ async function atualizaLoja() {
     (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).forEach(x => naRotaAberta.add(Number(x.pedido))));
     LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), r.end_novo ? { endereco: r.end_novo, bairro: r.bai_novo || "", endInformado: true } : {}, { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
     LOJA.pend = LOJA.pendTodos.filter(d => !naRotaAberta.has(d.pedido));
-    LOJA.pos = pos; LOJA.trilha = trilha;
+    LOJA.pos = pos; LOJA.trilha = trilha; indexaTrilha();
     avisaMudancas(dia);
     await carregaLocais(LOJA.ents.concat(LOJA.pendTodos));
     geocodificaFaltando(LOJA.pendTodos);
@@ -2055,9 +2083,21 @@ function desenhaAlertas() {
       bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-albusca="${t.pedido}">Ver pedido</button>` }));
   // 4) prestação em aberto depois das 18h
   const h = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" }));
+  // a loja fecha às 18h: depois das 18h cobra só o que foi entregue até 17h30; o resto fica "amanhã cedo" (não é atraso)
+  const somaFalta = l => l.reduce((a, e) => a + N.valorPrestar(e) - (e.acerto_em ? Number(e.acerto_valor || 0) : 0), 0);
+  const porMb = (l, f) => [...new Set(l.map(e => e.motoboy))].map(n => { const x = l.filter(e => e.motoboy === n); return `${esc(n)} ${N.brl(somaFalta(x))} (${x.length})${f ? f(x) : ""}`; }).join(" · ");
   if (h >= 18) {
-    const ab = MOTOBOYS.map(m => ({ m, r: N.resumoPrestacao(LOJA.ents.filter(e => e.motoboy === m.nome)) })).filter(x => x.r.totalFalta > 0);
-    if (ab.length) al.push({ k: "prest" + h, nivel: "medio", txt: `💰 <b>Prestação em aberto</b>: ${ab.map(x => `${esc(x.m.nome)} ${N.brl(x.r.totalFalta)} (${x.r.falta.length} pedido${x.r.falta.length > 1 ? "s" : ""})`).join(" · ")}`,
+    const falta = LOJA.ents.filter(e => N.resumoPrestacao([e]).totalFalta > 0);
+    const hoje = falta.filter(e => N.prazoPrestacao(e.finalizado_em) === "hoje"), amanha = falta.filter(e => N.prazoPrestacao(e.finalizado_em) === "amanha");
+    if (hoje.length) al.push({ k: "prest" + h, nivel: "medio", txt: `💰 <b>Prestação de hoje em aberto</b> (entregues até 17h30): ${porMb(hoje)}${amanha.length ? ` <span class="mini">· ${amanha.length} entregue${amanha.length > 1 ? "s" : ""} depois das 17h30 fica${amanha.length > 1 ? "m" : ""} para amanhã cedo</span>` : ""}`,
+      bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="prest">Ver</button>` });
+  }
+  // de dias anteriores: cobrar na abertura; mais de 1 dia útil em aberto = atrasado (alerta forte)
+  const ant = (LOJA.prestAntigas || []).map(e => Object.assign({}, e, { pz: N.prazoPrestacao(e.finalizado_em) }));
+  if (ant.length && diaLoja() === hojeLocal()) {
+    const atr = ant.filter(e => e.pz === "atrasado");
+    al.push({ k: "prant" + ant.length + "_" + atr.length, nivel: atr.length ? "forte" : "medio",
+      txt: `💰 <b>Acertar agora</b> (entregues em dias anteriores): ${porMb(ant, x => { const a = x.filter(e => e.pz === "atrasado").length; return a ? ` <b style="color:#c62828">⚠️ ${a} atrasado${a > 1 ? "s" : ""} (+1 dia útil)</b>` : ""; })}`,
       bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="prest">Ver</button>` });
   }
   // 4) fechamento do dia: abre sozinho uma vez às 18h30
@@ -2084,14 +2124,16 @@ function fechamentoDia() {
     const t = es.filter(e => e.status === "entregue" && e.finalizado_em && e.bipado_em).map(e => (new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000).filter(v => v >= 0 && v < 600);
     const f = k => r.formas[k] || { valor: 0, recValor: 0, faltaValor: 0 };
     return { n, ent: es.filter(e => e.status === "entregue").length, prob: es.filter(e => e.status === "nao_entregue").length, rua: es.filter(e => e.status === "rota").length,
-      tm: t.length ? Math.round(t.reduce((a, b) => a + b, 0) / t.length) : null, din: f("dinheiro"), car: f("cartao"), bol: f("boleto"), pix: f("pix"), falta: r.totalFalta, km: kmDoDia(n) }; });
+      tm: t.length ? Math.round(t.reduce((a, b) => a + b, 0) / t.length) : null,
+      ...(() => { const tl = es.filter(e => e.status === "entregue" && e.finalizado_em).map(temposDe).filter(x => x.loja != null && x.loja <= 600 && x.rua <= 600);
+        const md = l => l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null; return { tl: md(tl.map(x => x.loja)), tr: md(tl.map(x => x.rua)) }; })(), din: f("dinheiro"), car: f("cartao"), bol: f("boleto"), pix: f("pix"), falta: r.totalFalta, km: kmDoDia(n) }; });
   const tot = k => lin.reduce((a, x) => a + (typeof x[k] === "number" ? x[k] : 0), 0);
-  const txt = `*Fechamento ${new Date().toLocaleDateString("pt-BR")}*\n` + lin.map(x => `${x.n}: ${x.ent} entregue(s)${x.prob ? ", " + x.prob + " problema(s)" : ""}${x.rua ? ", " + x.rua + " na rua" : ""} · tempo médio ${x.tm != null ? x.tm + " min" : "—"} · ${x.km} km\n  Dinheiro ${N.brl(x.din.valor)} · Cartão ${N.brl(x.car.valor)} · Boleto ${N.brl(x.bol.valor)} · PIX ${N.brl(x.pix.valor)}\n  ${x.falta ? "FALTA PRESTAR " + N.brl(x.falta) : "prestação ok"}`).join("\n") + `\nTotal: ${tot("ent")} entregas · falta prestar ${N.brl(tot("falta"))}`;
+  const txt = `*Fechamento ${new Date().toLocaleDateString("pt-BR")}*\n` + lin.map(x => `${x.n}: ${x.ent} entregue(s)${x.prob ? ", " + x.prob + " problema(s)" : ""}${x.rua ? ", " + x.rua + " na rua" : ""} · tempo médio ${x.tm != null ? x.tm + " min" : "—"}${x.tl != null ? ` (loja ${x.tl} + rua ${x.tr})` : ""} · ${x.km} km\n  Dinheiro ${N.brl(x.din.valor)} · Cartão ${N.brl(x.car.valor)} · Boleto ${N.brl(x.bol.valor)} · PIX ${N.brl(x.pix.valor)}\n  ${x.falta ? "FALTA PRESTAR " + N.brl(x.falta) : "prestação ok"}`).join("\n") + `\nTotal: ${tot("ent")} entregas · falta prestar ${N.brl(tot("falta"))}`;
   janela(`<h2>📋 Fechamento do dia</h2>
-    <div style="overflow:auto"><table class="tab"><tr><th>Entregador</th><th>Entregas</th><th>Prob.</th><th>Na rua</th><th>Tempo médio</th><th>Km (GPS)</th><th>Dinheiro</th><th>Cartão</th><th>Boleto</th><th>PIX</th><th>Falta prestar</th></tr>
-    ${lin.map(x => `<tr><td><b>${esc(x.n)}</b></td><td>${x.ent}</td><td>${x.prob}</td><td>${x.rua}</td><td>${x.tm != null ? x.tm + " min" : "—"}</td><td>${x.km}</td><td>${N.brl(x.din.valor)}</td><td>${N.brl(x.car.valor)}</td><td>${N.brl(x.bol.valor)}</td><td>${N.brl(x.pix.valor)}</td>
+    <div style="overflow:auto"><table class="tab"><tr><th>Entregador</th><th>Entregas</th><th>Prob.</th><th>Na rua</th><th>Tempo médio</th><th>Parado na loja</th><th>Na rua</th><th>Km (GPS)</th><th>Dinheiro</th><th>Cartão</th><th>Boleto</th><th>PIX</th><th>Falta prestar</th></tr>
+    ${lin.map(x => `<tr><td><b>${esc(x.n)}</b></td><td>${x.ent}</td><td>${x.prob}</td><td>${x.rua}</td><td>${x.tm != null ? x.tm + " min" : "—"}</td><td>${x.tl != null ? x.tl + " min" : "—"}</td><td>${x.tr != null ? x.tr + " min" : "—"}</td><td>${x.km}</td><td>${N.brl(x.din.valor)}</td><td>${N.brl(x.car.valor)}</td><td>${N.brl(x.bol.valor)}</td><td>${N.brl(x.pix.valor)}</td>
       <td>${x.falta ? `<b style="color:#c62828">${N.brl(x.falta)}</b>` : "✔"}</td></tr>`).join("")}
-    <tr><td><b>Total</b></td><td><b>${tot("ent")}</b></td><td>${tot("prob")}</td><td>${tot("rua")}</td><td></td><td>${Math.round(tot("km") * 10) / 10}</td><td colspan="4"></td><td>${tot("falta") ? `<b style="color:#c62828">${N.brl(tot("falta"))}</b>` : "✔"}</td></tr></table></div>
+    <tr><td><b>Total</b></td><td><b>${tot("ent")}</b></td><td>${tot("prob")}</td><td>${tot("rua")}</td><td></td><td></td><td></td><td>${Math.round(tot("km") * 10) / 10}</td><td colspan="4"></td><td>${tot("falta") ? `<b style="color:#c62828">${N.brl(tot("falta"))}</b>` : "✔"}</td></tr></table></div>
     <div class="linha-bt"><button class="bt sec" id="fcCopia">📋 Copiar para o WhatsApp</button><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#fcCopia").onclick = async () => { try { await navigator.clipboard.writeText(txt); toast("Copiado. Cole no WhatsApp."); } catch (e) { toast("Não deu para copiar aqui."); } };
@@ -2099,6 +2141,16 @@ function fechamentoDia() {
 }
 // Painel do dia (Wellington 07/12): entregas por hora e tempo de cada entrega, com detalhe ao passar o mouse/tocar.
 // Tempo = do bipe (saiu com o motoboy) até a entrega confirmada no app.
+// Tempo parado na loja (bipe → saiu dos 300 m da loja, pelo GPS) e tempo na rua (saída → entrega)
+function temposDe(e) {
+  const tr = (LOJA.trilhaPor || {})[e.motoboy] || [];
+  return N.temposEntrega(e, tr);
+}
+function indexaTrilha() {
+  const m = {}; (LOJA.trilha || []).forEach(p => (m[p.motoboy] = m[p.motoboy] || []).push(p));
+  Object.values(m).forEach(l => l.sort((a, b) => new Date(a.em) - new Date(b.em)));
+  LOJA.trilhaPor = m;
+}
 function desenhaPainelDia() {
   const box = $("painelDia"); if (!box) return;
   const mbs = MOTOBOYS.filter(m => !ehTeste(m)), cor = n => (MOTOBOYS.find(m => m.nome === n) || {}).cor || "#8a93a6";
@@ -2110,6 +2162,8 @@ function desenhaPainelDia() {
   const media = l => l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null;
   const naRua = (LOJA.ents || []).filter(e => e.status === "rota").length;
   if (!ok.length && !naRua) { box.innerHTML = ""; return; }
+  const TP = new Map(ok.map(e => [e, temposDe(e)]));
+  const mLoja = media(ok.map(e => TP.get(e).loja).filter(v => v != null && v <= 600)), mRua = media(ok.map(e => TP.get(e).rua).filter(v => v != null && v <= 600));
   const W = 560, esc2 = esc;
   // 1) entregas por hora, empilhadas por entregador (ordem fixa = ordem do cadastro)
   const horas = ok.map(e => hr(e.finalizado_em)), h0 = Math.min(...horas, 8), h1 = Math.max(...horas, 17);
@@ -2145,15 +2199,25 @@ function desenhaPainelDia() {
   const md = media(tempos);
   if (md != null) g2 += `<line x1="${esq}" x2="${W}" y1="${y2(md)}" y2="${y2(md)}" stroke="#ED2788" stroke-width="1.5" stroke-dasharray="5 4"/><text class="eixo" x="${W - 4}" y="${y2(md) - 4}" text-anchor="end" style="fill:#1A3263">média ${md} min</text>`;
   ok.forEach(e => { const m = min(e); if (m == null) return;
-    const tip = `Pedido ${e.pedido} · ${e.nome || ""}\n${e.motoboy} · saiu ${e.bipado_em ? hm(e.bipado_em) : "?"} · entregue ${hm(e.finalizado_em)}\n${m} min${m > maxT ? " (fora da escala)" : ""}${e.bairro ? " · " + e.bairro : ""}`;
+    const tp = TP.get(e);
+    const tip = `Pedido ${e.pedido} · ${e.nome || ""}\n${e.motoboy} · bipou ${e.bipado_em ? hm(e.bipado_em) : "?"}${tp.saida ? " · saiu da loja " + hm(tp.saida) : ""} · entregue ${hm(e.finalizado_em)}\n${tp.loja != null ? `parado na loja ${tp.loja} min · na rua ${tp.rua} min\n` : ""}${m} min${m > maxT ? " (fora da escala)" : ""}${e.bairro ? " · " + e.bairro : ""}`;
     g2 += `<circle data-tip="${esc2(tip)}" data-pd="${e.pedido}" cx="${x2(+new Date(e.finalizado_em))}" cy="${y2(m)}" r="5" fill="${esc2(cor(e.motoboy))}" stroke="#fff" stroke-width="2"/>`; });
   // tabela/legenda por entregador (identidade nunca só pela cor)
   const linhas = nomes.map(k => { const l = ok.filter(e => e.motoboy === k), t = l.map(min).filter(v => v != null && v <= 600).sort((a, b) => a - b);
-    return { k, n: l.length, med: media(t), mediana: t.length ? t[Math.floor(t.length / 2)] : null, rua: (LOJA.ents || []).filter(e => e.motoboy === k && e.status === "rota").length }; }).filter(r => r.n || r.rua);
+    const tl = l.map(e => TP.get(e)).filter(x => x.loja != null && x.loja <= 600 && x.rua <= 600);
+    return { k, n: l.length, mLoja: media(tl.map(x => x.loja)), mRua: media(tl.map(x => x.rua)), med: media(t), mediana: t.length ? t[Math.floor(t.length / 2)] : null, rua: (LOJA.ents || []).filter(e => e.motoboy === k && e.status === "rota").length }; }).filter(r => r.n || r.rua);
   box.innerHTML = `<h4>📊 Resumo do dia <button class="bt sec" id="btFech" style="float:right;padding:3px 8px;font-size:12px">📋 Fechamento do dia</button></h4>
     <div class="pd-tiles"><div class="pd-tile"><b>${ok.length}</b><span>entregas feitas</span></div>
       <div class="pd-tile"><b>${md != null ? md + " min" : "—"}</b><span>tempo médio (saiu → entregue)</span></div>
+      <div class="pd-tile"><b>${mLoja != null ? mLoja + " min" : "—"}</b><span>parado na loja (bipe → saída)</span></div>
+      <div class="pd-tile"><b>${mRua != null ? mRua + " min" : "—"}</b><span>na rua (saída → entregue)</span></div>
       <div class="pd-tile"><b>${naRua}</b><span>na rua agora</span></div></div>
+    ${linhas.some(r => r.mLoja != null) ? `<h4>Onde está o tempo <span class="mini">· média por entrega, pelo GPS</span></h4><div class="pd-graf" style="padding:8px 10px">${(() => { const mx = Math.max(1, ...linhas.map(r => (r.mLoja || 0) + (r.mRua || 0)));
+      return linhas.filter(r => r.mLoja != null).map(r => `<div data-tip="${esc2(`${r.k}\nparado na loja: ${r.mLoja} min (do bipe até sair)\nna rua: ${r.mRua} min (da saída até entregar)`)}" style="display:grid;grid-template-columns:90px 1fr 120px;gap:8px;align-items:center;margin:4px 0">
+        <b style="font-size:13px;color:#1A3263">${esc2(r.k)}</b>
+        <div style="display:flex;gap:2px;height:16px"><div style="width:${100 * r.mLoja / mx}%;background:#8a93a6;border-radius:4px 0 0 4px"></div><div style="width:${100 * r.mRua / mx}%;background:${esc2(cor(r.k))};border-radius:0 4px 4px 0"></div></div>
+        <span style="font-size:12px">loja <b>${r.mLoja}</b> · rua <b>${r.mRua}</b> min</span></div>`).join(""); })()}
+      <div class="mini"><span class="bolinha" style="background:#8a93a6"></span>parado na loja depois do bipe · <span class="bolinha" style="background:#305186"></span>na rua (cor do entregador)</div></div>` : ""}
     <h4>Por entregador</h4><div class="pd-graf" style="padding:8px 10px">${linhas.map(r => { const mx = Math.max(1, ...linhas.map(x => x.n));
       return `<div data-tip="${esc2(`${r.k}\n${r.n} entrega${r.n === 1 ? "" : "s"} feita${r.n === 1 ? "" : "s"} · ${r.rua} na rua\ntempo médio ${r.med != null ? r.med + " min" : "—"} · mediana ${r.mediana != null ? r.mediana + " min" : "—"}`)}" data-pmb="${esc2(r.k)}" style="display:grid;grid-template-columns:110px 1fr 120px;align-items:center;gap:8px;margin:5px 0">
         <b style="font-size:13px;color:#1A3263">${esc2(r.k)}</b>
@@ -2162,8 +2226,8 @@ function desenhaPainelDia() {
     <div class="mini" style="margin-top:6px">${linhas.map(r => `<span style="margin-right:10px;white-space:nowrap"><span class="bolinha" style="background:${esc2(cor(r.k))}"></span>${esc2(r.k)}</span>`).join("")}</div>
     <h4>Entregas por hora</h4><div class="pd-graf"><svg viewBox="0 0 ${W} ${H1}" role="img" aria-label="Entregas por hora">${g1}</svg></div>
     <h4>Tempo de cada entrega (minutos) <span class="mini">· toque no ponto para abrir o pedido</span></h4><div class="pd-graf"><svg viewBox="0 0 ${W} ${H2}" role="img" aria-label="Tempo de cada entrega">${g2}</svg></div>
-    <table class="pd-leg"><tr><th>Entregador</th><th>Entregas</th><th>Na rua</th><th>Tempo médio</th><th>Mediana</th></tr>
-    ${linhas.map(r => `<tr><td><span class="bolinha" style="background:${esc2(cor(r.k))}"></span>${esc2(r.k)}</td><td>${r.n}</td><td>${r.rua}</td><td>${r.med != null ? r.med + " min" : "—"}</td><td>${r.mediana != null ? r.mediana + " min" : "—"}</td></tr>`).join("")}</table>`;
+    <table class="pd-leg"><tr><th>Entregador</th><th>Entregas</th><th>Na rua agora</th><th>Parado na loja</th><th>Na rua (média)</th><th>Tempo médio total</th><th>Mediana</th></tr>
+    ${linhas.map(r => `<tr><td><span class="bolinha" style="background:${esc2(cor(r.k))}"></span>${esc2(r.k)}</td><td>${r.n}</td><td>${r.rua}</td><td>${r.mLoja != null ? r.mLoja + " min" : "—"}</td><td>${r.mRua != null ? r.mRua + " min" : "—"}</td><td>${r.med != null ? r.med + " min" : "—"}</td><td>${r.mediana != null ? r.mediana + " min" : "—"}</td></tr>`).join("")}</table>`;
   const bf = box.querySelector("#btFech"); if (bf) bf.onclick = fechamentoDia;
   let tipEl = document.querySelector(".pd-tip"); if (!tipEl) { tipEl = document.createElement("div"); tipEl.className = "pd-tip oculto"; document.body.appendChild(tipEl); }
   tipEl.classList.add("oculto");
@@ -2253,6 +2317,7 @@ async function detalhePedido(x) {
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
   if (x.e) {
     tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
+    const tp = temposDe(x.e); if (tp.saida) tl.push([new Date(tp.saida).toISOString(), `🏁 Saiu da loja (GPS) · ficou ${tp.loja} min na loja depois do bipe`]);
     if (x.e.finalizado_em) tl.push([x.e.finalizado_em, x.e.status === "entregue" ? `Entregue · ${N.PAG_ROTULO[x.e.forma_pag] || x.e.forma_pag || ""} ${x.e.valor_recebido ? N.brl(x.e.valor_recebido) : ""}` : "Não entregue: " + (x.e.motivo || "")]);
     if (x.e.acerto_em) tl.push([x.e.acerto_em, "💰 Prestação recebida na loja " + N.brl(x.e.acerto_valor)]);
   }
