@@ -1202,7 +1202,7 @@ async function atualizaLoja() {
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($1::date + 1)::timestamp at time zone 'America/Fortaleza')`;
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
-      sql("select nome, cor, teste, placa, veiculo from entregas.motoboy where ativo order by teste, nome"),
+      sql("select nome, cor, teste, placa, veiculo, telefone from entregas.motoboy where ativo order by teste, nome"),
       sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
@@ -1404,7 +1404,7 @@ function desenhaLoja() {
       <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}</span></div>
       ${PAUSAS[m.nome] ? `<div class="linha" style="color:#e65100;font-weight:700">🍽️ Em almoço desde ${hora(PAUSAS[m.nome])}</div>` : ""}<div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
-      <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}">WhatsApp</button>
+      <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}" title="${esc(m.telefone ? "Fone: " + m.telefone + " (clique direito para trocar)" : "Cadastrar o celular")}">WhatsApp${m.telefone ? "" : " ⚠️"}</button>
       <button class="bt sec" style="padding:4px 8px;font-size:13px" data-recado="${esc(m.nome)}">✉️ Recado no app</button>
       ${a.rota ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-passarota="${esc(m.nome)}">⇄ Passar rota (${a.rota})</button>` : ""}
       ${p ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-vermb="${esc(m.nome)}">${FOCO_MB === m.nome ? "Ver todos" : "Ver no mapa"}</button>` : ""}</div></div>`;
@@ -1440,7 +1440,7 @@ function desenhaLoja() {
   document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
   document.querySelectorAll("[data-passa]").forEach(b => b.onclick = () => { const e = LOJA.ents.find(x => x.pedido === Number(b.dataset.passa)); passarEntregas(e.motoboy, [e.pedido]); });
   document.querySelectorAll("[data-passarota]").forEach(b => b.onclick = () => passarEntregas(b.dataset.passarota, LOJA.ents.filter(e => e.motoboy === b.dataset.passarota && e.status === "rota").map(e => e.pedido)));
-  document.querySelectorAll("[data-zapmb]").forEach(b => b.onclick = () => zapMotoboy(b.dataset.zapmb));
+  document.querySelectorAll("[data-zapmb]").forEach(b => { b.onclick = () => zapMotoboy(b.dataset.zapmb); b.oncontextmenu = ev => { ev.preventDefault(); zapMotoboy(b.dataset.zapmb, true); }; });
   document.querySelectorAll("[data-recado]").forEach(b => b.onclick = () => mandaRecado(b.dataset.recado));
   document.querySelectorAll("[data-faltamb]").forEach(b => b.onclick = () => pendentesPrestar(b.dataset.faltamb));
   document.querySelectorAll("[data-foto]").forEach(b => b.onclick = () => verFoto(Number(b.dataset.foto)));
@@ -1564,14 +1564,24 @@ async function lojaAtribui(pedido, mb) {
   } catch (e) { toast("Erro: " + e.message); }
 }
 /* ----- gestor: WhatsApp, recado e montar rotas ----- */
-function zapMotoboy(mb) {
-  let f = localStorage.getItem("ent_fone_" + mb);
-  if (!f) return janela(`<h2>WhatsApp de ${esc(mb)}</h2><p>Digite o número com DDD (fica guardado neste aparelho).</p><input id="jFone" type="tel" placeholder="83 9 9999-9999">
+// Telefone do motoboy fica no banco (entregas.motoboy.telefone): o gestor usa no botão WhatsApp e a 1ª mensagem ao cliente
+// ("saiu para entrega") leva o nome e o telefone dele (Wellington 08/12).
+function zapMotoboy(mb, trocar) {
+  const m = MOTOBOYS.find(x => x.nome === mb) || {};
+  let f = trocar ? "" : (m.telefone || localStorage.getItem("ent_fone_" + mb) || "");
+  if (f && !m.telefone) salvaFoneMotoboy(mb, f);
+  if (!f) return janela(`<h2>WhatsApp de ${esc(mb)}</h2><p>Digite o celular com DDD. Fica guardado no sistema e vai na mensagem de "saiu para entrega" que o cliente recebe.</p><input id="jFone" type="tel" placeholder="83 9 9999-9999" value="${esc(m.telefone || "")}">
     <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Guardar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
-    c.querySelector("#jSim").onclick = () => { const v = c.querySelector("#jFone").value.replace(/\D/g, ""); if (v.length < 10) return toast("Número incompleto"); localStorage.setItem("ent_fone_" + mb, v); fechaJanela(); zapMotoboy(mb); };
+    c.querySelector("#jSim").onclick = async () => { const v = c.querySelector("#jFone").value.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, ""); if (v.length < 10) return toast("Número incompleto");
+      await salvaFoneMotoboy(mb, v); fechaJanela(); toast("📞 Telefone de " + mb + " guardado"); if (!trocar) zapMotoboy(mb); };
   });
   abreExterno("https://wa.me/55" + f.replace(/^55/, ""));
+}
+async function salvaFoneMotoboy(mb, v) {
+  localStorage.setItem("ent_fone_" + mb, v);
+  const m = MOTOBOYS.find(x => x.nome === mb); if (m) m.telefone = v;
+  await sql("update entregas.motoboy set telefone = $2 where nome = $1", [mb, v]).catch(e => toast("Erro ao guardar: " + e.message));
 }
 function mandaRecado(mb) {
   janela(`<h2>Recado para ${esc(mb)}</h2><p class="mini">Aparece na tela do app dele, mesmo com o app fechado (aviso no celular).</p><textarea id="jTxt" rows="3" style="width:100%"></textarea>
