@@ -1225,6 +1225,7 @@ async function atualizaLoja() {
         order by e.bipado_em`, [dia]),
       sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, ep.endereco as end_novo, ep.bairro as bai_novo from entregas.v_pedidos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
         and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
+        and (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'virou_retirada' and ev.pedido = p.pedido order by ev.em desc limit 1) is not true
         order by p.emissao`, [dia, INICIO_APP]),
       sql(`select distinct on (motoboy) motoboy, lat, lng, precisao, velocidade, bateria, em from entregas.posicao
         where em >= ${ini} and em < ${fim} order by motoboy, em desc`, [dia]),
@@ -2436,6 +2437,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}${d.via === "rua" ? " na rua (confirmado no bipe)" : ""}`, transf_oferta: `⇄ ${v.motoboy} avisou que vai passar para ${d.para || "?"}`, transferido: `⇄ Pego de ${d.de || "?"} por ${v.motoboy}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
+      virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)",
       nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
       endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
@@ -2462,6 +2464,7 @@ async function detalhePedido(x) {
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dEnd">📍 Mudar endereço</button>` : ""}
       ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue sem bipar / van</button>` : ""}
+      ${!x.e ? `<button class="bt sec" id="dRet">🏬 Virou retirada</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
@@ -2472,8 +2475,19 @@ async function detalhePedido(x) {
     on("#dPrio", () => marcaPrioridade(x.n));
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
     on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
+    on("#dRet", () => virouRetirada(x.n, i.nome || p.cliente || ""));
     on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
   });
+}
+// Cliente desistiu da entrega e vem buscar na loja (Wellington 08/12): sai de Aguardando rota, das rotas prontas e dos alertas.
+async function virouRetirada(n, nome) {
+  const ja = await sql("select (dados->>'on')::boolean as on from entregas.evento where tipo = 'virou_retirada' and pedido = $1 order by em desc limit 1", [n]).catch(() => []);
+  const on = !(ja[0] && (ja[0].on === true || ja[0].on === "t" || ja[0].on === "true"));
+  if (!await pergunta(on ? "Virou retirada" : "Voltar a ser entrega", on ? `O pedido ${n} (${nome}) vai ser RETIRADO na loja: sai da fila de entrega e das rotas.` : `O pedido ${n} (${nome}) volta para Aguardando rota.`, on ? "É retirada" : "Voltar a ser entrega")) return;
+  try {
+    await sql("insert into entregas.evento(tipo, pedido, dados) values ('virou_retirada', $1, $2::jsonb)", [n, JSON.stringify({ on, por: "loja" })]);
+    toast(on ? "🏬 Pedido " + n + " agora é retirada" : "Pedido " + n + " voltou para Aguardando rota", 4000); atualizaLoja();
+  } catch (e) { toast("Erro: " + e.message); }
 }
 // Não entregue (cliente fechado etc.) e o cliente pediu para entregar agora (Wellington 08/12, pedido 15012).
 // A loja escolhe quem leva (o mesmo motoboy, outro, ou volta para Aguardando rota) e, se quiser, cobra uma taxa a mais,
