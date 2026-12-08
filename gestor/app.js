@@ -550,12 +550,23 @@ async function registraLido(lido, digitado = false) {
   }
   atribui(numero, ped);
 }
+// Volta um pedido "não entregue" para a rota (nova tentativa): zera o resultado anterior e a prestação da devolução.
+const SQL_DE_NOVO = `update entregas.entrega set motoboy = $2, status = 'rota', motivo = null, obs = null, finalizado_em = null, forma_pag = null, valor_recebido = null, troco = null,
+  lat = null, lng = null, precisao = null, ordem = null, bipado_em = now(), acerto_em = null, acerto_valor = null, acerto_por = null, atualizado_em = now()
+  where pedido = $1 and status = 'nao_entregue'`;
 async function atribui(numero, ped) {
   const d = ped ? N.lerPedido(ped) : null;
   try {
     const ja = await sql("select motoboy, status from entregas.entrega where pedido = $1 and status <> 'cancelada'", [numero]);
     if (ja.length) {
       const e = ja[0];
+      if (e.motoboy === EU && e.status === "nao_entregue") {
+        // Cliente estava fechado/pediu depois e agora quer receber (Wellington 08/12): bipar de novo põe o pedido de volta na rota
+        if (!await pergunta("Entregar de novo?", "O pedido " + numero + " está como NÃO ENTREGUE. O cliente pediu para entregar agora? Ele volta para a sua rota.", "Sim, vai de novo")) return;
+        await sql(SQL_DE_NOVO, [numero, EU]); PERGUNTADO.delete(numero);
+        await grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'nova_tentativa',$2,$3::jsonb)", [EU, numero, JSON.stringify({ de: EU, para: EU, via: "bipe" })]);
+        await atualizaMinhas(); return toast("↻ Pedido " + numero + " de volta na sua rota", 3500);
+      }
       if (e.motoboy === EU) { toast(e.status === "entregue" ? "Esse pedido você já entregou." : "Esse pedido já está na sua rota."); return; }
       if (e.status === "entregue") return toast("Esse pedido já foi entregue por " + e.motoboy + ".");
       const of = await sql(`select id from entregas.evento where tipo = 'transf_oferta' and pedido = $1 and motoboy = $2 and dados->>'para' = $3
@@ -1431,7 +1442,7 @@ function desenhaLoja() {
     <td class="st ${esc(e.status)}">${esc({ rota: "Na rota", entregue: "Entregue", nao_entregue: "Não entregue" }[e.status] || e.status)}${e.motivo ? "<div class=mini>" + esc(e.motivo) + "</div>" : ""}
       ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
       ${N.precisaPrestar(e) ? (e.acerto_em ? `<div class="mini" style="color:#0E7C3A">✅ prestado</div>` : `<button class="bt sec" style="padding:2px 6px;font-size:12px;color:#c62828" data-prest="${e.pedido}">⏳ prestar</button>`) : ""}</td>
-    <td>${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
+    <td>${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status === "nao_entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-denovo="${e.pedido}" title="Cliente pediu para entregar agora">↻ Entregar de novo</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
     : `<div class="mini">${vazio}</div>`;
   const naRua = ents.filter(e => e.status !== "entregue"), entregues = ents.filter(e => e.status === "entregue");
   $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
@@ -1441,6 +1452,7 @@ function desenhaLoja() {
   document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
   document.querySelectorAll("[data-prio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.prio)));
   document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
+  document.querySelectorAll("[data-denovo]").forEach(b => b.onclick = () => entregarDeNovo(LOJA.ents.find(x => x.pedido === Number(b.dataset.denovo))));
   document.querySelectorAll("[data-passa]").forEach(b => b.onclick = () => { const e = LOJA.ents.find(x => x.pedido === Number(b.dataset.passa)); passarEntregas(e.motoboy, [e.pedido]); });
   document.querySelectorAll("[data-passarota]").forEach(b => b.onclick = () => passarEntregas(b.dataset.passarota, LOJA.ents.filter(e => e.motoboy === b.dataset.passarota && e.status === "rota").map(e => e.pedido)));
   document.querySelectorAll("[data-zapmb]").forEach(b => { b.onclick = () => zapMotoboy(b.dataset.zapmb); b.oncontextmenu = ev => { ev.preventDefault(); zapMotoboy(b.dataset.zapmb, true); }; });
@@ -2424,6 +2436,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}${d.via === "rua" ? " na rua (confirmado no bipe)" : ""}`, transf_oferta: `⇄ ${v.motoboy} avisou que vai passar para ${d.para || "?"}`, transferido: `⇄ Pego de ${d.de || "?"} por ${v.motoboy}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
+      nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
       endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
   if (x.e) {
@@ -2443,6 +2456,7 @@ async function detalhePedido(x) {
     ${p.observacao ? `<details><summary class="mini">Observação do pedido</summary><pre style="white-space:pre-wrap;font-size:13px">${esc(p.observacao)}</pre></details>` : ""}
     <div class="linha-bt" style="flex-wrap:wrap">
       ${x.e && x.e.status === "rota" ? `<button class="bt sec" id="dPassa">⇄ Passar p/ outro</button><button class="bt sec" id="dMapa">Ver no mapa</button>` : ""}
+      ${x.e && x.e.status === "nao_entregue" ? `<button class="bt sec" id="dDeNovo">↻ Entregar de novo</button>` : ""}
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
@@ -2454,10 +2468,45 @@ async function detalhePedido(x) {
     on("#dPassa", () => passarEntregas(x.e.motoboy, [x.n]));
     on("#dMapa", () => { FOCO_MB = null; focaMotoboy(x.e.motoboy); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); });
     on("#dPrest", () => prestarLido(String(x.n)));
+    on("#dDeNovo", () => entregarDeNovo(LOJA.ents.find(z => z.pedido === x.n) || Object.assign({}, i, x.e, { pedido: x.n, nome: i.nome || p.cliente || "" })));
     on("#dPrio", () => marcaPrioridade(x.n));
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
     on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
     on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
+  });
+}
+// Não entregue (cliente fechado etc.) e o cliente pediu para entregar agora (Wellington 08/12, pedido 15012).
+// A loja escolhe quem leva (o mesmo motoboy, outro, ou volta para Aguardando rota) e, se quiser, cobra uma taxa a mais,
+// que entra no valor a cobrar do cliente e na prestação, como o frete informado no bipe.
+function entregarDeNovo(e) {
+  if (!e) return;
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome);
+  let quem = e.motoboy && mbs.includes(e.motoboy) ? e.motoboy : "";
+  janela(`<h2>↻ Entregar de novo · pedido ${e.pedido}</h2>
+    <div class="mini">${esc(e.nome || "")} · ${esc(e.endereco || "")}${e.motivo ? " · antes: " + esc(e.motivo) : ""}</div>
+    <label>Quem leva</label><div class="opcoes" id="dnQuem">${mbs.map(n => `<button class="bt sec" data-q="${esc(n)}">${esc(n)}${n === e.motoboy ? " (o mesmo)" : ""}</button>`).join("")}<button class="bt sec" data-q="">⏳ Volta p/ Aguardando rota</button></div>
+    <label>Taxa de entrega a mais (R$) — deixe 0 se não for cobrar</label><input id="dnTaxa" type="number" step="0.01" inputmode="decimal" value="0">
+    <p class="mini">A taxa entra no valor que o motoboy cobra do cliente e na prestação de contas. O motoboy recebe um aviso no app.</p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="dnOk">↻ Mandar de novo</button></div>`, c => {
+    const marca = () => c.querySelectorAll("[data-q]").forEach(b => b.classList.toggle("marcado", b.dataset.q === quem));
+    c.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { quem = b.dataset.q; marca(); }); marca();
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#dnOk").onclick = async () => {
+      const taxa = Math.max(0, Math.round(Number(c.querySelector("#dnTaxa").value || 0) * 100) / 100);
+      try {
+        if (taxa > 0) await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'frete_informado',$2,$3::jsonb)",
+          [quem || e.motoboy || null, e.pedido, JSON.stringify({ frete: Math.round((Number(e.freteExtra || 0) + taxa) * 100) / 100, taxa_nova_tentativa: taxa, por: "loja" })]);
+        if (quem) {
+          const r = await sql(SQL_DE_NOVO + " returning pedido", [e.pedido, quem]);
+          if (!r.length) return toast("Esse pedido não está mais como 'não entregue'.");
+        } else await sql("update entregas.entrega set status = 'cancelada', motivo = 'reenviar (cliente pediu de novo)', atualizado_em = now() where pedido = $1 and status = 'nao_entregue'", [e.pedido]);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'nova_tentativa',$2,$3::jsonb)", [quem || null, e.pedido, JSON.stringify({ de: e.motoboy, para: quem || "aguardando", taxa, antes: e.motivo || null, via: "loja" })]);
+        if (quem) await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [quem, JSON.stringify({ de: "loja",
+          texto: `↻ O pedido ${e.pedido} (${e.nome || ""}) vai de novo: o cliente pediu para entregar agora. Ele já está na sua rota${quem !== e.motoboy ? " (estava com " + e.motoboy + ": pegue o pacote na loja)" : ""}.${taxa ? " Cobrar " + N.brl(taxa) + " de taxa a mais." : ""}` })]);
+        fechaJanela(); toast("↻ Pedido " + e.pedido + (quem ? " de volta na rota de " + quem : " voltou para Aguardando rota") + (taxa ? " · taxa " + N.brl(taxa) : ""), 5000);
+        atualizaLoja();
+      } catch (er) { toast("Erro: " + er.message); }
+    };
   });
 }
 // Gestor (Wellington 08/12): tocar no pino e já mudar o endereço ou arrastar o pino para o lugar certo.
