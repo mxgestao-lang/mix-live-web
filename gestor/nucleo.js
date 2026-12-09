@@ -735,7 +735,50 @@
   function rotaPodeSair(r, idadeMin, min, vagasMax) {
     return r.pedidos.length >= min || r.vagas >= vagasMax || r.pedidos.some(p => p.prioridade) || r.pedidos.some(p => idadeMin(p) >= PARADO_SAI_MIN);
   }
-  const api = { posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // ----- Manutenção e troca de óleo (Wellington 09/12) -----
+  // Óleo a cada 3.000 km, tolerância de 500 km. Aviso quando faltam 50 km (Wellington 09/12).
+  const OLEO = { intervalo: 3000, tolerancia: 500, aviso: 50 };
+  const TIPOS_MANUT = [
+    { id: "oleo", rotulo: "Troca de óleo", ic: "🛢️" }, { id: "pneu", rotulo: "Pneu / câmara", ic: "🛞" },
+    { id: "freio", rotulo: "Freio (pastilha/lona)", ic: "🛑" }, { id: "relacao", rotulo: "Relação / corrente", ic: "⛓️" },
+    { id: "revisao", rotulo: "Revisão", ic: "🔧" }, { id: "eletrica", rotulo: "Elétrica / bateria", ic: "💡" },
+    { id: "outro", rotulo: "Outro serviço", ic: "📝" }];
+  const tipoManut = id => TIPOS_MANUT.find(t => t.id === id) || { id, rotulo: id || "Outro", ic: "📝" };
+  // Moto = placa; sem placa (ex.: van sem cadastro) fica pelo nome do motoboy
+  const chaveVeiculo = (placa, motoboy) => { const p = String(placa || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return p || "MB:" + String(motoboy || ""); };
+  // troca = última troca de óleo { km, proxima_km }; kmAtual = maior KM informado (abastecimento ou manutenção)
+  function statusOleo(kmAtual, troca) {
+    if (!troca || !(Number(troca.km) > 0)) return { nivel: "sem", texto: "Nenhuma troca de óleo registrada ainda", cor: "#757575" };
+    const km = Number(troca.km), prox = Number(troca.proxima_km) > km ? Number(troca.proxima_km) : km + OLEO.intervalo;
+    const atual = Math.max(Number(kmAtual) || 0, km), rodou = atual - km, faltam = prox - atual;
+    const f = n => Math.round(n).toLocaleString("pt-BR");
+    let nivel, texto, cor;
+    if (faltam > OLEO.aviso) { nivel = "ok"; cor = "#2e7d32"; texto = `Óleo em dia: faltam ${f(faltam)} km`; }
+    else if (faltam > 0) { nivel = "perto"; cor = "#f9a825"; texto = `Trocar óleo em breve: faltam ${f(faltam)} km`; }
+    else if (-faltam <= OLEO.tolerancia) { nivel = "trocar"; cor = "#e65100"; texto = `TROCAR O ÓLEO: passou ${f(-faltam)} km (tolerância até ${f(prox + OLEO.tolerancia)})`; }
+    else { nivel = "atrasado"; cor = "#c62828"; texto = `ÓLEO ATRASADO: passou ${f(-faltam)} km da troca`; }
+    return { nivel, texto, cor, kmAtual: atual, rodou, faltam, proxima: prox, limite: prox + OLEO.tolerancia, ultimaKm: km };
+  }
+  // abast/manut: linhas { motoboy, placa, em, km, tipo?, proxima_km?, valor? } → 1 linha por moto com KM atual, última troca e status
+  function frotaOleo(abast, manut) {
+    const v = {};
+    const pega = (r, k) => v[k] = v[k] || { chave: k, placa: k.startsWith("MB:") ? "" : k, motoboy: r.motoboy, kmAtual: 0, kmEm: null, troca: null, ultEm: null };
+    const todos = (abast || []).map(r => Object.assign({ orig: "a" }, r)).concat((manut || []).map(r => Object.assign({ orig: "m" }, r)))
+      .sort((a, b) => new Date(a.em) - new Date(b.em));
+    for (const r of todos) {
+      const x = pega(r, chaveVeiculo(r.placa, r.motoboy)), km = Number(r.km) || 0;
+      x.motoboy = r.motoboy || x.motoboy; x.ultEm = r.em;
+      if (km > x.kmAtual) { x.kmAtual = km; x.kmEm = r.em; }
+      if (r.orig === "m" && r.tipo === "oleo" && km > 0) x.troca = { km, proxima_km: r.proxima_km, em: r.em };
+    }
+    return Object.values(v).map(x => Object.assign(x, { status: statusOleo(x.kmAtual, x.troca) }));
+  }
+  // Custo por entrega = (combustível + manutenção) ÷ entregas feitas
+  function custoEntrega(combustivel, manutencao, entregas, km) {
+    const total = (Number(combustivel) || 0) + (Number(manutencao) || 0);
+    return { total, porEntrega: entregas > 0 && total ? total / entregas : null, porKm: km > 0 && total ? total / km : null };
+  }
+  const api = { OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

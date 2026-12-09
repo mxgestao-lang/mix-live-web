@@ -191,6 +191,7 @@ async function atualizaMinhas() {
     desenhaMotoboy();
     geocodificaFaltando(MINHAS.filter(i => i.status === "rota"));
     verRecados();
+    verOleo();
   } catch (e) { log("atualizaMinhas", e.message); if (!(e instanceof ErroRede)) toast("Erro: " + e.message); }
 }
 // Recados da loja para o motoboy (pela tabela de eventos, grátis)
@@ -1205,6 +1206,7 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
     <button class="bt sec" id="mAtu">🔄 Atualizar agora</button>
     <button class="bt sec" id="mFila">📤 Enviar pendências (${fila().length})</button>
     <button class="bt pri" id="mAbast">⛽ Abastecimento</button>
+    <button class="bt pri" id="mManut">🔧 Manutenção / troca de óleo</button>
     <button class="bt sec" id="mPlaca">🏍️ Placa da moto${localStorage.getItem("ent_placa") ? ": " + esc(localStorage.getItem("ent_placa")) : ""}</button>
     <button class="bt sec" id="mEnergia">🔋 GPS sempre ligado (bateria)</button>
     <button class="bt sec" id="mTroca">👤 Trocar de motoboy</button>
@@ -1215,6 +1217,7 @@ $("mbMenu").onclick = () => janela(`<h2>Menu</h2>
   c.querySelector("#mTroca").onclick = async () => { fechaJanela(); if (await pergunta("Trocar de motoboy", "Este celular vai deixar de ser de " + EU + ".", "Trocar")) { localStorage.removeItem("ent_eu"); localStorage.removeItem("ent_cache"); location.reload(); } };
   c.querySelector("#mFecha").onclick = fechaJanela;
   c.querySelector("#mAbast").onclick = () => { fechaJanela(); abastecimento(); };
+  c.querySelector("#mManut").onclick = () => { fechaJanela(); manutencao(); };
   c.querySelector("#mPlaca").onclick = () => { fechaJanela(); pedePlaca(true); };
   c.querySelector("#mEnergia").onclick = () => { fechaJanela(); garanteEnergia(true); };
 });
@@ -1275,10 +1278,110 @@ function abastecimento() {
       } catch (e) {}
       const par = [EU, localStorage.getItem("ent_placa") || null, cupom, km, litros, valor, POS && POS.lat, POS && POS.lng, foto];
       fechaJanela();
-      try { await grava("insert into entregas.abastecimento(motoboy, placa, cupom, km, litros, valor, lat, lng, jpeg) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)", par); toast("⛽ Abastecimento salvo"); }
+      try { await grava("insert into entregas.abastecimento(motoboy, placa, cupom, km, litros, valor, lat, lng, jpeg) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)", par); toast("⛽ Abastecimento salvo"); verOleo(true, true); }
       catch (e) { toast("Erro ao salvar: " + e.message, 5000); }
     };
   });
+}
+
+/* ----- Manutenção da moto e troca de óleo (Wellington 09/12) -----
+   Óleo a cada 3.000 km (tolerância 500). O KM atual vem do que o motoboy informa no abastecimento e na manutenção.
+   Tudo vai para entregas.manutencao e aparece no gestor (frota, relatório e custo por entrega). */
+const SQL_VEIC = "coalesce(nullif(regexp_replace(upper(coalesce(placa,'')),'[^A-Z0-9]','','g'),''), 'MB:'||motoboy)";
+const meuVeiculo = () => N.chaveVeiculo(localStorage.getItem("ent_placa"), EU);
+async function dadosVeiculo(chave) {
+  const [a, m] = await Promise.all([
+    sql(`select motoboy, placa, em, km from entregas.abastecimento where ${SQL_VEIC} = $1 order by em`, [chave]),
+    sql(`select id, motoboy, placa, em, km, tipo, proxima_km, valor, descricao, oficina, por, jpeg is not null as tem_foto from entregas.manutencao where ${SQL_VEIC} = $1 order by em`, [chave])]);
+  const f = N.frotaOleo(a, m)[0] || { chave, kmAtual: 0, troca: null, status: N.statusOleo(0, null) };
+  f.manut = m; return f;
+}
+let OLEO_EM = 0;
+async function verOleo(forca, avisar) {
+  if (!EU) return;
+  if (!forca && Date.now() - OLEO_EM < 10 * 60000) { const st = JSON.parse(localStorage.getItem("ent_oleo") || "null"); return mostraOleo(st); }
+  OLEO_EM = Date.now();
+  try {
+    const f = await dadosVeiculo(meuVeiculo());
+    localStorage.setItem("ent_oleo", JSON.stringify(f.status)); mostraOleo(f.status);
+    const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    if (["perto", "trocar", "atrasado"].includes(f.status.nivel) && (avisar || localStorage.getItem("ent_oleo_av") !== hoje)) {
+      localStorage.setItem("ent_oleo_av", hoje); toast("🛢️ " + f.status.texto, 7000);
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    }
+  } catch (e) {}
+}
+function mostraOleo(st) {
+  const el = $("oleoAviso"); if (!el) return;
+  if (!st || st.nivel === "ok") return el.classList.add("oculto");
+  el.style.background = st.cor;
+  el.textContent = st.nivel === "sem" ? "🛢️ Registre a última troca de óleo da moto (toque aqui)" : "🛢️ " + st.texto + " · toque para registrar";
+  el.classList.remove("oculto");
+  el.onclick = () => manutencao(st.nivel === "ok" ? null : "oleo");
+}
+// ctx (gestor): { motoboy, placa, gestor: true } — sem ctx é o motoboy deste celular
+async function manutencao(tipo, ctx) {
+  ctx = ctx || { motoboy: EU, placa: localStorage.getItem("ent_placa") || null };
+  const chave = N.chaveVeiculo(ctx.placa, ctx.motoboy);
+  let f = null;
+  try { f = await dadosVeiculo(chave); } catch (e) {}
+  const st = f ? f.status : JSON.parse(localStorage.getItem("ent_oleo") || "null");
+  const moto = ctx.placa ? "Moto " + esc(ctx.placa) : esc(ctx.motoboy) + " (sem placa)";
+  const linhaOleo = st ? `<div class="oleo-aviso" style="background:${st.cor};cursor:default">🛢️ ${esc(st.texto)}${f && f.kmAtual ? ` · KM atual ${Number(f.kmAtual).toLocaleString("pt-BR")}` : ""}</div>` : "";
+  if (!tipo) return janela(`<h2>🔧 Manutenção</h2><div class="mini">${moto}${ctx.gestor ? " · " + esc(ctx.motoboy) : ""}</div>${linhaOleo}
+    <div class="manut-tipos">${N.TIPOS_MANUT.map(t => `<button class="bt ${t.id === "oleo" ? "pri" : "sec"}" data-tipo="${t.id}">${t.ic} ${esc(t.rotulo)}</button>`).join("")}</div>
+    <div class="linha-bt"><button class="bt sec" id="jHist">📋 Histórico da moto</button><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jHist").onclick = () => historicoManut(f, ctx);
+    c.querySelectorAll("[data-tipo]").forEach(b => b.onclick = () => manutencao(b.dataset.tipo, ctx));
+  });
+  const T = N.tipoManut(tipo), oleo = tipo === "oleo", kmSug = f && f.kmAtual ? f.kmAtual : "";
+  let foto = null;
+  janela(`<h2>${T.ic} ${esc(T.rotulo)}</h2><div class="mini">${moto}${ctx.gestor ? " · " + esc(ctx.motoboy) : ""} · hoje, ${new Date().toLocaleDateString("pt-BR")}</div>${oleo ? linhaOleo : ""}
+    <label>KM do painel da moto (hodômetro) *</label><input id="mKm" type="number" step="1" inputmode="numeric" placeholder="${kmSug ? "último informado: " + kmSug : ""}">
+    ${oleo ? `<label>Próxima troca no KM</label><input id="mProx" type="number" step="1" inputmode="numeric"><div class="mini">Normal: 3.000 km depois (tolerância de 500 km).</div>` : ""}
+    <label>Valor pago (R$) *</label><input id="mValor" type="number" step="0.01" inputmode="decimal">
+    <label>${oleo ? "Óleo / o que foi feito (ex.: óleo 20W50 + filtro)" : "O que foi feito" + (tipo === "outro" ? " *" : "")}</label><input id="mDesc" maxlength="200">
+    <label>Oficina / loja</label><input id="mOfic" maxlength="80">
+    <label>Nº da nota ou cupom</label><input id="mCupom" inputmode="numeric" autocomplete="off">
+    <button class="bt sec" id="mFoto" style="margin-top:8px;width:100%">📷 Foto da nota / cupom${ctx.gestor ? "" : " *"}</button>
+    <p class="aviso" id="mErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    const kmEl = c.querySelector("#mKm"), proxEl = c.querySelector("#mProx");
+    setTimeout(() => kmEl.focus(), 50);
+    if (proxEl) kmEl.oninput = () => { const k = Number(kmEl.value); if (k > 0 && !proxEl.dataset.mexeu) proxEl.value = Math.round(k + N.OLEO.intervalo); };
+    if (proxEl) proxEl.oninput = () => proxEl.dataset.mexeu = "1";
+    c.querySelector("#jNao").onclick = () => manutencao(null, ctx);
+    c.querySelector("#mFoto").onclick = async () => { foto = await tirarFoto(); c.querySelector("#mFoto").textContent = foto ? "✅ Foto tirada" : "📷 Foto da nota / cupom" + (ctx.gestor ? "" : " *"); };
+    c.querySelector("#jSim").onclick = async () => {
+      const v = id => (c.querySelector(id) || { value: "" }).value.trim(), err = t => c.querySelector("#mErr").textContent = t;
+      const km = Number(v("#mKm").replace(",", ".")), valor = v("#mValor") === "" ? NaN : Number(v("#mValor").replace(",", "."));
+      const desc = v("#mDesc"), prox = oleo ? (Number(v("#mProx")) || Math.round(km + N.OLEO.intervalo)) : null;
+      if (!(km > 0)) return err("Informe o KM do painel.");
+      if (!(valor >= 0)) return err("Informe o valor pago (0 se não pagou).");
+      if (tipo === "outro" && !desc) return err("Escreva o que foi feito.");
+      if (oleo && prox <= km) return err("A próxima troca tem que ser depois do KM atual.");
+      if (!foto && !ctx.gestor) return err("Tire a foto da nota ou do cupom.");
+      if (f && f.kmAtual && km < f.kmAtual - 50 && !await pergunta("KM menor", `O último KM informado desta moto foi ${f.kmAtual}. Confirma ${km}?`, "Confirmo", "Corrigir")) return manutencao(tipo, ctx);
+      const par = [ctx.motoboy, ctx.placa || null, tipo, desc || null, km, valor, v("#mCupom").replace(/\D/g, "") || null, v("#mOfic") || null, prox, ctx.gestor ? null : POS && POS.lat, ctx.gestor ? null : POS && POS.lng, foto, ctx.gestor ? "gestor" : "app"];
+      fechaJanela();
+      try {
+        await grava("insert into entregas.manutencao(motoboy, placa, tipo, descricao, km, valor, cupom, oficina, proxima_km, lat, lng, jpeg, por) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)", par);
+        toast(T.ic + " " + T.rotulo + " salva");
+        if (ctx.gestor) { FROTA_EM = 0; carregaFrota().then(() => { if (typeof desenhaLoja === "function") desenhaLoja(); }); }
+        else { if (oleo) mostraOleo(N.statusOleo(km, { km, proxima_km: prox })); verOleo(true); }
+        if (ctx.depois) ctx.depois();
+      } catch (e) { toast("Erro ao salvar: " + e.message, 5000); }
+    };
+  });
+}
+function historicoManut(f, ctx) {
+  const ls = f && f.manut ? f.manut.slice().reverse() : [];
+  janela(`<h2>📋 Histórico da moto</h2><div class="mini">${ctx.placa ? "Moto " + esc(ctx.placa) : esc(ctx.motoboy)}${f && f.kmAtual ? " · KM atual " + Number(f.kmAtual).toLocaleString("pt-BR") : ""}</div>
+    ${ls.length ? `<table class="tab rel"><tr><th>Data</th><th>Serviço</th><th>KM</th><th>Valor</th></tr>${ls.map(r => `<tr><td>${new Date(r.em).toLocaleDateString("pt-BR")}</td>
+      <td>${N.tipoManut(r.tipo).ic} ${esc(N.tipoManut(r.tipo).rotulo)}${r.descricao ? `<div class="mini">${esc(r.descricao)}</div>` : ""}</td><td>${Number(r.km || 0).toLocaleString("pt-BR")}</td><td>${N.brl(r.valor || 0)}</td></tr>`).join("")}</table>
+      <div class="mini">Total: <b>${N.brl(ls.reduce((t, r) => t + Number(r.valor || 0), 0))}</b></div>` : `<p class="mini">Nada registrado ainda.</p>`}
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button></div>`, c => c.querySelector("#jNao").onclick = () => manutencao(null, ctx));
 }
 
 /* =============== LOJA =============== */
@@ -1337,6 +1440,7 @@ async function atualizaLoja() {
         union all select pedido, erro, fone, 'entregue' from entregas.aviso_entregue where erro in ('numero sem whatsapp','sem celular no pedido') and criado_em >= $1::date) x
       group by x.pedido order by x.pedido`, [dia]).catch(() => LOJA.avisoErros || []);
     MOTOBOYS = mbs;
+    await carregaFrota();
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
     // retiradas não entram em Aguardando rota (só se o motoboy bipar)
     // pedidos que já estão numa rota pronta (ainda não pega) ficam fora de "Aguardando", mas entram no reagrupamento
@@ -1505,7 +1609,7 @@ function desenhaLoja() {
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
     return `<div class="mbcard${FOCO_MB === m.nome ? " foco" : ""}" data-focomb="${esc(m.nome)}" title="Clique para ver só ${esc(m.nome)} no mapa"><div class="tit"><span><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${ehTeste(m) ? ' <span class="mini">(teste)</span>' : ""}${m.veiculo === "van" ? ' <span class="mini">🚐 van</span>' : ""}</span>
-      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}${seloVersao(m)}</span></div>
+      <span class="mini">${online(p) ? '<span class="online">● online</span> ' : p ? '<span class="offline">○ sem sinal</span> ' : ""}${p ? "📍 " + haQuanto(p.em) + (p.bateria ? " · 🔋" + Math.round(p.bateria * 100) + "%" : "") : "sem GPS hoje"}${seloVersao(m)}${seloOleo(m)}</span></div>
       ${PAUSAS[m.nome] ? `<div class="linha" style="color:#e65100;font-weight:700">🍽️ Em almoço desde ${hora(PAUSAS[m.nome])}</div>` : ""}<div class="linha"><span>Entregues <b>${a.entregues}</b></span><span>Na rota <b>${a.rota}</b></span><span>Problema <b>${a.problema}</b></span></div>
       ${(() => { const r = N.resumoPrestacao(minhas); return r.formas.pix.qtd || r.totalPrestar ? tabelaPrestacao(r) + (r.falta.length ? `<div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px;color:#c62828" data-faltamb="${esc(m.nome)}">⏳ ${r.falta.length} pedido(s) faltando prestar</button></div>` : "") : `<div class="linha">Nada a prestar ainda.</div>`; })()}
       <div class="linha"><button class="bt sec" style="padding:4px 8px;font-size:13px" data-zapmb="${esc(m.nome)}" title="${esc(m.telefone ? "Fone: " + m.telefone + " (clique direito para trocar)" : "Cadastrar o celular")}">WhatsApp${m.telefone ? "" : " ⚠️"}</button>
@@ -1798,12 +1902,62 @@ async function lojaCancela(pedido) {
     toast("Registro cancelado"); atualizaLoja();
   } catch (e) { toast("Erro: " + e.message); }
 }
+/* ----- Gestor: óleo e manutenção da frota (o gestor acompanha tudo) ----- */
+let FROTA = [], FROTA_EM = 0;
+async function carregaFrota() {
+  if (Date.now() - FROTA_EM < 5 * 60000) return; FROTA_EM = Date.now();
+  try {
+    const [a, m] = await Promise.all([sql("select motoboy, placa, em, km from entregas.abastecimento where km > 0"),
+      sql("select motoboy, placa, em, km, tipo, proxima_km, valor from entregas.manutencao")]);
+    FROTA = N.frotaOleo(a, m);
+  } catch (e) { FROTA_EM = 0; }
+}
+const frotaDe = m => FROTA.find(f => f.chave === N.chaveVeiculo(m.placa, m.nome)) || FROTA.find(f => f.motoboy === m.nome && !f.placa);
+function seloOleo(m) {
+  if (ehTeste(m)) return "";
+  const f = frotaDe(m); if (!f || !["perto", "trocar", "atrasado"].includes(f.status.nivel)) return "";
+  return ` · <b style="color:${f.status.cor}" title="${esc(f.status.texto)}">🛢️ ${f.status.nivel === "perto" ? "óleo: faltam " + Math.round(f.status.faltam) + " km" : f.status.nivel === "trocar" ? "trocar óleo" : "óleo atrasado"}</b>`;
+}
+async function frotaJanela() {
+  FROTA_EM = 0; await carregaFrota();
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m));
+  let ls = [];
+  try { ls = await sql("select id, motoboy, placa, em, tipo, descricao, km, valor, cupom, oficina, proxima_km, por, jpeg is not null as tem_foto from entregas.manutencao where em > now() - interval '120 days' order by em desc limit 300"); } catch (e) {}
+  const linhas = mbs.map(m => ({ m, f: frotaDe(m) })).concat(FROTA.filter(f => !mbs.some(m => frotaDe(m) === f)).map(f => ({ m: { nome: f.motoboy, placa: f.placa }, f })));
+  const km = v => v ? Number(v).toLocaleString("pt-BR") : "—";
+  janela(`<h2>🔧 Manutenção e óleo das motos</h2>
+    <div class="mini">Óleo a cada ${km(N.OLEO.intervalo)} km, aviso quando faltam ${N.OLEO.aviso} km, tolerância de ${N.OLEO.tolerancia} km. KM atual = último KM que o motoboy informou (abastecimento ou manutenção).</div>
+    <table class="tab rel"><tr><th>Moto</th><th>Motoboy</th><th>KM atual</th><th>Última troca de óleo</th><th>Próxima</th><th>Situação</th><th></th></tr>
+    ${linhas.map(({ m, f }) => { const st = f ? f.status : N.statusOleo(0, null); return `<tr><td><b>${esc(m.placa || (m.veiculo === "van" ? "van" : "—"))}</b></td><td>${esc(m.nome)}</td>
+      <td>${f && f.kmAtual ? km(f.kmAtual) + `<div class="mini">${new Date(f.kmEm).toLocaleDateString("pt-BR")}</div>` : "—"}</td>
+      <td>${f && f.troca ? km(f.troca.km) + `<div class="mini">${new Date(f.troca.em).toLocaleDateString("pt-BR")}</div>` : "—"}</td><td>${st.proxima ? km(st.proxima) : "—"}</td>
+      <td><b style="color:${st.cor}">${esc(st.texto)}</b></td><td><button class="bt sec" style="padding:2px 8px;font-size:12px" data-lanca="${esc(m.nome)}" data-placa="${esc(m.placa || "")}">+ Lançar</button></td></tr>`; }).join("")}</table>
+    <h3>Serviços registrados (120 dias)</h3>
+    ${ls.length ? `<table class="tab rel"><tr><th>Data</th><th>Moto</th><th>Motoboy</th><th>Serviço</th><th>KM</th><th>Valor</th><th>Oficina / nota</th><th></th></tr>
+      ${ls.map(r => `<tr><td>${new Date(r.em).toLocaleDateString("pt-BR")} ${hora(r.em)}</td><td>${esc(r.placa || "")}</td><td>${esc(r.motoboy)}${r.por === "gestor" ? '<div class="mini">lançado pela loja</div>' : ""}</td>
+        <td>${N.tipoManut(r.tipo).ic} ${esc(N.tipoManut(r.tipo).rotulo)}${r.descricao ? `<div class="mini">${esc(r.descricao)}</div>` : ""}${r.tipo === "oleo" && r.proxima_km ? `<div class="mini">próxima: ${km(r.proxima_km)}</div>` : ""}</td>
+        <td>${km(r.km)}</td><td>${N.brl(r.valor || 0)}</td><td class="mini">${esc([r.oficina, r.cupom && "nº " + r.cupom].filter(Boolean).join(" · "))}</td>
+        <td>${r.tem_foto === true || r.tem_foto === "t" || r.tem_foto === "true" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-fotoman="${r.id}">📷</button>` : ""}</td></tr>`).join("")}</table>
+      <div class="mini">Total: <b>${N.brl(ls.reduce((t, r) => t + Number(r.valor || 0), 0))}</b>. Custo por entrega (combustível + manutenção) fica no Relatório por motoboy.</div>` : `<p class="mini">Nenhum serviço registrado ainda.</p>`}
+    <div class="linha-bt"><button class="bt sec" id="jRel">📊 Custo por entrega</button><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    $("janelaCaixa").classList.add("larga");
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jRel").onclick = () => relatorio();
+    c.querySelectorAll("[data-lanca]").forEach(b => b.onclick = () => manutencao(null, { motoboy: b.dataset.lanca, placa: b.dataset.placa || null, gestor: true, depois: frotaJanela }));
+    c.querySelectorAll("[data-fotoman]").forEach(b => b.onclick = () => verFotoManut(b.dataset.fotoman));
+  }, () => $("janelaCaixa").classList.remove("larga"));
+}
+async function verFotoManut(id) {
+  const r = await sql("select jpeg from entregas.manutencao where id = $1", [Number(id)]);
+  if (r[0] && r[0].jpeg) { const w = window.open(""); if (w) w.document.write(`<img src="data:image/jpeg;base64,${r[0].jpeg}" style="max-width:100%">`); }
+}
 $("lojaSair").onclick = () => janela(`<h2>Painel da loja</h2><div class="opcoes" style="grid-template-columns:1fr">
-  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button><button class="bt sec" id="lConf">📍 Conferência de endereços</button>
+  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button><button class="bt sec" id="lManut">🔧 Manutenção e óleo das motos</button><button class="bt sec" id="lConf">📍 Conferência de endereços</button>
   <button class="bt sec" id="lAtu">🔄 Atualizar agora</button><button class="bt sec" id="lSai">Sair do painel</button><button class="bt sec" id="lF">Fechar</button></div>`, c => {
   c.querySelector("#lAtu").onclick = () => { fechaJanela(); atualizaLoja(); };
   c.querySelector("#lRel").onclick = () => relatorio();
   c.querySelector("#lAbast").onclick = () => relatorio(true);
+  c.querySelector("#lManut").onclick = () => frotaJanela();
   c.querySelector("#lConf").onclick = () => conferenciaEnderecos();
   c.querySelector("#lSai").onclick = () => { localStorage.removeItem("ent_modo"); location.reload(); };
   c.querySelector("#lF").onclick = fechaJanela;
@@ -1844,7 +1998,7 @@ async function carregaRelatorio(c, soAbast) {
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($2::date + 1)::timestamp at time zone 'America/Fortaleza')`;
   const dia = col => `(${col} at time zone 'America/Fortaleza')::date`;
   try {
-    const [ent, km, ab, pz] = await Promise.all([
+    const [ent, km, ab, pz, mt] = await Promise.all([
       sql(`select motoboy, ${dia("coalesce(finalizado_em, bipado_em)")} as dia,
           count(*) filter (where status = 'entregue') as entregues, count(*) filter (where status = 'nao_entregue') as problemas,
           count(*) filter (where status = 'rota') as rota,
@@ -1868,45 +2022,57 @@ async function carregaRelatorio(c, soAbast) {
       sql(`with e as (select motoboy, tipo, em, ${dia("em")} as dia, lead(tipo) over w as t2, lead(em) over w as em2 from entregas.evento
           where tipo in ('pausa_inicio','pausa_fim') and em >= ${ini} and em < ${fim} window w as (partition by motoboy, ${dia("em")} order by em))
         select motoboy, dia, round(sum(extract(epoch from (case when t2 = 'pausa_fim' then em2 else least(em + interval '1 hour', now()) end) - em) / 60)::numeric) as min
-        from e where tipo = 'pausa_inicio' group by 1, 2`, [REL.de, REL.ate]).catch(() => [])
+        from e where tipo = 'pausa_inicio' group by 1, 2`, [REL.de, REL.ate]).catch(() => []),
+      sql(`select id, motoboy, placa, em, tipo, descricao, km, valor, oficina, cupom, por, jpeg is not null as tem_foto from entregas.manutencao
+        where em >= ${ini} and em < ${fim} order by em`, [REL.de, REL.ate]).catch(() => [])
     ]);
     // km pelo hodômetro: diferença entre o primeiro e o último KM informado no período (precisa de 2 abastecimentos)
     ent.forEach(r => r.dia = String(r.dia).slice(0, 10)); km.forEach(r => r.dia = String(r.dia).slice(0, 10)); pz.forEach(r => r.dia = String(r.dia).slice(0, 10));
     const porMb = {};
-    const mb = n => porMb[n] = porMb[n] || { nome: n, dias: new Set(), entregues: 0, problemas: 0, rota: 0, valor: 0, minSoma: 0, minQtd: 0, km: 0, abast: [], gasto: 0, litros: 0 };
+    const mb = n => porMb[n] = porMb[n] || { nome: n, dias: new Set(), entregues: 0, problemas: 0, rota: 0, valor: 0, minSoma: 0, minQtd: 0, km: 0, abast: [], gasto: 0, litros: 0, manut: 0, manutQtd: 0 };
     ent.forEach(r => { const x = mb(r.motoboy); x.dias.add(r.dia); x.entregues += Number(r.entregues); x.problemas += Number(r.problemas); x.rota += Number(r.rota); x.valor += Number(r.valor);
       if (r.min_medio != null) { x.minSoma += Number(r.min_medio) * Number(r.entregues); x.minQtd += Number(r.entregues); } });
     km.forEach(r => { const x = mb(r.motoboy); x.km += Number(r.km); x.dias.add(r.dia); });
     pz.forEach(r => { mb(r.motoboy).pausa = (mb(r.motoboy).pausa || 0) + Number(r.min); });
     ab.forEach(r => { const x = mb(r.motoboy); x.abast.push(r); x.gasto += Number(r.valor || 0); x.litros += Number(r.litros || 0); });
-    const linhas = Object.values(porMb).filter(x => x.entregues || x.problemas || x.km || x.abast.length).sort((a, b) => b.entregues - a.entregues).map(x => {
+    mt.forEach(r => { const x = mb(r.motoboy); x.manut += Number(r.valor || 0); x.manutQtd++; });
+    const linhas = Object.values(porMb).filter(x => x.entregues || x.problemas || x.km || x.abast.length || x.manutQtd).sort((a, b) => b.entregues - a.entregues).map(x => {
       const kms = x.abast.map(a => Number(a.km)).filter(k => k > 0), kmOdo = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : null;
       const placa = (x.abast.find(a => a.placa) || {}).placa || ((MOTOBOYS.find(m => m.nome === x.nome) || {}).placa) || "";
-      return Object.assign(x, { placa, kmOdo, aproveit: x.entregues + x.problemas ? x.entregues / (x.entregues + x.problemas) * 100 : null,
-        kmEnt: x.entregues ? x.km / x.entregues : null, rsEnt: x.entregues && x.gasto ? x.gasto / x.entregues : null, rsKm: (kmOdo || x.km) && x.gasto ? x.gasto / (kmOdo || x.km) : null,
+      const cu = N.custoEntrega(x.gasto, x.manut, x.entregues, kmOdo || x.km);
+      return Object.assign(x, { placa, kmOdo, custo: cu.total, rsEnt: cu.porEntrega, rsKm: cu.porKm, aproveit: x.entregues + x.problemas ? x.entregues / (x.entregues + x.problemas) * 100 : null,
+        kmEnt: x.entregues ? x.km / x.entregues : null,
         minMedio: x.minQtd ? x.minSoma / x.minQtd : null, kmL: kmOdo && x.abast.length > 1 ? (l => l ? kmOdo / l : null)(x.abast.slice(1).reduce((t, a) => t + Number(a.litros || 0), 0)) : null }); // KM/L: litros depois do 1º abastecimento
     });
-    REL_DADOS = { linhas, ent, km, ab };
+    REL_DADOS = { linhas, ent, km, ab, mt };
     const periodo = REL.de === REL.ate ? dataBR(REL.de) : dataBR(REL.de) + " a " + dataBR(REL.ate);
-    const tabMb = `<table class="tab rel"><tr><th>Motoboy</th><th>Dias</th><th>Entregues</th><th>Problema</th><th>Aproveit.</th><th>KM (GPS)</th><th>KM por entrega</th><th>Tempo médio</th><th>Almoço</th><th>Combustível</th><th>R$ por entrega</th><th>R$ por km</th><th>KM/L</th></tr>
+    const tabMb = `<table class="tab rel"><tr><th>Motoboy</th><th>Dias</th><th>Entregues</th><th>Problema</th><th>Aproveit.</th><th>KM (GPS)</th><th>KM por entrega</th><th>Tempo médio</th><th>Almoço</th><th>Combustível</th><th>Manutenção</th><th>Gasto total</th><th title="(combustível + manutenção) ÷ entregues">R$ por entrega</th><th>R$ por km</th><th>KM/L</th></tr>
       ${linhas.map(x => `<tr><td><span class="bolinha" style="background:${esc(corMb(x.nome))}"></span><b>${esc(x.nome)}</b>${x.placa ? `<div class="mini">${esc(x.placa)}</div>` : ""}</td>
         <td>${x.dias.size}</td><td><b>${x.entregues}</b>${x.rota ? `<div class="mini">+${x.rota} na rota</div>` : ""}</td><td>${x.problemas}</td>
         <td>${x.aproveit == null ? "—" : num(x.aproveit, 0) + "%"}</td><td>${num(x.km)}${x.kmOdo != null ? `<div class="mini">painel ${num(x.kmOdo)}</div>` : ""}</td>
         <td>${num(x.kmEnt)}</td><td>${x.minMedio == null ? "—" : num(x.minMedio, 0) + " min"}</td><td>${x.pausa ? num(x.pausa, 0) + " min" : "—"}</td>
-        <td>${x.gasto ? N.brl(x.gasto) : "—"}${x.litros ? `<div class="mini">${num(x.litros, 2)} L</div>` : ""}</td><td>${x.rsEnt == null ? "—" : N.brl(x.rsEnt)}</td><td>${x.rsKm == null ? "—" : N.brl(x.rsKm)}</td><td>${num(x.kmL)}</td></tr>`).join("")
-      || `<tr><td colspan="13">Nada neste período.</td></tr>`}</table>`;
+        <td>${x.gasto ? N.brl(x.gasto) : "—"}${x.litros ? `<div class="mini">${num(x.litros, 2)} L</div>` : ""}</td><td>${x.manut ? N.brl(x.manut) + `<div class="mini">${x.manutQtd} serviço(s)</div>` : "—"}</td><td>${x.custo ? "<b>" + N.brl(x.custo) + "</b>" : "—"}</td>
+        <td><b>${x.rsEnt == null ? "—" : N.brl(x.rsEnt)}</b></td><td>${x.rsKm == null ? "—" : N.brl(x.rsKm)}</td><td>${num(x.kmL)}</td></tr>`).join("")
+      || `<tr><td colspan="15">Nada neste período.</td></tr>`}</table>
+      ${(t => t.custo ? `<div class="mini" style="margin-top:4px">Total: combustível <b>${N.brl(t.gasto)}</b> + manutenção <b>${N.brl(t.manut)}</b> = <b>${N.brl(t.custo)}</b> · ${t.entregues} entregas · <b>${t.entregues ? N.brl(t.custo / t.entregues) : "—"} por entrega</b></div>` : "")(linhas.reduce((t, x) => ({ gasto: t.gasto + x.gasto, manut: t.manut + x.manut, custo: t.custo + x.custo, entregues: t.entregues + x.entregues }), { gasto: 0, manut: 0, custo: 0, entregues: 0 }))}`;
     const dias = {}; ent.forEach(r => { (dias[r.dia] = dias[r.dia] || {})[r.motoboy] = Object.assign((dias[r.dia] || {})[r.motoboy] || {}, { e: Number(r.entregues), p: Number(r.problemas), ini: r.primeira, fim: r.ultima }); });
     km.forEach(r => { (dias[r.dia] = dias[r.dia] || {})[r.motoboy] = Object.assign((dias[r.dia] || {})[r.motoboy] || {}, { km: Number(r.km) }); });
     pz.forEach(r => { (dias[r.dia] = dias[r.dia] || {})[r.motoboy] = Object.assign((dias[r.dia] || {})[r.motoboy] || {}, { pausa: Number(r.min) }); });
     ab.forEach(r => { const d = new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString().slice(0, 10); const o = (dias[d] = dias[d] || {})[r.motoboy] = (dias[d] || {})[r.motoboy] || {}; o.gasto = (o.gasto || 0) + Number(r.valor || 0); });
-    const tabDia = REL.de === REL.ate ? "" : `<h3>Dia a dia</h3><table class="tab rel"><tr><th>Dia</th><th>Motoboy</th><th>Entregues</th><th>Problema</th><th>KM (GPS)</th><th>KM por entrega</th><th>Combustível</th><th>Almoço</th><th>Horário</th></tr>
+    mt.forEach(r => { const d = new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString().slice(0, 10); const o = (dias[d] = dias[d] || {})[r.motoboy] = (dias[d] || {})[r.motoboy] || {}; o.manut = (o.manut || 0) + Number(r.valor || 0); });
+    const tabDia = REL.de === REL.ate ? "" : `<h3>Dia a dia</h3><table class="tab rel"><tr><th>Dia</th><th>Motoboy</th><th>Entregues</th><th>Problema</th><th>KM (GPS)</th><th>KM por entrega</th><th>Combustível</th><th>Manutenção</th><th>Almoço</th><th>Horário</th></tr>
       ${Object.keys(dias).sort().reverse().map(d => Object.entries(dias[d]).filter(([n]) => n !== "BAIXA").map(([n, o]) => `<tr><td>${dataBR(d)}</td><td><span class="bolinha" style="background:${esc(corMb(n))}"></span>${esc(n)}</td>
-        <td>${o.e || 0}</td><td>${o.p || 0}</td><td>${num(o.km)}</td><td>${o.e && o.km ? num(o.km / o.e) : "—"}</td><td>${o.gasto ? N.brl(o.gasto) : "—"}</td><td>${o.pausa ? o.pausa + " min" : "—"}</td><td class="mini">${o.ini ? hora(o.ini) + " → " + (o.fim ? hora(o.fim) : "…") : ""}</td></tr>`).join("")).join("")}</table>`;
+        <td>${o.e || 0}</td><td>${o.p || 0}</td><td>${num(o.km)}</td><td>${o.e && o.km ? num(o.km / o.e) : "—"}</td><td>${o.gasto ? N.brl(o.gasto) : "—"}</td><td>${o.manut ? N.brl(o.manut) : "—"}</td><td>${o.pausa ? o.pausa + " min" : "—"}</td><td class="mini">${o.ini ? hora(o.ini) + " → " + (o.fim ? hora(o.fim) : "…") : ""}</td></tr>`).join("")).join("")}</table>`;
     const tabAb = `<h3>⛽ Abastecimentos (${ab.length})</h3>${ab.length ? `<table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Placa</th><th>Cupom</th><th>KM painel</th><th>Litros</th><th>Valor</th><th></th></tr>
       ${ab.map(a => `<tr><td>${dataBR(new Date(new Date(a.em).getTime() - 3 * 3600000).toISOString())} ${hora(a.em)}</td><td>${esc(a.motoboy)}</td><td>${esc(a.placa || "")}</td><td>${esc(a.cupom)}</td><td>${num(a.km)}</td><td>${a.litros ? num(a.litros, 2) : "—"}</td><td>${a.valor ? N.brl(a.valor) : "—"}</td>
         <td>${a.tem_foto === true || a.tem_foto === "true" || a.tem_foto === "t" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-fotoab="${a.id}">📷</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="mini">Nenhum abastecimento informado no período.</div>`}`;
+    const tabMan = `<h3>🔧 Manutenções (${mt.length})</h3>${mt.length ? `<table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Placa</th><th>Serviço</th><th>KM painel</th><th>Valor</th><th></th></tr>
+      ${mt.map(a => `<tr><td>${dataBR(new Date(new Date(a.em).getTime() - 3 * 3600000).toISOString())} ${hora(a.em)}</td><td>${esc(a.motoboy)}</td><td>${esc(a.placa || "")}</td>
+        <td>${N.tipoManut(a.tipo).ic} ${esc(N.tipoManut(a.tipo).rotulo)}${a.descricao ? `<div class="mini">${esc(a.descricao)}</div>` : ""}</td><td>${num(a.km, 0)}</td><td>${N.brl(a.valor || 0)}</td>
+        <td>${a.tem_foto === true || a.tem_foto === "true" || a.tem_foto === "t" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-fotoman="${a.id}">📷</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="mini">Nenhuma manutenção no período.</div>`}`;
     corpo.innerHTML = `<div class="mini" style="margin:6px 0">Período: <b>${periodo}</b> · KM pelo GPS do celular (trechos com erro de GPS descartados). Aproveitamento = entregues ÷ (entregues + problemas).</div>`
-      + (soAbast ? tabAb + tabMb : tabMb + tabDia + tabAb);
+      + (soAbast ? tabAb + tabMan + tabMb : tabMb + tabDia + tabAb + tabMan);
+    corpo.querySelectorAll("[data-fotoman]").forEach(b => b.onclick = () => verFotoManut(b.dataset.fotoman));
     corpo.querySelectorAll("[data-fotoab]").forEach(b => b.onclick = async () => {
       const r = await sql("select jpeg from entregas.abastecimento where id = $1", [Number(b.dataset.fotoab)]);
       if (r[0] && r[0].jpeg) { const w = window.open(""); if (w) w.document.write(`<img src="data:image/jpeg;base64,${r[0].jpeg}" style="max-width:100%">`); }
@@ -1916,13 +2082,14 @@ async function carregaRelatorio(c, soAbast) {
 function baixaCsvRelatorio() {
   if (!REL_DADOS) return;
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"', n2 = v => v == null || !isFinite(v) ? "" : String(Math.round(v * 100) / 100).replace(".", ",");
-  const lin = [["Motoboy", "Placa", "Dias", "Entregues", "Problemas", "Aproveitamento %", "KM GPS", "KM painel", "KM por entrega", "Tempo medio min", "Almoco min", "Combustivel R$", "Litros", "R$ por entrega", "R$ por km", "KM/L"].map(q).join(";")]
-    .concat(REL_DADOS.linhas.map(x => [x.nome, x.placa, x.dias.size, x.entregues, x.problemas, n2(x.aproveit), n2(x.km), n2(x.kmOdo), n2(x.kmEnt), n2(x.minMedio), n2(x.pausa), n2(x.gasto), n2(x.litros), n2(x.rsEnt), n2(x.rsKm), n2(x.kmL)].map(q).join(";")));
+  const lin = [["Motoboy", "Placa", "Dias", "Entregues", "Problemas", "Aproveitamento %", "KM GPS", "KM painel", "KM por entrega", "Tempo medio min", "Almoco min", "Combustivel R$", "Litros", "Manutencao R$", "Gasto total R$", "R$ por entrega", "R$ por km", "KM/L"].map(q).join(";")]
+    .concat(REL_DADOS.linhas.map(x => [x.nome, x.placa, x.dias.size, x.entregues, x.problemas, n2(x.aproveit), n2(x.km), n2(x.kmOdo), n2(x.kmEnt), n2(x.minMedio), n2(x.pausa), n2(x.gasto), n2(x.litros), n2(x.manut), n2(x.custo), n2(x.rsEnt), n2(x.rsKm), n2(x.kmL)].map(q).join(";")));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + lin.join("\r\n")], { type: "text/csv" }));
   a.download = `relatorio-entregas-${REL.de}-a-${REL.ate}.csv`; a.click();
 }
 $("mbAbast").onclick = () => abastecimento();
+$("mbManut").onclick = () => manutencao();
 
 /* ----- Conferência de endereços: GPS da entrega x local que o sistema tinha do cliente ----- */
 async function conferenciaEnderecos() {

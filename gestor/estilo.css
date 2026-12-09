@@ -176,3 +176,9 @@ body { padding-top: env(safe-area-inset-top); }
 #alertasLoja .alerta.medio { background: #fff6da; border: 2px solid #FFCC29; color: #6b5200; }
 #alertasLoja .alerta b { color: inherit; } #alertasLoja .alerta button { flex: none; }
 @keyframes pisca { 50% { box-shadow: 0 0 0 4px rgba(237,39,136,.18); } }
+
+/* manutenção / óleo */
+.oleo-aviso { margin:8px 12px 0; padding:8px 12px; border-radius:10px; color:#fff; font-weight:700; font-size:14px; cursor:pointer; }
+.manut-tipos { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+.manut-tipos .bt { padding:12px 6px; font-size:15px; }
+.oleo-tag { font-weight:700; }
