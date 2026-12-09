@@ -141,7 +141,7 @@
   function enderecoSite(a) {
     const semAcento = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
     let partes = String(a || "").split(",").map(x => x.trim()).filter(Boolean);
-    partes = partes.filter(x => !/^\d{5}-?\d{3}$/.test(x) && !/^[^,]+\s-\s[A-Z]{2}$/i.test(x) && !/^CAMPINA\s*GRANDE$/i.test(semAcento(x)));
+    partes = partes.filter(x => !/^\d{5}-?\d{3}$/.test(x) && !/^[^,]+?\s*-\s*[A-Z]{2}$/i.test(x) && !/^CAMPINA\s*GRANDE$/i.test(semAcento(x)));
     if (partes.length >= 3) return semAcento(partes.slice(0, -1).join(", ") + " - " + partes[partes.length - 1]);
     return semAcento(partes.join(", "));
   }
@@ -193,7 +193,8 @@
     const somaVR = r2(lin.reduce((s, i) => s + (i.preco || 0) * i.qtd, 0));
     const totalSite = r2(Number(p.total_value || 0) + frete);
     let desc = 0;
-    if (usarTotalSite && totalSite > 0 && somaVR > totalSite + 0.009) desc = Math.round((1 - totalSite / somaVR) * 1e6) / 1e4; // %, 4 casas
+    // total_value 0 com item = site sem preço do item (pedido de teste antigo): não dá desconto, senão o frete sai descontado
+    if (usarTotalSite && Number(p.total_value || 0) > 0 && totalSite > 0 && somaVR > totalSite + 0.009) desc = Math.round((1 - totalSite / somaVR) * 1e6) / 1e4; // %, 4 casas
     const payload = {
       id_loja: 1, id_vendedor: idVend, vendedora: nomeVend, id_cliente: cli ? Number(cli.id) : CLIENTE_FINAL,
       cpf: so(p.cpf_user) || null, observacao: observacao(p, cli, itens), desconto_pct: desc, prazo_dias: 0,
