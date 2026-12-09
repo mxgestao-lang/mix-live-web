@@ -736,13 +736,13 @@
     return r.pedidos.length >= min || r.vagas >= vagasMax || r.pedidos.some(p => p.prioridade) || r.pedidos.some(p => idadeMin(p) >= PARADO_SAI_MIN);
   }
   // ----- Manutenção e troca de óleo (Wellington 09/12) -----
-  // Óleo a cada 3.000 km, tolerância de 500 km. Aviso quando faltam 50 km (Wellington 09/12).
-  const OLEO = { intervalo: 3000, tolerancia: 500, aviso: 50 };
+  // Óleo: ideal a cada 1.500 km, no máximo 2.000 km (Wellington 09/12). Aviso quando faltam 50 km.
+  const OLEO = { intervalo: 1500, tolerancia: 500, aviso: 50 };
   const TIPOS_MANUT = [
     { id: "oleo", rotulo: "Troca de óleo", ic: "🛢️" }, { id: "pneu", rotulo: "Pneu / câmara", ic: "🛞" },
     { id: "freio", rotulo: "Freio (pastilha/lona)", ic: "🛑" }, { id: "relacao", rotulo: "Relação / corrente", ic: "⛓️" },
     { id: "revisao", rotulo: "Revisão", ic: "🔧" }, { id: "eletrica", rotulo: "Elétrica / bateria", ic: "💡" },
-    { id: "outro", rotulo: "Outro serviço", ic: "📝" }];
+    { id: "outro", rotulo: "Outro serviço", ic: "📝" }, { id: "km", rotulo: "Atualizar KM", ic: "📏", soKm: true }];
   const tipoManut = id => TIPOS_MANUT.find(t => t.id === id) || { id, rotulo: id || "Outro", ic: "📝" };
   // Moto = placa; sem placa (ex.: van sem cadastro) fica pelo nome do motoboy
   const chaveVeiculo = (placa, motoboy) => { const p = String(placa || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return p || "MB:" + String(motoboy || ""); };
@@ -755,8 +755,8 @@
     let nivel, texto, cor;
     if (faltam > OLEO.aviso) { nivel = "ok"; cor = "#2e7d32"; texto = `Óleo em dia: faltam ${f(faltam)} km`; }
     else if (faltam > 0) { nivel = "perto"; cor = "#f9a825"; texto = `Trocar óleo em breve: faltam ${f(faltam)} km`; }
-    else if (-faltam <= OLEO.tolerancia) { nivel = "trocar"; cor = "#e65100"; texto = `TROCAR O ÓLEO: passou ${f(-faltam)} km (tolerância até ${f(prox + OLEO.tolerancia)})`; }
-    else { nivel = "atrasado"; cor = "#c62828"; texto = `ÓLEO ATRASADO: passou ${f(-faltam)} km da troca`; }
+    else if (-faltam <= OLEO.tolerancia) { nivel = "trocar"; cor = "#e65100"; texto = `TROCAR O ÓLEO: passou ${f(-faltam)} km da troca ideal (máximo no KM ${f(prox + OLEO.tolerancia)})`; }
+    else { nivel = "atrasado"; cor = "#c62828"; texto = `ÓLEO ATRASADO: passou do máximo (${f(rodou)} km desde a última troca)`; }
     return { nivel, texto, cor, kmAtual: atual, rodou, faltam, proxima: prox, limite: prox + OLEO.tolerancia, ultimaKm: km };
   }
   // abast/manut: linhas { motoboy, placa, em, km, tipo?, proxima_km?, valor? } → 1 linha por moto com KM atual, última troca e status

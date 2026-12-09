@@ -1285,7 +1285,7 @@ function abastecimento() {
 }
 
 /* ----- Manutenção da moto e troca de óleo (Wellington 09/12) -----
-   Óleo a cada 3.000 km (tolerância 500). O KM atual vem do que o motoboy informa no abastecimento e na manutenção.
+   Óleo: ideal a cada 1.500 km, no máximo 2.000 km (N.OLEO). O KM atual vem do que o motoboy informa no abastecimento e na manutenção.
    Tudo vai para entregas.manutencao e aparece no gestor (frota, relatório e custo por entrega). */
 const SQL_VEIC = "coalesce(nullif(regexp_replace(upper(coalesce(placa,'')),'[^A-Z0-9]','','g'),''), 'MB:'||motoboy)";
 const meuVeiculo = () => N.chaveVeiculo(localStorage.getItem("ent_placa"), EU);
@@ -1329,17 +1329,18 @@ async function manutencao(tipo, ctx) {
   const moto = ctx.placa ? "Moto " + esc(ctx.placa) : esc(ctx.motoboy) + " (sem placa)";
   const linhaOleo = st ? `<div class="oleo-aviso" style="background:${st.cor};cursor:default">🛢️ ${esc(st.texto)}${f && f.kmAtual ? ` · KM atual ${Number(f.kmAtual).toLocaleString("pt-BR")}` : ""}</div>` : "";
   if (!tipo) return janela(`<h2>🔧 Manutenção</h2><div class="mini">${moto}${ctx.gestor ? " · " + esc(ctx.motoboy) : ""}</div>${linhaOleo}
-    <div class="manut-tipos">${N.TIPOS_MANUT.map(t => `<button class="bt ${t.id === "oleo" ? "pri" : "sec"}" data-tipo="${t.id}">${t.ic} ${esc(t.rotulo)}</button>`).join("")}</div>
+    <div class="manut-tipos">${N.TIPOS_MANUT.filter(t => !t.soKm || ctx.gestor).map(t => `<button class="bt ${t.id === "oleo" ? "pri" : "sec"}" data-tipo="${t.id}">${t.ic} ${esc(t.rotulo)}</button>`).join("")}</div>
     <div class="linha-bt"><button class="bt sec" id="jHist">📋 Histórico da moto</button><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#jHist").onclick = () => historicoManut(f, ctx);
     c.querySelectorAll("[data-tipo]").forEach(b => b.onclick = () => manutencao(b.dataset.tipo, ctx));
   });
+  if (tipo === "km") return ctx.gestor ? atualizaKm(ctx, f) : manutencao(null, ctx); // só o gestor atualiza KM (Wellington 09/12)
   const T = N.tipoManut(tipo), oleo = tipo === "oleo", kmSug = f && f.kmAtual ? f.kmAtual : "";
   let foto = null;
   janela(`<h2>${T.ic} ${esc(T.rotulo)}</h2><div class="mini">${moto}${ctx.gestor ? " · " + esc(ctx.motoboy) : ""} · hoje, ${new Date().toLocaleDateString("pt-BR")}</div>${oleo ? linhaOleo : ""}
     <label>KM do painel da moto (hodômetro) *</label><input id="mKm" type="number" step="1" inputmode="numeric" placeholder="${kmSug ? "último informado: " + kmSug : ""}">
-    ${oleo ? `<label>Próxima troca no KM</label><input id="mProx" type="number" step="1" inputmode="numeric"><div class="mini">Normal: 3.000 km depois (tolerância de 500 km).</div>` : ""}
+    ${oleo ? `<label>Próxima troca no KM</label><input id="mProx" type="number" step="1" inputmode="numeric"><div class="mini">Ideal: ${(N.OLEO.intervalo).toLocaleString("pt-BR")} km depois. No máximo ${(N.OLEO.intervalo + N.OLEO.tolerancia).toLocaleString("pt-BR")} km.</div>` : ""}
     <label>Valor pago (R$) *</label><input id="mValor" type="number" step="0.01" inputmode="decimal">
     <label>${oleo ? "Óleo / o que foi feito (ex.: óleo 20W50 + filtro)" : "O que foi feito" + (tipo === "outro" ? " *" : "")}</label><input id="mDesc" maxlength="200">
     <label>Oficina / loja</label><input id="mOfic" maxlength="80">
@@ -1370,6 +1371,27 @@ async function manutencao(tipo, ctx) {
         toast(T.ic + " " + T.rotulo + " salva");
         if (ctx.gestor) { FROTA_EM = 0; carregaFrota().then(() => { if (typeof desenhaLoja === "function") desenhaLoja(); }); }
         else { if (oleo) mostraOleo(N.statusOleo(km, { km, proxima_km: prox })); verOleo(true); }
+        if (ctx.depois) ctx.depois();
+      } catch (e) { toast("Erro ao salvar: " + e.message, 5000); }
+    };
+  });
+}
+// Só o KM do painel (sem custo): mantém o aviso de óleo certo entre um abastecimento e outro
+function atualizaKm(ctx, f) {
+  janela(`<h2>📏 Atualizar KM</h2><div class="mini">${ctx.placa ? "Moto " + esc(ctx.placa) : esc(ctx.motoboy)}${f && f.kmAtual ? " · último: " + Number(f.kmAtual).toLocaleString("pt-BR") : ""}</div>
+    <label>KM do painel agora *</label><input id="mKm" type="number" step="1" inputmode="numeric"><p class="aviso" id="mErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    setTimeout(() => c.querySelector("#mKm").focus(), 50);
+    c.querySelector("#jNao").onclick = () => manutencao(null, ctx);
+    c.querySelector("#jSim").onclick = async () => {
+      const km = Number(c.querySelector("#mKm").value);
+      if (!(km > 0)) return c.querySelector("#mErr").textContent = "Informe o KM do painel.";
+      if (f && f.kmAtual && km < f.kmAtual - 50 && !await pergunta("KM menor", `O último KM desta moto foi ${f.kmAtual}. Confirma ${km}?`, "Confirmo", "Corrigir")) return atualizaKm(ctx, f);
+      fechaJanela();
+      try {
+        await grava("insert into entregas.manutencao(motoboy, placa, tipo, km, valor, por) values ($1,$2,'km',$3,0,$4)", [ctx.motoboy, ctx.placa || null, km, ctx.gestor ? "gestor" : "app"]);
+        toast("📏 KM salvo");
+        if (ctx.gestor) { FROTA_EM = 0; carregaFrota().then(() => desenhaLoja()); } else verOleo(true);
         if (ctx.depois) ctx.depois();
       } catch (e) { toast("Erro ao salvar: " + e.message, 5000); }
     };
@@ -1922,11 +1944,11 @@ async function frotaJanela() {
   FROTA_EM = 0; await carregaFrota();
   const mbs = MOTOBOYS.filter(m => !ehTeste(m));
   let ls = [];
-  try { ls = await sql("select id, motoboy, placa, em, tipo, descricao, km, valor, cupom, oficina, proxima_km, por, jpeg is not null as tem_foto from entregas.manutencao where em > now() - interval '120 days' order by em desc limit 300"); } catch (e) {}
+  try { ls = await sql("select id, motoboy, placa, em, tipo, descricao, km, valor, cupom, oficina, proxima_km, por, jpeg is not null as tem_foto from entregas.manutencao where tipo <> 'km' and em > now() - interval '120 days' order by em desc limit 300"); } catch (e) {}
   const linhas = mbs.map(m => ({ m, f: frotaDe(m) })).concat(FROTA.filter(f => !mbs.some(m => frotaDe(m) === f)).map(f => ({ m: { nome: f.motoboy, placa: f.placa }, f })));
   const km = v => v ? Number(v).toLocaleString("pt-BR") : "—";
   janela(`<h2>🔧 Manutenção e óleo das motos</h2>
-    <div class="mini">Óleo a cada ${km(N.OLEO.intervalo)} km, aviso quando faltam ${N.OLEO.aviso} km, tolerância de ${N.OLEO.tolerancia} km. KM atual = último KM que o motoboy informou (abastecimento ou manutenção).</div>
+    <div class="mini">Óleo: ideal a cada ${km(N.OLEO.intervalo)} km, no máximo ${km(N.OLEO.intervalo + N.OLEO.tolerancia)} km; aviso quando faltam ${N.OLEO.aviso} km. KM atual = último KM que o motoboy informou (abastecimento ou manutenção).</div>
     <table class="tab rel"><tr><th>Moto</th><th>Motoboy</th><th>KM atual</th><th>Última troca de óleo</th><th>Próxima</th><th>Situação</th><th></th></tr>
     ${linhas.map(({ m, f }) => { const st = f ? f.status : N.statusOleo(0, null); return `<tr><td><b>${esc(m.placa || (m.veiculo === "van" ? "van" : "—"))}</b></td><td>${esc(m.nome)}</td>
       <td>${f && f.kmAtual ? km(f.kmAtual) + `<div class="mini">${new Date(f.kmEm).toLocaleDateString("pt-BR")}</div>` : "—"}</td>
@@ -2024,7 +2046,7 @@ async function carregaRelatorio(c, soAbast) {
         select motoboy, dia, round(sum(extract(epoch from (case when t2 = 'pausa_fim' then em2 else least(em + interval '1 hour', now()) end) - em) / 60)::numeric) as min
         from e where tipo = 'pausa_inicio' group by 1, 2`, [REL.de, REL.ate]).catch(() => []),
       sql(`select id, motoboy, placa, em, tipo, descricao, km, valor, oficina, cupom, por, jpeg is not null as tem_foto from entregas.manutencao
-        where em >= ${ini} and em < ${fim} order by em`, [REL.de, REL.ate]).catch(() => [])
+        where tipo <> 'km' and em >= ${ini} and em < ${fim} order by em`, [REL.de, REL.ate]).catch(() => [])
     ]);
     // km pelo hodômetro: diferença entre o primeiro e o último KM informado no período (precisa de 2 abastecimentos)
     ent.forEach(r => r.dia = String(r.dia).slice(0, 10)); km.forEach(r => r.dia = String(r.dia).slice(0, 10)); pz.forEach(r => r.dia = String(r.dia).slice(0, 10));
@@ -2035,7 +2057,7 @@ async function carregaRelatorio(c, soAbast) {
     km.forEach(r => { const x = mb(r.motoboy); x.km += Number(r.km); x.dias.add(r.dia); });
     pz.forEach(r => { mb(r.motoboy).pausa = (mb(r.motoboy).pausa || 0) + Number(r.min); });
     ab.forEach(r => { const x = mb(r.motoboy); x.abast.push(r); x.gasto += Number(r.valor || 0); x.litros += Number(r.litros || 0); });
-    mt.forEach(r => { const x = mb(r.motoboy); x.manut += Number(r.valor || 0); x.manutQtd++; });
+    mt.forEach(r => { const x = mb(r.motoboy); x.manut += Number(r.valor || 0); if (r.tipo !== "km") x.manutQtd++; });
     const linhas = Object.values(porMb).filter(x => x.entregues || x.problemas || x.km || x.abast.length || x.manutQtd).sort((a, b) => b.entregues - a.entregues).map(x => {
       const kms = x.abast.map(a => Number(a.km)).filter(k => k > 0), kmOdo = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : null;
       const placa = (x.abast.find(a => a.placa) || {}).placa || ((MOTOBOYS.find(m => m.nome === x.nome) || {}).placa) || "";
