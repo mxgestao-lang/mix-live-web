@@ -282,10 +282,19 @@
     if (s.status === "erro") return `<span class="pag ver">⚠️ Erro ao criar no VR: ${esc(s.erro || "")}</span>`;
     return `<span class="pag pix">⏳ Indo para o VR (até 1 min)…</span>`;
   }
+  // Filtro por data agendada (De/Até, guardado no navegador) e pedidos ocultados à mão (ex.: já vendidos no PDV)
+  const hojeISO = (d = 0) => { const t = new Date(Date.now() + d * 864e5 - new Date().getTimezoneOffset() * 6e4); return t.toISOString().slice(0, 10); };
+  const filtro = () => Object.assign({ de: hojeISO(-3), ate: "", ocultos: false }, JSON.parse(localStorage.getItem("site_filtro") || "{}"));
+  const ocultos = () => JSON.parse(localStorage.getItem("site_ocultos") || "{}");
+  function visiveis() {
+    const f = filtro(), oc = ocultos();
+    return LISTA.filter(p => { const d = String(p.scheduled_date || ""); return (!f.de || d >= f.de) && (!f.ate || d <= f.ate) && (f.ocultos || !oc[p.id]); });
+  }
   function desenha() {
     const el = caixa(); if (!el) return;
+    const f = filtro(), oc = ocultos(), VIS = visiveis();
     const abas = ABAS_SITE.map(a => `<button class="bt ${a.st === ABA ? "pri" : "sec"}" data-st="${a.st}" style="padding:6px 10px;font-size:13px">${a.nome}</button>`).join(" ");
-    const cards = LISTA.map(p => {
+    const cards = VIS.map(p => {
       const s = SIT[p.id], noVR = s && s.status !== "erro";
       return `<div class="card" data-id="${p.id}">
         <div class="l1"><span class="num">Site ${esc(p.id)}</span><b>${brl(Number(p.total_value || 0) + Number(p.freight_value || 0))}</b></div>
@@ -299,12 +308,26 @@
         <div class="botoes" style="grid-template-columns:1fr 1fr">
           <button class="bt ${noVR ? "sec" : "pri"}" data-imp="${p.id}">${noVR ? "🔁 Ver importação" : "📥 Importar para o atacarejo"}</button>
           ${ABA !== 4 ? `<button class="bt az" data-sep="${p.id}">✅ Separar e concluir no site</button>` : ""}
-        </div></div>`;
+        </div>
+        <button class="bt ic" data-ocu="${p.id}" style="font-size:12px;margin-top:4px">${oc[p.id] ? "👁️ Mostrar de novo" : "🙈 Ocultar (vendido no PDV / teste)"}</button></div>`;
     }).join("");
     el.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${abas}
         <button class="bt sec" id="stAtual" style="padding:6px 10px;font-size:13px">🔄</button>
         <button class="bt ic" id="stSair" style="margin-left:auto;font-size:12px">Sair do site</button></div>
-      ${cards || `<div class="vazio">Nenhum pedido do site nesta etapa.</div>`}`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:13px">
+        📅 De <input type="date" id="stDe" value="${esc(f.de)}"> até <input type="date" id="stAte" value="${esc(f.ate)}">
+        <button class="bt sec" data-per="0" style="padding:4px 8px;font-size:12px">Hoje</button>
+        <button class="bt sec" data-per="-7" style="padding:4px 8px;font-size:12px">7 dias</button>
+        <button class="bt sec" data-per="todos" style="padding:4px 8px;font-size:12px">Todos</button>
+        <label style="margin-left:6px"><input type="checkbox" id="stOcu" ${f.ocultos ? "checked" : ""}> mostrar ocultos</label>
+        <span class="mini" style="margin-left:auto">${VIS.length} de ${LISTA.length} pedidos</span></div>
+      ${cards || `<div class="vazio">Nenhum pedido do site nesta etapa${LISTA.length ? " nesse período" : ""}.</div>`}`;
+    const salva = m => { localStorage.setItem("site_filtro", JSON.stringify(Object.assign(filtro(), m))); desenha(); };
+    el.querySelector("#stDe").onchange = e => salva({ de: e.target.value });
+    el.querySelector("#stAte").onchange = e => salva({ ate: e.target.value });
+    el.querySelector("#stOcu").onchange = e => salva({ ocultos: e.target.checked });
+    el.querySelectorAll("[data-per]").forEach(b => b.onclick = () => salva(b.dataset.per === "todos" ? { de: "", ate: "" } : { de: hojeISO(Number(b.dataset.per)), ate: b.dataset.per === "0" ? hojeISO(0) : "" }));
+    el.querySelectorAll("[data-ocu]").forEach(b => b.onclick = () => { const o = ocultos(); if (o[b.dataset.ocu]) delete o[b.dataset.ocu]; else o[b.dataset.ocu] = 1; localStorage.setItem("site_ocultos", JSON.stringify(o)); desenha(); });
     el.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { ABA = Number(b.dataset.st); carrega(); });
     el.querySelector("#stAtual").onclick = carrega;
     el.querySelector("#stSair").onclick = () => { sessionStorage.removeItem(SK); carrega(); };
@@ -316,7 +339,7 @@
       try { await separaEConclui(p.id, t => b.textContent = "⏳ " + t); toast("Pedido " + p.id + " separado e concluído no site.", 5000); carrega(); }
       catch (e) { b.disabled = false; b.textContent = "✅ Separar e concluir no site"; if (e instanceof SemLogin) return carrega(); toast("Erro na Mobile Sim: " + e.message, 7000); }
     });
-    const bd = document.getElementById("bdSite"); if (bd && ABA === 2) bd.textContent = LISTA.filter(p => !SIT[p.id]).length || "";
+    const bd = document.getElementById("bdSite"); if (bd && ABA === 2) bd.textContent = VIS.filter(p => !SIT[p.id]).length || "";
   }
 
   async function abreImportar(p) {
