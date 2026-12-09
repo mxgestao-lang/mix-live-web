@@ -141,11 +141,29 @@
     if (partes.length >= 3) return semAcento(partes.slice(0, -1).join(", ") + " - " + partes[partes.length - 1]);
     return semAcento(partes.join(", "));
   }
+  // Forma de pagamento do site -> o que vai no pedido (PGTO:) e o que a tela mostra.
+  // Online (já pago no site) -> "PAGO NO SITE - NAO COBRAR" (motoboy não cobra). Na entrega -> PIX / CARTAO / DINHEIRO com troco.
+  const semAc = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  function pagamento(p) {
+    const m = semAc(p.payment_method), troco = Number(p.cash_change || 0);
+    const total = r2(Number(p.total_value || 0) + Number(p.freight_value || 0));
+    if (Number(p.is_payment_online) === 1) {
+      const meio = /PIX/.test(m) ? "Pix" : /CART|CRED|DEB/.test(m) ? "cartão" : "online";
+      return { tipo: "pago", tela: "✅ Já pago no site (" + meio + ")", pgto: "PAGO NO SITE - NAO COBRAR" };
+    }
+    if (/PIX/.test(m)) return { tipo: "pix", tela: "💠 PIX na entrega: " + brl(total), pgto: "PIX NA ENTREGA - COBRAR " + brl(total).toUpperCase() };
+    if (/CART|CRED|DEB|MAQUIN/.test(m)) { const q = /DEB/.test(m) ? "DEBITO" : /CRED/.test(m) ? "CREDITO" : ""; return { tipo: "cartao", tela: "💳 Cartão na entrega" + (q ? " (" + q.toLowerCase() + ")" : "") + ": " + brl(total), pgto: "CARTAO " + q + " NA ENTREGA - COBRAR " + brl(total).toUpperCase() }; }
+    if (/DINHEIRO|ESPECIE/.test(m)) {
+      const mt = m.match(/TROCO\s*(?:PARA|P\/?)?\s*R?\$?\s*([\d.,]+)/); const para = troco > 0 ? troco : mt ? Number(mt[1].replace(/\./g, "").replace(",", ".")) : 0;
+      const trocoTxt = para > total ? " - TROCO PARA " + brl(para).toUpperCase() : "";
+      return { tipo: "dinheiro", tela: "💵 Dinheiro na entrega: " + brl(total) + (para > total ? " (troco para " + brl(para) + " = levar " + brl(para - total) + ")" : ""), pgto: "DINHEIRO NA ENTREGA - COBRAR " + brl(total).toUpperCase() + trocoTxt };
+    }
+    return { tipo: "", tela: "❓ " + (p.payment_method || "forma de pagamento não informada"), pgto: semAc(p.payment_method) };
+  }
   const FALTA = { 1: "SUBSTITUIR POR PRODUTO SIMILAR E DE PRECO SEMELHANTE", 2: "EXCLUIR O ITEM DA COMPRA", 3: "DESEJA RECEBER O CONTATO" };
   function observacao(p, cli, itens = []) {
     const entrega = Number(p.destiny_type) === 1;
-    // pago online: sem o nome do meio (PIX/CARTÃO) para o app do motoboy entender "Já pago" e não cobrar
-    const pg = Number(p.is_payment_online) === 1 ? "PAGO NO SITE - NAO COBRAR" : String(p.payment_method || "").toUpperCase();
+    const pg = pagamento(p).pgto;
     const l = [entrega ? "ENTREGA" : "RETIRADA"];
     if (entrega && p.address) l.push("END: " + enderecoSite(p.address));
     if (pg) l.push("PGTO: " + pg);
@@ -183,6 +201,41 @@
 
   /* ---------------- tela ---------------- */
   let ABA = 2, LISTA = [], SIT = {};
+  // Pedido novo: confere a cada 60 s (só na etapa À separar) e toca um sinal quando aparece um número que ainda não tinha visto
+  const VISTOS_K = "site_vistos";
+  let audio = null;
+  function bip() {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === "suspended") audio.resume();
+      [0, 0.35, 0.7].forEach((t, k) => { const o = audio.createOscillator(), g = audio.createGain(); o.type = "sine"; o.frequency.value = k === 2 ? 1320 : 880;
+        g.gain.setValueAtTime(0.0001, audio.currentTime + t); g.gain.exponentialRampToValueAtTime(0.5, audio.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + t + 0.3);
+        o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + t); o.stop(audio.currentTime + t + 0.32); });
+    } catch (e) {}
+  }
+  if (typeof document !== "undefined") {
+  document.addEventListener("click", () => { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {} }, { once: true });
+  function confereNovos(lista) {
+    const vistos = JSON.parse(localStorage.getItem(VISTOS_K) || "null");
+    const ids = lista.map(p => p.id);
+    if (vistos) {
+      const novos = lista.filter(p => !vistos.includes(p.id));
+      if (novos.length) {
+        bip(); setTimeout(bip, 2500);
+        toast("🛒 Pedido novo do site: " + novos.map(p => p.id + " " + (p.name_user || "")).join(", "), 10000);
+        try { if (window.Notification && Notification.permission === "granted") new Notification("Pedido novo do site", { body: novos.map(p => p.id + " · " + p.name_user + " · " + brl(Number(p.total_value || 0) + Number(p.freight_value || 0))).join("\n") }); } catch (e) {}
+        document.title = "🔔 (" + novos.length + ") Pedidos do site";
+      }
+    }
+    localStorage.setItem(VISTOS_K, JSON.stringify([...new Set((vistos || []).concat(ids))].slice(-500)));
+  }
+  setInterval(async () => {
+    if (!sessao() || document.querySelector("#janela:not(.oculto)")) return;
+    try { const l = await pedidosSite(2); confereNovos(l); if (ABA === 2) { LISTA = l; SIT = await situacaoVR(l.map(p => p.id)).catch(() => SIT); desenha(); } }
+    catch (e) {}
+  }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Pedidos do site"; });
+  }
   function caixa() { return document.getElementById("lojaSite"); }
   async function carrega() {
     const el = caixa(); if (!el) return;
@@ -190,6 +243,8 @@
     el.innerHTML = `<div class="mini">carregando pedidos do site…</div>`;
     try {
       LISTA = await pedidosSite(ABA);
+      if (ABA === 2) confereNovos(LISTA);
+      if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
       SIT = await situacaoVR(LISTA.map(p => p.id)).catch(() => ({}));
       desenha();
     } catch (e) {
@@ -227,7 +282,8 @@
       return `<div class="card" data-id="${p.id}">
         <div class="l1"><span class="num">Site ${esc(p.id)}</span><b>${brl(Number(p.total_value || 0) + Number(p.freight_value || 0))}</b></div>
         <div class="cli">${esc(p.name_user)}</div>
-        <div class="ref">${Number(p.destiny_type) === 1 ? "🛵 Entrega" : "🏪 Retirada"} · ${esc((p.scheduled_date || "").split("-").reverse().join("/"))} ${esc((p.scheduled_start_time || "").slice(0, 5))} · ${esc(p.total_items)} itens · ${Number(p.is_payment_online) === 1 ? "pago online (" + esc(p.payment_method) + ")" : esc(p.payment_method)}</div>
+        <div class="ref">${Number(p.destiny_type) === 1 ? "🛵 Entrega" : "🏪 Retirada"} · ${esc((p.scheduled_date || "").split("-").reverse().join("/"))} ${esc((p.scheduled_start_time || "").slice(0, 5))} · ${esc(p.total_items)} itens</div>
+        <div style="margin:4px 0"><span class="pag ${pagamento(p).tipo || "ver"}">${esc(pagamento(p).tela)}</span></div>
         ${Number(p.destiny_type) === 1 && p.address ? `<div class="end">${esc(p.address)}</div>` : ""}
         <div class="ref">📞 ${esc(p.contact_user || "")} · CPF ${esc(p.cpf_user || "")}</div>
         ${p.note_order ? `<div class="obs">${esc(p.note_order)}</div>` : ""}
@@ -272,7 +328,8 @@
       const m0 = montaPayload(p, itens || [], precos, 0, "", cli, true);
       const faltam = m0.lin.filter(i => i.falta);
       janela(`<h2>Importar pedido do site ${esc(p.id)}</h2>
-        <div class="mini">${esc(p.name_user)} · ${Number(p.destiny_type) === 1 ? "Entrega" : "Retirada"} · ${Number(p.is_payment_online) === 1 ? "pago online" : esc(p.payment_method)}</div>
+        <div class="mini">${esc(p.name_user)} · ${Number(p.destiny_type) === 1 ? "Entrega" : "Retirada"}</div>
+        <div style="margin:6px 0"><span class="pag ${pagamento(p).tipo || "ver"}">${esc(pagamento(p).tela)}</span> <span class="mini">(site: ${esc(p.payment_method || "-")})</span></div>
         <div style="margin:6px 0">Cliente no VR: ${cli ? `<b>${esc(cli.id)} – ${esc(cli.nome)}</b>` : `<b>procurar pelo CPF ${esc(p.cpf_user || "-")}</b> no cadastro do VR (sem cadastro: Consumidor Final)`}</div>
         ${ja && ja.status !== "erro" ? `<div class="aviso" style="text-align:left">Este pedido já foi mandado para o VR${ja.id_venda_vr ? " (pedido " + esc(ja.id_venda_vr) + ")" : ""}. Não dá para importar de novo.</div>` : ""}
         <div style="max-height:38vh;overflow:auto;border:1px solid #ddd;border-radius:10px;margin:8px 0">
@@ -317,5 +374,5 @@
     acompanha.t = setTimeout(async () => { try { Object.assign(SIT, await situacaoVR(pend)); desenha(); } catch (e) {} acompanha(); }, 10000);
   }
 
-  window.SiteMix = { carrega, montaPayload, observacao, enderecoSite, uuidSite, clientePorCpf, separaEConclui };
+  window.SiteMix = { carrega, pagamento, confereNovos, bip, montaPayload, observacao, enderecoSite, uuidSite, clientePorCpf, separaEConclui };
 })();
