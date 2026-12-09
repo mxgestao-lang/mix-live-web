@@ -107,7 +107,15 @@
       await simReq(SIM.validar, { metodo: "POST", corpo: { order_id: Number(id), sku: Number(i.sku) } });
     }
     aviso("confirmando o pagamento…"); await simReq(SIM.pagamento, { metodo: "POST", cab: loja, corpo });
-    aviso("concluindo…"); await simReq(SIM.concluir, { metodo: "POST", cab: loja, corpo });
+    aviso("concluindo a separação…"); await simReq(SIM.concluir, { metodo: "POST", cab: loja, corpo });
+  }
+  // Finalizar no site (testado 09/12): entrega -> /driver/delivered ("Entrega finalizada", status 5); retirada -> /order/pickedup ("Retirada finalizada", status 6).
+  // O PDV deixa o pedido em status 3 (integração do caixa, com cupom); pelo botão não sai cupom.
+  async function finalizaSite(p, aviso = () => {}) {
+    if (Number(p.status) !== 2) await separaEConclui(p.id, aviso);
+    aviso("finalizando no site…");
+    const entrega = Number(p.destiny_type) === 1;
+    await simReq(entrega ? "/simservices/v1.00/driver/delivered" : "/simservices/v1.00/order/pickedup", { metodo: "POST", cab: { store: LOJA_SITE }, corpo: { order_id: Number(p.id) } });
   }
 
   /* ---------------- nuvem (Neon) ---------------- */
@@ -308,7 +316,7 @@
         <div style="margin:6px 0">${selo(p)}</div>
         <div class="botoes" style="grid-template-columns:1fr 1fr">
           <button class="bt ${noVR ? "sec" : "pri"}" data-imp="${p.id}">${noVR ? "🔁 Ver importação" : "📥 Importar para o atacarejo"}</button>
-          ${ABA !== 2 ? `<button class="bt az" data-sep="${p.id}">✅ Separar e concluir no site</button>` : ""}
+          ${noVR && s.status === "enviado" ? `<button class="bt az" data-sep="${p.id}">🏁 Finalizar no site</button>` : `<button class="bt sec" disabled title="Importe para o atacarejo primeiro">🏁 Finalizar no site</button>`}
         </div>
         <button class="bt ic" data-ocu="${p.id}" style="font-size:12px;margin-top:4px">${oc[p.id] ? "👁️ Mostrar de novo" : "🙈 Ocultar (vendido no PDV / teste)"}</button></div>`;
     }).join("");
@@ -334,11 +342,12 @@
     el.querySelector("#stSair").onclick = () => { sessionStorage.removeItem(SK); carrega(); };
     el.querySelectorAll("[data-imp]").forEach(b => b.onclick = () => abreImportar(LISTA.find(p => String(p.id) === b.dataset.imp)));
     el.querySelectorAll("[data-sep]").forEach(b => b.onclick = async () => {
-      const p = LISTA.find(x => String(x.id) === b.dataset.sep);
-      if (!(await pergunta("Separar e concluir no site?", "O pedido " + p.id + " (" + p.name_user + ") fica como SEPARADO na Mobile Sim, com todos os itens conferidos. Faça isso depois de separar as mercadorias de verdade.", "Separar e concluir"))) return;
+      const p = LISTA.find(x => String(x.id) === b.dataset.sep), v = SIT[p.id] || {};
+      const como = Number(p.destiny_type) === 1 ? "ENTREGA FINALIZADA" : "RETIRADA FINALIZADA";
+      if (!(await pergunta("Finalizar no site?", "O pedido " + p.id + " (" + p.name_user + ") já está no atacarejo (pedido " + (v.id_venda_vr || "?") + "). No site ele fica como " + como + (Number(p.status) !== 2 ? ", com a separação concluída e todos os itens conferidos" : "") + ". Não sai cupom fiscal. Faça isso depois de entregar ou o cliente retirar.", "Finalizar no site"))) return;
       b.disabled = true;
-      try { await separaEConclui(p.id, t => b.textContent = "⏳ " + t); toast("Pedido " + p.id + " separado e concluído no site.", 5000); carrega(); }
-      catch (e) { b.disabled = false; b.textContent = "✅ Separar e concluir no site"; if (e instanceof SemLogin) return carrega(); toast("Erro na Mobile Sim: " + e.message, 7000); }
+      try { await finalizaSite(p, t => b.textContent = "⏳ " + t); toast("Pedido " + p.id + " finalizado no site.", 5000); carrega(); }
+      catch (e) { b.disabled = false; b.textContent = "🏁 Finalizar no site"; if (e instanceof SemLogin) return carrega(); toast("Erro na Mobile Sim: " + e.message, 7000); }
     });
     const bd = document.getElementById("bdSite"); if (bd && ABA === 0) bd.textContent = VIS.filter(p => !SIT[p.id]).length || "";
   }
@@ -406,5 +415,5 @@
     acompanha.t = setTimeout(async () => { try { Object.assign(SIT, await situacaoVR(pend)); desenha(); } catch (e) {} acompanha(); }, 10000);
   }
 
-  window.SiteMix = { carrega, pagamento, confereNovos, bip, montaPayload, observacao, enderecoSite, uuidSite, clientePorCpf, separaEConclui };
+  window.SiteMix = { carrega, pagamento, confereNovos, bip, montaPayload, observacao, enderecoSite, uuidSite, clientePorCpf, separaEConclui, finalizaSite };
 })();
