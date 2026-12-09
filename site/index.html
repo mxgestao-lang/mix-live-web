@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedidos do site — MIX</title>
+<link rel="stylesheet" href="../gestor/estilo.css?v=536b353-1796845352">
+<style>
+  body { background:#f3f5f7; margin:0; }
+  .pagina { max-width:760px; margin:0 auto; padding:10px 12px 60px; }
+  .pagina h3 { margin:6px 0; }
+</style>
+</head>
+<body>
+<header class="topo"><div><div class="eu">🛒 Pedidos do site</div><div class="mini">Loja online (Mobile Sim) → pedido de atacarejo no VR</div></div></header>
+<div class="pagina">
+  <div class="mini" style="margin:6px 0 10px">Importe o pedido para o atacarejo escolhendo a vendedora: em até 1 minuto ele aparece no VR para imprimir e finalizar como os outros. Pedido de entrega cai no painel dos motoboys normalmente.</div>
+  <div id="lojaSite"></div>
+</div>
+<div id="janela" class="janela oculto"><div class="caixa" id="janelaCaixa"></div></div>
+<div id="toast" class="toast oculto"></div>
+<script src="../gestor/config.js?v=536b353-1796845352"></script>
+<script src="base.js?v=536b353-1796845352"></script>
+<script src="site.js?v=536b353-1796845352"></script>
+<script>iniciaSite();</script>
+</body>
+</html>
