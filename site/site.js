@@ -52,19 +52,23 @@
     }
     return j.return;
   }
-  // Login igual ao painel: POST {user, password}; a resposta traz token (JWT, vai no cabeçalho "token") e utoken.
-  // O painel também manda "Authorization"; a API aceita só o token (testado 09/12). Se um dia pedir, tenta com o utoken.
+  // Login igual ao painel (conferido no código do Sim Services 09/12): POST {user, password} devolve token (JWT) e utoken.
+  // O painel manda o cabeçalho "token" = utoken e "Authorization" = "Bearer " + token. Se não passar, tenta as outras formas.
   async function simLogin(usuario, senha) {
     const ret = await simReq(SIM.login, { metodo: "POST", corpo: { user: usuario, password: senha }, semSessao: true });
-    if (!ret || !ret.token) throw new Error("usuário ou senha não conferem");
-    const cab = { token: ret.token };
-    sessionStorage.setItem(SK, JSON.stringify({ cab, alt: ret.utoken ? { token: ret.token, Authorization: ret.utoken } : null, em: Date.now(), usuario, nome: ret.name || usuario }));
-    try { await simReq("/simservices/v1.01/orders/totalizers", { cab: { stores: LOJA_SITE, type: "0", filter: "" }, manter: true }); }
-    catch (e) {
-      const s = sessao(); if (!s || !s.alt) throw e;
-      s.cab = s.alt; sessionStorage.setItem(SK, JSON.stringify(s));
-      await simReq("/simservices/v1.01/orders/totalizers", { cab: { stores: LOJA_SITE, type: "0", filter: "" } });
+    if (!ret || !(ret.token || ret.utoken)) throw new Error("usuário ou senha não conferem");
+    const formas = [];
+    if (ret.utoken && ret.token) formas.push({ token: ret.utoken, Authorization: "Bearer " + ret.token });
+    if (ret.token) formas.push({ token: ret.token, Authorization: "Bearer " + ret.token });
+    if (ret.utoken) formas.push({ token: ret.utoken });
+    let erro = null;
+    for (const cab of formas) {
+      sessionStorage.setItem(SK, JSON.stringify({ cab, em: Date.now(), usuario, nome: ret.name || usuario }));
+      try { await simReq("/simservices/v1.01/orders/totalizers", { cab: { stores: LOJA_SITE, type: "0", filter: "" }, manter: true }); return; }
+      catch (e) { erro = e; }
     }
+    sessionStorage.removeItem(SK);
+    throw erro || new Error("login não aceito");
   }
   async function pedidosSite(st) {
     const todos = []; let ultimo = 0;
