@@ -228,18 +228,50 @@ function montaItem0(r) {
 }
 async function carregaLocais(itens) {
   const chaves = [...new Set(itens.flatMap(i => N.chavesLocal(i)))];
+  carregaRuas();
   if (!chaves.length) return;
   const rows = await sql("select chave, lat, lng, fonte, endereco from entregas.local_cliente where chave in (select jsonb_array_elements_text($1::jsonb))", [JSON.stringify(chaves)]);
   rows.forEach(r => LOCAIS[r.chave] = { lat: Number(r.lat), lng: Number(r.lng), fonte: r.fonte, endereco: r.endereco });
   itens.forEach(posicionaItem);
 }
+// Entregas já feitas viram o "mapa" da MIX (análise 07–08/12): pontos de GPS de entrega com o endereço escrito.
+// Servem para estimar a casa pela rua/número (N.localPelaRua) e o centro de cada bairro (confere o geocode).
+let RUAS = [], ruasEm = 0;
+const CENTROS = {};
+async function carregaRuas(forca) {
+  if (!forca && Date.now() - ruasEm < 15 * 60000) return;
+  ruasEm = Date.now();
+  try {
+    RUAS = await sql(`select distinct on (endereco) endereco, lat, lng from entregas.local_cliente where fonte in ('gps_entrega','manual')
+      and endereco is not null and chave like 'end:%' order by endereco, atualizado_em desc limit 5000`);
+    Object.keys(CENTROS).forEach(k => delete CENTROS[k]);
+    [...LOJA.pendTodos || [], ...MINHAS].forEach(posicionaItem);
+  } catch (e) { ruasEm = 0; log("ruas", e.message); }
+}
+function bairroDe(i) { return N.partesEndereco(i.endereco, i.bairro && !/DIVERSOS/i.test(i.bairro) ? i.bairro : "").bairro; }
+function centroDe(i) { const b = bairroDe(i); if (!b) return null; if (!(b in CENTROS)) CENTROS[b] = N.centroBairro(b, RUAS); return CENTROS[b]; }
 function posicionaItem(i) {
   if (i.e_lat != null) { i.lat = i.e_lat; i.lng = i.e_lng; i.fonteLocal = "entrega"; return; }
   // Endereço mudado pela loja/motoboy: não usa o local antigo do cliente (cadastro/telefone), só o do endereço novo
   const ks = i.endInformado ? N.chavesLocal(i).filter(k => k.startsWith("end:")) : N.chavesLocal(i);
+  const ruaPed = i.endereco ? N.partesEndereco(i.endereco, i.bairro).rua : "";
   // GPS de entrega anterior vale mais que endereço achado no mapa
   let best = null;
-  for (const k of ks) { const l = LOCAIS[k]; if (l && (!best || (l.fonte !== "geocode" && best.fonte === "geocode"))) best = l; }
+  for (const k of ks) {
+    const l = LOCAIS[k]; if (!l) continue;
+    // O ponto guardado pelo telefone/cliente é de outro endereço? A observação manda: vale o endereço do pedido (análise 07–08/12)
+    if (!k.startsWith("end:") && ruaPed && l.endereco && !N.mesmaRua(ruaPed, N.partesEndereco(l.endereco).rua)) continue;
+    if (!best || (N.localConfirmado(l.fonte) && !N.localConfirmado(best.fonte))) best = l;
+  }
+  // Geocode longe do bairro do pedido (rua com o mesmo nome em outro bairro): não serve
+  const cb = centroDe(i);
+  if (best && best.fonte === "geocode" && cb && N.distM(best, cb) > 2500) best = null;
+  // Sem local confirmado: estima pela rua usando as entregas já feitas (vizinho de número ou entre dois vizinhos)
+  if (!best || !N.localConfirmado(best.fonte)) {
+    const r = i.endereco ? N.localPelaRua({ endereco: i.endereco, bairro: i.bairro }, RUAS) : null;
+    if (r && (!best || r.dn <= 300)) best = r;
+  }
+  if (!best && cb && i.endereco) best = { lat: cb.lat, lng: cb.lng, fonte: "bairro" };
   if (best) { i.lat = best.lat; i.lng = best.lng; i.fonteLocal = best.fonte; } else { i.lat = null; i.lng = null; }
   // Sem endereço no pedido: usa o endereço de uma entrega anterior para o mesmo telefone
   if (!i.endereco) for (const k of ks) { const l = LOCAIS[k]; if (k.startsWith("tel:") && l && l.endereco) { i.endereco = l.endereco; i.endPeloFone = true; break; } }
@@ -356,7 +388,7 @@ function rotuloPag(i) {
 }
 function cardEntrega(i, n, naRota) {
   const fone = i.fones[0];
-  const local = i.lat != null ? (i.fonteLocal === "geocode" ? "📍 aproximado" : "📍 local confirmado") : "📍 sem local no mapa";
+  const local = i.lat != null ? (!N.localConfirmado(i.fonteLocal) ? (i.fonteLocal === "bairro" ? "📍 só o bairro" : i.fonteLocal === "rua" ? "📍 aproximado (vizinhos)" : "📍 aproximado") : "📍 local confirmado") : "📍 sem local no mapa";
   const st = i.status === "nao_entregue" ? `<div class="st nao_entregue">Não entregue: ${esc(i.motivo || "")}${N.precisaPrestar(i) && !i.acerto_em ? " · trazer de volta para a loja" : ""}</div>` :
     i.status === "rota" && i.motivo === "Voltar depois" ? `<div class="st rota">⏰ Voltar depois</div>` : "";
   const feito = i.status === "entregue" ? `<div class="st entregue">✔ Entregue ${hora(i.finalizado_em)} · ${esc(N.PAG_ROTULO[i.forma_pag] || i.forma_pag || "")} ${i.valor_recebido ? N.brl(i.valor_recebido) : ""}${Number(i.troco) ? " (troco " + N.brl(i.troco) + ")" : ""}</div>` : "";
@@ -577,6 +609,9 @@ async function atribui(numero, ped) {
       await grava("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [e.motoboy, JSON.stringify({ de: EU, texto: `${EU} bipou o pedido ${numero}: agora está com ele. Não precisa mais entregar.` })]);
       if (of.length) toast("⇄ Recebido de " + e.motoboy, 3000);
     } else {
+      // Regra da saída: até 7 pedidos por moto (Wellington 07/12). Passou disso, confirma antes (08/12 saíram 8 a 11).
+      const qt = naRota().length;
+      if (qt >= N.VAGAS_ROTA && !await pergunta("Já são " + qt + " pedidos", "A regra é até " + N.VAGAS_ROTA + " pedidos por saída. Levar o pedido " + numero + " também mesmo assim?", "Levar mesmo assim", "Deixar para a próxima")) return;
       await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado)
         values ($1,$2,$3,$4,$5,$6) on conflict (pedido) where status <> 'cancelada' do nothing`,
         [numero, EU, d ? d.pag : null, d ? d.total : null, navigator.userAgent.slice(0, 120), d && d.trocoLevar ? d.trocoLevar : null]);
@@ -601,6 +636,22 @@ async function atribui(numero, ped) {
   await atualizaMinhas();
   // A rota se monta sozinha conforme ele vai bipando (dá um tempinho para achar o endereço no mapa)
   clearTimeout(atribui.t); atribui.t = setTimeout(() => organizar(true), 4000);
+  if (ped && !ped.semJunto) mesmoClienteEsperando(numero, ped);
+}
+// Pedido do mesmo cliente ainda esperando na loja (ex.: 14993 foi junto com 14985 sem bipe): pergunta se vai junto
+async function mesmoClienteEsperando(numero, ped) {
+  try {
+    const rows = await sql(`select p.* from entregas.v_pedidos p where p.situacao = 'FINALIZADO' and p.emissao >= current_date - 3 and p.pedido <> $1
+      and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
+      and ((p.id_cliente = $2 and p.id_cliente not in (1, 300, 800))
+        or (entregas.fone_whats($3, $4) is not null and entregas.fone_whats(p.observacao, p.telefone) = entregas.fone_whats($3, $4)))
+      order by p.pedido limit 5`, [numero, Number(ped.id_cliente) || 0, ped.observacao || "", ped.telefone || ""]);
+    for (const r of rows) {
+      const d = N.lerPedido(r);
+      if (await pergunta("Mesmo cliente: pedido " + r.pedido, "O pedido " + r.pedido + " (" + d.nome + (d.total ? ", " + N.brl(d.total) : "") + ") é do mesmo cliente e ainda está na loja. Ele vai junto? Se for, bipe ou toque em Registrar.", "Registrar " + r.pedido, "Não vai"))
+        await atribui(Number(r.pedido), Object.assign(r, { semJunto: true }));
+    }
+  } catch (e) { log("mesmo cliente", e.message); }
 }
 
 function pedirEndereco(i, motivo, comFrete) {
@@ -680,16 +731,35 @@ async function finalizaGrupo(i, status, o) {
   const junto = ms.map(x => x.pedido);
   for (let k = 0; k < ms.length; k++) await finaliza(ms[k], status, Object.assign({}, o, partes[k], { junto }));
 }
+// Última finalização (para não aprender o mesmo ponto para dois clientes diferentes) e finalizações recentes (contra gravação em dobro)
+let ULT_FIN = null;
+const FIN_RECENTE = JSON.parse(localStorage.getItem("ent_fin_recente") || "{}");
 async function finaliza(i, status, o) {
+  // "Entregue" gravado duas vezes (33 de 112 em 07–08/12; no 15060 a 2ª trocou PIX por "já pago"): a 2ª vez em 15 min é ignorada
+  const rec = FIN_RECENTE[i.pedido];
+  if (rec && rec.status === status && Date.now() - rec.em < 15 * 60000) { log("finaliza repetido ignorado", i.pedido); return; }
+  FIN_RECENTE[i.pedido] = { status, em: Date.now() };
+  Object.keys(FIN_RECENTE).forEach(k => { if (Date.now() - FIN_RECENTE[k].em > 3600e3) delete FIN_RECENTE[k]; });
+  localStorage.setItem("ent_fin_recente", JSON.stringify(FIN_RECENTE));
   const p = POS && POS.precisao <= 150 ? POS : null;
+  const fonteAntes = i.fonteLocal || (i.lat == null ? "sem_local" : null);
+  const distAntes = p && i.lat != null && i.fonteLocal !== "entrega" ? Math.round(N.distM(i, p)) : null;
   await grava(`update entregas.entrega set status = $3, finalizado_em = $4::timestamptz, forma_pag = $5, valor_recebido = $6, troco = $7, motivo = $8, obs = $9,
-      lat = $10, lng = $11, precisao = $12, troco_levado = coalesce(troco_levado, $13), atualizado_em = now() where pedido = $1 and motoboy = $2 and status <> 'cancelada'`,
+      lat = $10, lng = $11, precisao = $12, troco_levado = coalesce(troco_levado, $13), atualizado_em = now() where pedido = $1 and motoboy = $2 and status <> 'cancelada'
+      and not (status = $3 and finalizado_em > now() - interval '15 minutes')`,
     [i.pedido, EU, status, new Date().toISOString(), o.forma || null, o.valor, o.troco, o.motivo || null, o.obs || null, p && p.lat, p && p.lng, p && p.precisao, Number(i.troco_levado) || null]);
-  if (status === "entregue" && p && p.precisao <= 80) aprendeLocal(i, p, "gps_entrega");
+  // Só guarda o GPS como a casa do cliente quando dá para confiar (análise 07–08/12: finalizar longe ensinava o ponto errado)
+  const junto = o.junto || [i.pedido];
+  const outroAqui = !!(p && ULT_FIN && !junto.includes(ULT_FIN.pedido) && Date.now() - ULT_FIN.em < 3 * 60000 && N.distM(ULT_FIN, p) < 40);
+  const ctx = { chegada: !!i.chegadaPerguntada, paradoSeg: N.tempoParado(POS_HIST), distAntes, fonteAntes, outroAqui };
+  const aprende = status === "entregue" && N.deveAprender(p, ctx);
+  if (aprende) aprendeLocal(i, p, "gps_entrega");
+  if (status === "entregue" && p) ULT_FIN = { pedido: i.pedido, lat: p.lat, lng: p.lng, em: Date.now() };
   grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,$2,$3,$4::jsonb)", [EU, status === "entregue" ? "entrega_finalizada" : "nao_entregue", i.pedido,
     JSON.stringify({ forma: o.forma || null, valor: o.valor, junto: o.junto || undefined, chegada: !!i.chegadaPerguntada,
       // conferência do endereço: distância entre onde o sistema achava que era o cliente e onde o motoboy entregou
-      dist_m: status === "entregue" && p && i.lat != null && i.fonteLocal !== "entrega" ? Math.round(N.distM(i, p)) : null, fonte_antes: i.fonteLocal || (i.lat == null ? "sem_local" : null),
+      dist_m: status === "entregue" ? distAntes : null, fonte_antes: fonteAntes,
+      aprendeu: status === "entregue" ? aprende : undefined, parado_s: status === "entregue" ? ctx.paradoSeg : undefined, outro_aqui: outroAqui || undefined,
       gps: status === "entregue" && p ? { lat: p.lat, lng: p.lng, precisao: Math.round(p.precisao || 0) } : null })]);
   if (status === "entregue" && (!p || p.precisao > 80)) setTimeout(() => toast("GPS fraco: o local do cliente não foi guardado. Toque em ✋ Ajustar local no mapa.", 6000), 3200);
   Object.assign(i, { status, forma_pag: o.forma, valor_recebido: o.valor, troco: o.troco, motivo: o.motivo, finalizado_em: new Date().toISOString() });
@@ -744,40 +814,53 @@ function ajustaNoMapa(i) {
   });
 }
 
-/* ----- achar endereço no mapa (grátis: Photon/OpenStreetMap) ----- */
-const GEO_TENTADO = new Set(JSON.parse(localStorage.getItem("ent_geo_tentado") || "[]"));
+/* ----- achar endereço no mapa (grátis: Photon/OpenStreetMap, e Nominatim se o Photon falhar) ----- */
+// Análise 07–08/12: o app tentava cada endereço uma vez só e desistia; no dia 08 quase nada foi localizado.
+// Agora tenta de novo (5, 15, 30 min...), confere o bairro e registra o resultado em entregas.geo_tentativa.
+const GEO_TENTADO = (() => { const v = JSON.parse(localStorage.getItem("ent_geo_tentado2") || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; })();
 const textoBusca = N.textoBusca;
-async function geocodifica(q, bairro) {
-  const buscar = async u => { const ctl = new AbortController(); setTimeout(() => ctl.abort(), 8000); return (await fetch(u, { signal: ctl.signal })).json(); };
-  return N.geocodificar(buscar, q, bairro);
-}
+const buscarJson = async u => { const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+  try { const r = await fetch(u, { signal: ctl.signal }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); } finally { clearTimeout(t); } };
+const nominatim = q => buscarJson("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=br&viewbox=-36.05,-7.05,-35.75,-7.40&bounded=1&q=" + encodeURIComponent(q));
+async function geocodifica(i) { return N.geocodificar2(buscarJson, i, { centro: centroDe(i), nominatim }); }
 let geoRodando = false;
 async function geocodificaFaltando(itens) {
   if (geoRodando) return; geoRodando = true;
   try {
     for (const i of itens) {
-      if (i.lat != null) continue;
-      const q = textoBusca(i); if (!q || GEO_TENTADO.has(q)) continue;
-      GEO_TENTADO.add(q); localStorage.setItem("ent_geo_tentado", JSON.stringify([...GEO_TENTADO].slice(-300)));
-      const g = await geocodifica(q, i.bairro && !/DIVERSOS/i.test(i.bairro) ? i.bairro : N.bairroDoTexto(i.endereco)).catch(() => null);
-      if (g) {
+      if (i.lat != null && i.fonteLocal !== "bairro") continue;
+      const q = textoBusca(i); if (!q) continue;
+      const t = GEO_TENTADO[q] || { n: 0, em: 0 };
+      if (t.ok || Date.now() - t.em < [0, 5, 15, 30, 60, 120][Math.min(t.n, 5)] * 60000) continue;
+      t.n++; t.em = Date.now(); GEO_TENTADO[q] = t;
+      const ks = Object.keys(GEO_TENTADO); if (ks.length > 400) ks.slice(0, ks.length - 400).forEach(k => delete GEO_TENTADO[k]);
+      localStorage.setItem("ent_geo_tentado2", JSON.stringify(GEO_TENTADO));
+      let g = null, erro = null;
+      try { g = await geocodifica(i); } catch (e) { erro = e.message || String(e); }
+      grava(`insert into entregas.geo_tentativa(chave, texto, tentativas, resultado, conf, lat, lng, quem) values ($1,$2,1,$3,$4,$5,$6,$7)
+        on conflict (chave) do update set tentativas = geo_tentativa.tentativas + 1, resultado = excluded.resultado, conf = excluded.conf, lat = excluded.lat, lng = excluded.lng, quem = excluded.quem, em = now()`,
+        [N.chaveEndereco(i.endereco, i.bairro) || "q:" + q, q, g ? "achou" : erro ? "erro: " + erro.slice(0, 80) : "nao_achou", g ? g.conf : null, g ? g.lat : null, g ? g.lng : null, EU || "loja"]).catch(() => {});
+      if (g && g.conf === "rua") {
+        t.ok = 1; localStorage.setItem("ent_geo_tentado2", JSON.stringify(GEO_TENTADO));
         i.lat = g.lat; i.lng = g.lng; i.fonteLocal = "geocode";
-        const k = N.chavesLocal(i).find(k => k.startsWith("end:")) || N.chavesLocal(i)[0];
-        if (k) { LOCAIS[k] = { lat: g.lat, lng: g.lng, fonte: "geocode" };
+        const k = N.chavesLocal(i).find(k => k.startsWith("end:"));
+        if (k) { LOCAIS[k] = { lat: g.lat, lng: g.lng, fonte: "geocode", endereco: q };
           await grava("insert into entregas.local_cliente(chave, lat, lng, fonte, endereco) values ($1,$2,$3,'geocode',$4) on conflict (chave) do nothing", [k, g.lat, g.lng, q]); }
-      }
-      await new Promise(r => setTimeout(r, 1100));
+      } else if (g && i.lat == null) { i.lat = g.lat; i.lng = g.lng; i.fonteLocal = "bairro"; }
+      await new Promise(r => setTimeout(r, 1200));
     }
-    desenhaMotoboy();
+    if (EU) desenhaMotoboy();
   } finally { geoRodando = false; }
 }
 
 /* ----- GPS e envio da posição para a loja ----- */
 let ultimoEnvio = 0, ultimoEnviado = null;
+const POS_HIST = []; // últimas posições boas (para saber se está parado no cliente)
 async function ligaGPS() {
   const BG = plugin("BackgroundGeolocation");
   const aoMudar = (lat, lng, precisao, velocidade) => {
     POS = { lat, lng, precisao: precisao || 999, velocidade: velocidade || 0, em: Date.now() };
+    if (POS.precisao <= 60) { POS_HIST.push({ lat, lng, em: POS.em }); if (POS_HIST.length > 40) POS_HIST.shift(); }
     $("gpsInfo").textContent = "GPS ligado · ±" + Math.round(POS.precisao) + " m";
     enviaPosicao(false);
     verificaChegada();
@@ -1247,6 +1330,12 @@ async function atualizaLoja() {
       and em > now() - interval '12 hours' and em >= $1::date order by em desc limit 30`, [dia]).catch(() => LOJA.transf || []);
     LOJA.avisos = await sql(`select a.pedido, a.fone, a.token, a.motoboy from entregas.aviso_cliente a where a.enviado_em is null and a.erro is null and a.fone is not null
       and a.criado_em > now() - interval '3 hours' and exists (select 1 from entregas.entrega e where e.pedido = a.pedido and e.status = 'rota') order by a.criado_em`).catch(() => LOJA.avisos || []);
+    // Aviso que não chegou ao cliente (número sem WhatsApp / pedido sem celular): a loja corrige o telefone e o chip da loja reenvia
+    LOJA.avisoErros = await sql(`select x.pedido, max(x.erro) as erro, max(x.fone) as fone, bool_or(x.t = 'saiu') as saiu, bool_or(x.t = 'entregue') as entregue,
+        (select e.status from entregas.entrega e where e.pedido = x.pedido and e.status <> 'cancelada' order by e.bipado_em desc limit 1) as status
+      from (select pedido, erro, fone, 'saiu' as t from entregas.aviso_cliente where erro in ('numero sem whatsapp','sem celular no pedido') and criado_em >= $1::date
+        union all select pedido, erro, fone, 'entregue' from entregas.aviso_entregue where erro in ('numero sem whatsapp','sem celular no pedido') and criado_em >= $1::date) x
+      group by x.pedido order by x.pedido`, [dia]).catch(() => LOJA.avisoErros || []);
     MOTOBOYS = mbs;
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
     // retiradas não entram em Aguardando rota (só se o motoboy bipar)
@@ -1937,7 +2026,8 @@ async function rotasAutomaticas() {
     const ordem = todos.slice().sort((a, c) => (c.prioridade ? 1 : 0) - (a.prioridade ? 1 : 0) || (idade(c) >= ROTA_ESPERA_MIN ? 1 : 0) - (idade(a) >= ROTA_ESPERA_MIN ? 1 : 0)
       || (idade(a) >= ROTA_ESPERA_MIN ? idade(c) - idade(a) : 0) || String(a.emissao).localeCompare(String(c.emissao)));
     const plano = N.montarRotasInteligentes(ordem, { max: N.VAGAS_ROTA, maxPedidos: ROTA_MAX, juntar: 20000 });
-    const prontas = plano.filter(r => r.pedidos.length >= ROTA_MIN || r.vagas >= N.VAGAS_ROTA || r.pedidos.some(p => p.prioridade));
+    // Wellington 09/12 (análise 07–08/12: 14981 e 15007 ficaram 7–8 h parados): pedido esperando há 1 h ou mais sai mesmo sem completar 5
+    const prontas = plano.filter(r => N.rotaPodeSair(r, idade, ROTA_MIN, N.VAGAS_ROTA));
     const abertas = (LOJA.rotas || []).filter(r => r.status === "aberta").map(r => ({ id: Number(r.id), numero: Number(r.numero), ped: (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).map(x => Number(x.pedido)),
       prio: (() => { const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos; return l.filter(x => x.prio).map(x => Number(x.pedido)).sort((a, b) => a - b).map(n => n + "*").join(","); })() }));
     const chave = l => l.slice().sort((x, y) => x - y).join(",");
@@ -2062,7 +2152,7 @@ async function abrirSeguiu(soMb) {
   janela(`<h2>🧭 Seguiu a rota?</h2><p class="mini">Calculando as saídas do dia…</p>`);
   const lista = [];
   for (const m of MOTOBOYS.filter(m => !ehTeste(m) && (!soMb || m.nome === soMb))) {
-    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome));
+    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome), 30, (LOJA.trilhaPor || {})[m.nome]);
     for (let i = 0; i < gs.length; i++) lista.push(await analisaSaida(m.nome, gs[i], gs[i + 1] && gs[i + 1][0].bipado_em));
   }
   window._SEGUIU = lista;
@@ -2119,7 +2209,7 @@ async function aprendeSaidas() {
   if (Date.now() - ultAprendeu < 5 * 60000) return;
   ultAprendeu = Date.now();
   for (const m of MOTOBOYS.filter(m => !ehTeste(m))) {
-    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome));
+    const gs = N.saidas(LOJA.ents.filter(e => e.motoboy === m.nome), 30, (LOJA.trilhaPor || {})[m.nome]);
     for (let i = 0; i < gs.length; i++) {
       const g = gs[i], prox = gs[i + 1] && gs[i + 1][0].bipado_em;
       if (g.some(e => e.status === "rota")) continue;
@@ -2190,11 +2280,25 @@ function desenhaAlertas() {
       al.push({ k: "sb" + p.motoboy + d.pedido, nivel: "forte", txt: `🚨 <b>${esc(p.motoboy)}</b> está no endereço do pedido <b>${d.pedido}</b> (${esc(d.nome || "")}), que não foi bipado por ninguém. Levou sem bipar?`,
         bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alpassa="${d.pedido}" data-almb="${esc(p.motoboy)}">Passar para ${esc(p.motoboy)}</button>` }));
   });
-  // 2) parado há mais de 1 h
-  const parados = (LOJA.pend || []).map(d => ({ d, m: minutosEspera(d) })).filter(x => x.m >= 60).sort((a, b) => b.m - a.m);
+  // 2) parado: aviso aos 45 min; com 1 h a rota sai sozinha mesmo com menos de 5 pedidos (Wellington 09/12)
+  const esperando = (LOJA.pendTodos || []).map(d => ({ d, m: minutosEspera(d) })).filter(x => x.m >= N.PARADO_ALERTA_MIN).sort((a, b) => b.m - a.m);
+  const parados = esperando.filter(x => x.m >= 60), quase = esperando.filter(x => x.m < 60);
+  const lista = l => l.slice(0, 6).map(x => `${x.d.pedido} ${esc((x.d.nome || "").split(" ")[0])}${x.d.bairro ? " · " + esc(x.d.bairro) : ""} (${fmtMin(x.m)})`).join(" · ") + (l.length > 6 ? " …" : "");
   if (parados.length) al.push({ k: "parado" + parados.map(x => x.d.pedido).join(","), nivel: "forte",
-    txt: `⏰ <b>${parados.length} pedido${parados.length > 1 ? "s" : ""} parado${parados.length > 1 ? "s" : ""} há mais de 1 hora</b>: ${parados.slice(0, 6).map(x => `${x.d.pedido} ${esc((x.d.nome || "").split(" ")[0])} (${fmtMin(x.m)})`).join(" · ")}${parados.length > 6 ? " …" : ""}`,
-    bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
+    txt: `⏰ <b>${parados.length} pedido${parados.length > 1 ? "s" : ""} esperando há mais de 1 hora</b> (já vira rota sozinho, mesmo com menos de 5): ${lista(parados)}`,
+    bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="rotas">Ver rotas</button>` });
+  if (quase.length) al.push({ k: "quase" + quase.map(x => x.d.pedido).join(","), nivel: "medio",
+    txt: `⏳ <b>${quase.length} pedido${quase.length > 1 ? "s" : ""} esperando há mais de ${N.PARADO_ALERTA_MIN} min</b>: ${lista(quase)}. Com 1 h sai em rota mesmo sozinho.`,
+    bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
+  // 2b) pedido do mesmo cliente de um que já saiu/foi entregue hoje (07–08/12: 14993 ficou o dia todo "aguardando" e tinha ido junto com o 14985)
+  const donoHoje = {};
+  (LOJA.ents || []).filter(e => e.status === "rota" || e.status === "entregue").forEach(e => N.chavesLocal(Object.assign({ fones: [] }, e)).filter(k => !k.startsWith("end:")).forEach(k => donoHoje[k] = donoHoje[k] || e));
+  (LOJA.pend || []).forEach(d => {
+    const e = N.chavesLocal(Object.assign({ fones: [] }, d)).filter(k => !k.startsWith("end:")).map(k => donoHoje[k]).find(Boolean);
+    if (!e) return;
+    al.push({ k: "junto" + d.pedido + "_" + e.pedido, nivel: "medio", txt: `👥 O pedido <b>${d.pedido}</b> (${esc(d.nome || "")}) é do mesmo cliente do <b>${e.pedido}</b>, que ${e.status === "rota" ? "saiu" : "foi entregue"} com <b>${esc(e.motoboy)}</b>. Foi junto?`,
+      bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alpassa="${d.pedido}" data-almb="${esc(e.motoboy)}">Foi junto com ${esc(e.motoboy)}</button>` });
+  });
   // 3) entrega passada de um motoboy para outro na rua (fica 40 min no alerta; oferta sem bipe há 20+ min vira alerta forte)
   const tr = (LOJA.transf || []).map(t => Object.assign({}, t, { d: typeof t.dados === "string" ? JSON.parse(t.dados) : t.dados || {} }));
   tr.filter(t => t.tipo === "transferencia" && t.d.via === "rua" && agora - new Date(t.em) < 40 * 60000).forEach(t =>
@@ -2657,6 +2761,43 @@ function desenhaAvisos() {
   box.querySelectorAll("[data-avpula]").forEach(b => b.onclick = async () => {
     await sql("update entregas.aviso_cliente set erro = 'loja não quis avisar' where pedido = $1", [Number(b.dataset.avpula)]).catch(() => {});
     LOJA.avisos = l.filter(x => String(x.pedido) !== b.dataset.avpula); desenhaAvisos();
+  });
+  desenhaAvisoErros();
+}
+// Item 12 da análise (09/12): 3 de 51 avisos não chegaram (14998 sem FONE:, 15014 e 15061 número sem WhatsApp).
+function desenhaAvisoErros() {
+  const d = $("lojaAvisoErros"); if (!d) return;
+  const l = LOJA.avisoErros || [];
+  if (!l.length) { d.innerHTML = ""; return; }
+  if (d.contains(document.activeElement)) return; // não apaga o que a pessoa está digitando
+  const fmt = f => String(f || "").replace(/^55(\d\d)(\d{5})(\d{4})$/, "($1) $2-$3");
+  d.innerHTML = `<div class="mbcard" style="border:2px solid #e67e00"><div class="tit"><b>⚠️ Aviso não chegou ao cliente (${l.length})</b>
+    <span class="mini">corrija o celular e o WhatsApp da loja manda de novo sozinho</span></div>
+    <table class="tab">${l.map(a => { const e = (LOJA.ents || []).find(x => x.pedido === Number(a.pedido)) || {};
+      return `<tr><td>${a.pedido}</td><td>${esc(e.nome || "")}<div class="mini">${a.erro === "sem celular no pedido" ? "pedido sem celular" : "sem WhatsApp: " + esc(fmt(a.fone))} · ${a.saiu ? "saiu" : ""}${a.saiu && a.entregue ? " + " : ""}${a.entregue ? "entregue" : ""}</div></td>
+      <td style="white-space:nowrap"><input data-avfone="${a.pedido}" inputmode="tel" placeholder="(83) 9…" style="width:130px;padding:4px;font-size:14px">
+      <button class="bt pri" style="padding:4px 10px;font-size:13px" data-avcorr="${a.pedido}">Reenviar</button>
+      <button class="bt sec" style="padding:4px 8px;font-size:12px" data-averrok="${a.pedido}" title="Deixar sem aviso">✕</button></td></tr>`; }).join("")}</table></div>`;
+  d.querySelectorAll("[data-avcorr]").forEach(b => b.onclick = async () => {
+    const n = Number(b.dataset.avcorr), txt = d.querySelector(`[data-avfone="${n}"]`).value;
+    try {
+      const f = (await sql("select entregas.fone_whats(null, $1) as f", [txt]))[0].f;
+      if (!f) return toast("Esse número não parece celular. Digite DDD + 9 dígitos.");
+      await sql("insert into entregas.fone_pedido(pedido, fone, por) values ($1, $2, 'gestao') on conflict (pedido) do update set fone = excluded.fone, por = excluded.por, em = now()", [n, f]);
+      // "saiu" só faz sentido com o pedido ainda na rua; "entregue" só se foi entregue
+      await sql(`update entregas.aviso_cliente set fone = $2, erro = null, tentativas = 0, enviado_em = null, criado_em = now() where pedido = $1 and erro is not null
+        and exists (select 1 from entregas.entrega e where e.pedido = $1 and e.status = 'rota')`, [n, f]);
+      await sql(`update entregas.aviso_entregue set fone = $2, erro = null, tentativas = 0, enviado_em = null, criado_em = now() where pedido = $1 and erro is not null and status = 'entregue'`, [n, f]);
+      await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values (null,'fone_corrigido',$1,$2::jsonb)", [n, JSON.stringify({ fone: f, por: "gestao" })]).catch(() => {});
+      LOJA.avisoErros = l.filter(x => Number(x.pedido) !== n); desenhaAvisoErros();
+      toast("📲 Celular corrigido: o WhatsApp da loja reenvia em até 5 min", 4000);
+    } catch (e) { toast("Erro: " + e.message); }
+  });
+  d.querySelectorAll("[data-averrok]").forEach(b => b.onclick = async () => {
+    const n = Number(b.dataset.averrok);
+    await sql("update entregas.aviso_cliente set erro = 'loja não quis avisar' where pedido = $1 and erro in ('numero sem whatsapp','sem celular no pedido')", [n]).catch(() => {});
+    await sql("update entregas.aviso_entregue set erro = 'loja não quis avisar' where pedido = $1 and erro in ('numero sem whatsapp','sem celular no pedido')", [n]).catch(() => {});
+    LOJA.avisoErros = l.filter(x => Number(x.pedido) !== n); desenhaAvisoErros();
   });
 }
 // Link de rastreio (Wellington 07/12): a vendedora passa ao cliente e ele acompanha a entrega em tempo real.

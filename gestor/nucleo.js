@@ -146,8 +146,11 @@
     const k = [];
     if (!d.generico && d.id_cliente) k.push("cli:" + d.id_cliente);
     d.fones.forEach(f => { if (f.numero.length >= 8) k.push("tel:" + f.numero.slice(-8)); });
+    // chave nova (rua|número|bairro, sem complemento) primeiro; a antiga (texto inteiro) continua valendo para leitura
+    const kn = chaveEndereco(d.endereco, d.bairro);
+    if (kn) k.push(kn);
     const e = normEndereco(d.endereco);
-    if (e.length >= 8) k.push("end:" + e);
+    if (e.length >= 8 && !k.includes("end:" + e)) k.push("end:" + e);
     return k;
   }
   function normEndereco(s) {
@@ -295,10 +298,12 @@
 
   // Texto para achar o endereço no mapa (tira apto, bloco, casa)
   function textoBusca(i) {
-    let e = String(i.endereco || i.referencia || "").toUpperCase()
+    let e = String(i.endereco || i.referencia || "").toUpperCase().replace(/^\s*END\s*:\s*/, "").replace(/\([^)]*\)/g, " ")
       .replace(/\b(APT|APTO|AP|BLOCO|BL|CASA|SALA|LOJA)\b[\s.:]*\w*/g, " ").replace(/\bSEM COMPLEMENTO\b/g, " ")
       .replace(/\s[-–]\s|\s-|-\s/g, ", ").replace(/\s*,\s*(,\s*)+/g, ", ").replace(/\s+/g, " ").replace(/^[,\s]+|[,\s]+$/g, "").trim();
     if (!e) return "";
+    const semRef = sem(e).replace(CORTE_REF, "").replace(/[,\s-]+$/, "");
+    if (/[A-Z]{3,}.*\d/.test(semRef)) e = semRef;
     // "RESIDENCIAL X 1, RUA Y, 220, BAIRRO": começa na rua/avenida quando ela vem depois de outro texto
     const r = e.match(/(^|,\s*|\s)((RUA|R\.|AV\.?|AVENIDA|TRAVESSA|TV\.?|ALAMEDA)\s+[A-Z].*)$/);
     if (r && r.index > 0) e = r[2];
@@ -399,7 +404,7 @@
     if (!pts.length) return null;
     // Local só achado pelo nome da rua (geocode) pode ficar a mais de 1 km em avenida longa ou rua de nome parecido:
     // nesses o Maps recebe o endereço escrito (ele acha pelo número da casa). Local confirmado na entrega/pelo motoboy vai em coordenada.
-    const confirmado = p => p.fonteLocal && p.fonteLocal !== "geocode";
+    const confirmado = p => localConfirmado(p.fonteLocal);
     const ll = p => { if (!confirmado(p)) { const t = textoBusca(p); if (t) return t; } return p.lat.toFixed(6) + "," + p.lng.toFixed(6); };
     const dest = pts[pts.length - 1], meio = pts.slice(0, -1);
     let u = "https://www.google.com/maps/dir/?api=1&travelmode=" + (modo || "two-wheeler") + "&destination=" + (/^-?\d/.test(ll(dest)) ? ll(dest) : encodeURIComponent(ll(dest)));
@@ -511,9 +516,21 @@
     return { aderencia: ader, cobertura: cob, desvios: grandes, kmFeito: Math.round(kmFeito * 10) / 10, kmPlan: kmPlan != null ? Math.round(kmPlan * 10) / 10 : null, extra, naOrdem, total: reais.length, nota };
   }
   // separa o dia de um motoboy em saídas (nova saída quando o bipe tem mais de 30 min de intervalo)
-  function saidas(ents, gapMin = 30) {
+  // Onde o motoboy estava numa hora: ponto de GPS mais perto no tempo (até 'janela' ms de diferença)
+  function posicaoEm(trilha, t, janela = 5 * 60000) {
+    let melhor = null, dm = janela + 1;
+    for (const p of trilha || []) { const d = Math.abs(+new Date(p.em) - t); if (d < dm) { dm = d; melhor = p; } }
+    return melhor ? { lat: Number(melhor.lat), lng: Number(melhor.lng) } : null;
+  }
+  // Saídas da loja = grupos de bipes. Com a trilha: bipe feito longe da loja (baixa manual, pedido recebido de colega na rua)
+  // não abre saída nova nem corta a trilha da saída em andamento (09/12: 14918 baixado às 15:34 deu "GPS falhou").
+  function saidas(ents, gapMin = 30, trilha = null, raio = 500) {
     const l = ents.filter(e => e.bipado_em).slice().sort((a, b) => new Date(a.bipado_em) - new Date(b.bipado_em)), g = [];
-    l.forEach(e => { const u = g[g.length - 1]; if (u && new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000) u.push(e); else g.push([e]); });
+    const naRua = e => { if (!trilha || !trilha.length) return false; const p = posicaoEm(trilha, +new Date(e.bipado_em)); return !!p && distM(p, LOJA) > raio; };
+    l.forEach(e => {
+      const u = g[g.length - 1];
+      if (u && (new Date(e.bipado_em) - new Date(u[u.length - 1].bipado_em) <= gapMin * 60000 || naRua(e))) u.push(e); else g.push([e]);
+    });
     return g;
   }
   // Quando o motoboy saiu da loja com o pedido: primeiro ponto de GPS dele depois do bipe a mais de 300 m da loja
@@ -574,7 +591,151 @@
     out[0] = { valor: r(resto), troco: troco == null ? null : Number(troco) };
     return out;
   }
-  const api = { juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // ---- Precisão do mapa (análise de 07–08/12) ----
+  // Local aproximado: achado pelo endereço (geocode), estimado pelas entregas da mesma rua (rua) ou só o bairro (bairro)
+  const APROX = ["geocode", "rua", "bairro", "sem_local"];
+  function localConfirmado(f) { return !!f && !APROX.includes(f); }
+  // Endereço em partes: rua, número e bairro, sem complemento/referência. Base da chave única e da busca pela rua.
+  const CORTE_COMPL = /\b(APT|APTO|AP|APARTAMENTO|BLOCO|BL|CASA|SALA|LOJA|ANDAR|QUADRA|QD|LOTE|LT|TERREO|FUNDOS|SEM COMPLEMENTO)\b\.?[\s.:º°-]*[A-Z0-9]{0,4}\b/g;
+  const CORTE_REF = /\b(REF|REFERENCIA|PROX|PROXIMO|PERTO|EM FRENTE|FRENTE|POR TRAS|ATRAS|AO LADO|VIZINHO|ESQUINA|PRIMEIRA|SEGUNDA|TERCEIRA|ULTIMA|ENTREGAR|DEPOIS|ANTES|APOS|NA PORTARIA)\b.*$/;
+  const TIPO_RUA = /\b(RUA|R|AV|AVENIDA|TRAVESSA|TRAV|TV|ALAMEDA|AL|ESTRADA|ROD|RODOVIA|PRACA|VILA)\b\.?/g;
+  function partesEndereco(endereco, bairro) {
+    let s = sem(endereco).replace(/^\s*END\s*:\s*/, "").replace(/\([^)]*\)/g, " ").replace(/\bS\s*\/\s*N\b|\bSN\b|\bS\.N\.?/g, " SN ");
+    // residencial/condomínio antes da rua: começa na rua
+    const r = s.match(/(^|[,\s-])((RUA|R\.|AV\.?|AVENIDA|TRAVESSA|TV\.?|ALAMEDA)\s+[A-Z].*)$/);
+    if (r && r.index > 0) s = r[2];
+    s = s.replace(CORTE_REF, " ").replace(CORTE_COMPL, " ");
+    const m = s.match(/^(.*?[A-Z]{2,}.*?)[\s,.-]+(?:N[º°O.]?\s*)?(\d{1,5}[A-Z]?|SN)\b(.*)$/);
+    let rua = m ? m[1] : s, numero = m ? m[2] : "", resto = m ? m[3] : "";
+    rua = rua.replace(TIPO_RUA, " ").replace(/[^A-Z0-9 ]/g, " ").replace(/\b(DE|DA|DO|DAS|DOS|E)\b/g, " ").replace(/\s+/g, " ").trim();
+    let b = sem(bairro || "");
+    if (!b || /DIVERSOS/.test(b)) b = resto.replace(CORTE_COMPL, " ").replace(/\b(BAIRRO|CAMPINA GRANDE|PB)\b/g, " ");
+    b = b.replace(/[^A-Z0-9 ]/g, " ").replace(/\b(DE|DA|DO|DAS|DOS)\b/g, " ").split(" ").filter(w => w && !/^\d+[A-Z]?$|^[A-Z]{1,2}\d+$/.test(w)).join(" ").trim();
+    if (b.split(" ").length > 4) b = "";
+    const n = /^\d+/.test(numero) ? parseInt(numero, 10) : null;
+    return { rua, numero: numero === "SN" ? "SN" : numero, n, bairro: b };
+  }
+  // Chave única do endereço: "end:RUA|NUMERO|BAIRRO" (mesmo endereço escrito de jeitos diferentes = mesma chave)
+  function chaveEndereco(endereco, bairro) {
+    const p = partesEndereco(endereco, bairro);
+    if (p.rua.length < 4) return "";
+    return "end:" + p.rua + "|" + (p.numero || "") + "|" + p.bairro;
+  }
+  const palavrasRua = t => String(t || "").split(" ").filter(w => w.length >= 3);
+  function mesmaRua(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const pa = palavrasRua(a), pb = palavrasRua(b); if (!pa.length || !pb.length) return false;
+    const ig = (x, y) => x === y || (x.length >= 5 && y.length >= 5 && x.slice(0, 5) === y.slice(0, 5));
+    const ida = pa.filter(w => pb.some(x => ig(w, x))).length, volta = pb.filter(x => pa.some(w => ig(w, x))).length;
+    return ida / pa.length >= 0.75 && volta / pb.length >= 0.75;
+  }
+  function mesmoBairro(a, b) {
+    if (!a || !b) return null; // não dá para saber
+    const pa = palavrasRua(a), pb = palavrasRua(b);
+    return pa.some(w => pb.some(x => x === w || (x.length >= 5 && w.length >= 5 && x.slice(0, 5) === w.slice(0, 5))));
+  }
+  // Entregas já feitas como mapa: procura pontos de GPS de entrega na mesma rua (e bairro, quando os dois têm)
+  // e estima a casa pelo número (entre dois vizinhos interpola; senão usa o vizinho de número mais perto).
+  // pontos = [{ endereco, bairro?, lat, lng }]. Devolve { lat, lng, fonte: "rua", dn } ou null.
+  function localPelaRua(alvo, pontos) {
+    const a = alvo && alvo.rua != null ? alvo : partesEndereco(alvo && alvo.endereco, alvo && alvo.bairro);
+    if (!a.rua || a.rua.length < 4) return null;
+    const cand = [];
+    for (const p of pontos || []) {
+      if (p.lat == null) continue;
+      const q = p._p || (p._p = partesEndereco(p.endereco, p.bairro));
+      if (!mesmaRua(a.rua, q.rua)) continue;
+      if (mesmoBairro(a.bairro, q.bairro) === false) continue; // rua com o mesmo nome em outro bairro
+      cand.push({ lat: Number(p.lat), lng: Number(p.lng), n: q.n });
+    }
+    if (!cand.length) return null;
+    const com = cand.filter(c => c.n != null);
+    if (a.n != null && com.length) {
+      const ab = com.filter(c => c.n <= a.n).sort((x, y) => y.n - x.n)[0], ac = com.filter(c => c.n >= a.n).sort((x, y) => x.n - y.n)[0];
+      if (ab && ac && ab.n !== ac.n && distM(ab, ac) < 1500) {
+        const f = (a.n - ab.n) / (ac.n - ab.n);
+        return { lat: ab.lat + (ac.lat - ab.lat) * f, lng: ab.lng + (ac.lng - ab.lng) * f, fonte: "rua", dn: Math.min(a.n - ab.n, ac.n - a.n) };
+      }
+      const perto = com.slice().sort((x, y) => Math.abs(x.n - a.n) - Math.abs(y.n - a.n))[0];
+      return { lat: perto.lat, lng: perto.lng, fonte: "rua", dn: Math.abs(perto.n - a.n) };
+    }
+    // sem número: só se os pontos da rua estiverem juntos (rua curta)
+    const c = { lat: cand.reduce((s, x) => s + x.lat, 0) / cand.length, lng: cand.reduce((s, x) => s + x.lng, 0) / cand.length };
+    if (cand.every(x => distM(x, c) < 400)) return { lat: c.lat, lng: c.lng, fonte: "rua", dn: 999 };
+    return null;
+  }
+  // Centro do bairro pelas entregas feitas nele (mediana; precisa de 3 pontos)
+  function centroBairro(bairro, pontos) {
+    const b = partesEndereco("", bairro).bairro; if (!b) return null;
+    const l = (pontos || []).filter(p => p.lat != null && mesmoBairro(b, (p._p || (p._p = partesEndereco(p.endereco, p.bairro))).bairro));
+    if (l.length < 3) return null;
+    const med = v => { const s = v.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    return { lat: med(l.map(p => Number(p.lat))), lng: med(l.map(p => Number(p.lng))), n: l.length };
+  }
+  // Pode guardar o GPS da finalização como o ponto da casa do cliente?
+  // ctx: { chegada (o app viu ele chegar), paradoSeg (tempo parado ali), distAntes (m do ponto que o app tinha),
+  //        fonteAntes, outroAqui (outro pedido, de outro cliente, finalizado no mesmo lugar há pouco) }
+  function deveAprender(pos, ctx) {
+    const c = ctx || {};
+    if (!pos || Number(pos.precisao || 999) > 80) return false;
+    if (c.outroAqui) return false;                       // finalizou dois clientes no mesmo ponto: um deles não é ali
+    if (c.chegada) return true;                          // o app viu chegar no endereço
+    const conf = localConfirmado(c.fonteAntes);
+    if (conf && c.distAntes != null) return c.distAntes <= 300;  // já tinha local confirmado: só corrige se for perto
+    if (Number(c.paradoSeg || 0) >= 30) return true;     // ficou parado ali (entregando)
+    if (c.distAntes != null) return c.distAntes <= 400;  // perto do que o mapa achava
+    return false;                                        // sem como conferir: não arrisca
+  }
+  // Quanto tempo (s) o motoboy está parado no ponto atual (raio 40 m), pelo histórico de posições [{lat,lng,em}]
+  function tempoParado(hist, agora, raio = 40) {
+    if (!hist || !hist.length) return 0;
+    const ult = hist[hist.length - 1]; let ini = +ult.em;
+    for (let k = hist.length - 2; k >= 0; k--) { if (distM(hist[k], ult) > raio) break; ini = +hist[k].em; }
+    return Math.max(0, Math.round(((agora || Date.now()) - ini) / 1000));
+  }
+  // Busca grátis com conferência de bairro (Photon e, se falhar, Nominatim; os dois são OpenStreetMap).
+  // o.centro = centro do bairro aprendido (descarta ponto a mais de 2,5 km dele); o.nominatim = função de busca opcional.
+  async function geocodificar2(buscar, i, o = {}) {
+    const q = textoBusca(i); if (!q) return null;
+    const pb = partesEndereco(i.endereco, i.bairro && !/DIVERSOS/i.test(i.bairro) ? i.bairro : bairroDoTexto(i.endereco));
+    const bairro = pb.bairro, centro = o.centro || null;
+    const okBairro = r => {
+      if (centro && distM(centro, r) > 2500) return false;
+      if (bairro && r.bairro && mesmoBairro(bairro, partesEndereco("", r.bairro).bairro) === false && !centro) return "talvez";
+      return true;
+    };
+    const u = s => "https://photon.komoot.io/api/?limit=6&lang=default&lat=" + CENTRO.lat + "&lon=" + CENTRO.lng + "&bbox=-36.05,-7.40,-35.75,-7.05&q=" + encodeURIComponent(s);
+    const um = (f, s) => { const [lng, lat] = f.geometry.coordinates; const p = f.properties || {};
+      const r = { lat, lng, tipo: p.type, rua: p.street || (p.type === "street" ? p.name : "") || "", nome: p.name || "", bairro: p.district || p.locality || p.suburb || "" };
+      r.conf = distM(CENTRO, r) > 30000 ? null : confereGeo(s, bairro, r); return r; };
+    const escolhe = lista => { const ok = lista.filter(r => r.conf === "rua"); return ok.find(r => okBairro(r) === true) || ok.find(r => okBairro(r) === "talvez") || null; };
+    let erro = null, r = null;
+    try { r = escolhe(((await buscar(u(q))).features || []).map(f => um(f, q))); } catch (e) { erro = e; }
+    if (!r && o.nominatim) {
+      try {
+        const nq = [pb.rua && (pb.n != null ? pb.rua + " " + pb.n : pb.rua), bairro, "Campina Grande", "PB"].filter(Boolean).join(", ");
+        const l = await o.nominatim(nq);
+        r = escolhe((l || []).map(x => { const a = x.address || {}; const rr = { lat: Number(x.lat), lng: Number(x.lon), tipo: x.type, rua: a.road || "", nome: x.name || "", bairro: a.suburb || a.neighbourhood || a.city_district || a.quarter || "" };
+          rr.conf = distM(CENTRO, rr) > 30000 ? null : confereGeo(q, bairro, rr); return rr; }));
+      } catch (e) { erro = erro || e; }
+    }
+    if (r) return Object.assign(r, { conf: "rua" });
+    // só o bairro: centro aprendido vale mais que o do mapa
+    if (centro) return { lat: centro.lat, lng: centro.lng, conf: "bairro", tipo: "centro_aprendido" };
+    if (bairro) {
+      try { const s = bairro + ", Campina Grande, PB"; const b = ((await buscar(u(s))).features || []).map(f => um(f, s)).find(x => x.conf);
+        if (b) return Object.assign(b, { conf: "bairro" }); } catch (e) { erro = erro || e; }
+    }
+    if (erro) throw erro;
+    return null;
+  }
+  // Rotas: pedido parado há muito tempo sai mesmo sem completar o mínimo (Wellington 09/12)
+  const PARADO_SAI_MIN = 60, PARADO_ALERTA_MIN = 45;
+  function rotaPodeSair(r, idadeMin, min, vagasMax) {
+    return r.pedidos.length >= min || r.vagas >= vagasMax || r.pedidos.some(p => p.prioridade) || r.pedidos.some(p => idadeMin(p) >= PARADO_SAI_MIN);
+  }
+  const api = { posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
