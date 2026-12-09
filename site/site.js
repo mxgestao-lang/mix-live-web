@@ -26,7 +26,8 @@
     validar: "/simservices/v1.00/order/item/validate",
     concluir: "/simservices/v1.01/order/done",
   };
-  const ABAS_SITE = [{ st: 2, nome: "À separar" }, { st: 3, nome: "Em andamento" }, { st: 4, nome: "Separado" }];
+  // status da Mobile Sim (conferido 09/12 com o painel): 0 À separar, 1 Em andamento, 2 Separado; 5/6/7 = encerrados
+  const ABAS_SITE = [{ st: 0, nome: "À separar" }, { st: 1, nome: "Em andamento" }, { st: 2, nome: "Separado" }];
   const SK = "site_sessao";            // sessionStorage: some quando fecha o navegador
 
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -208,7 +209,7 @@
   }
 
   /* ---------------- tela ---------------- */
-  let ABA = 2, LISTA = [], SIT = {};
+  let ABA = 0, LISTA = [], SIT = {};
   // Pedido novo: confere a cada 60 s (só na etapa À separar) e toca um sinal quando aparece um número que ainda não tinha visto
   const VISTOS_K = "site_vistos";
   let audio = null;
@@ -239,7 +240,7 @@
   }
   setInterval(async () => {
     if (!sessao() || document.querySelector("#janela:not(.oculto)")) return;
-    try { const l = await pedidosSite(2); confereNovos(l); if (ABA === 2) { LISTA = l; SIT = await situacaoVR(l.map(p => p.id)).catch(() => SIT); desenha(); } }
+    try { const l = await pedidosSite(0); confereNovos(l); if (ABA === 0) { LISTA = l; SIT = await situacaoVR(l.map(p => p.id)).catch(() => SIT); desenha(); } }
     catch (e) {}
   }, 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "Pedidos do site"; });
@@ -251,7 +252,7 @@
     el.innerHTML = `<div class="mini">carregando pedidos do site…</div>`;
     try {
       LISTA = await pedidosSite(ABA);
-      if (ABA === 2) confereNovos(LISTA);
+      if (ABA === 0) confereNovos(LISTA);
       if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
       SIT = await situacaoVR(LISTA.map(p => p.id)).catch(() => ({}));
       desenha();
@@ -307,7 +308,7 @@
         <div style="margin:6px 0">${selo(p)}</div>
         <div class="botoes" style="grid-template-columns:1fr 1fr">
           <button class="bt ${noVR ? "sec" : "pri"}" data-imp="${p.id}">${noVR ? "🔁 Ver importação" : "📥 Importar para o atacarejo"}</button>
-          ${ABA !== 4 ? `<button class="bt az" data-sep="${p.id}">✅ Separar e concluir no site</button>` : ""}
+          ${ABA !== 2 ? `<button class="bt az" data-sep="${p.id}">✅ Separar e concluir no site</button>` : ""}
         </div>
         <button class="bt ic" data-ocu="${p.id}" style="font-size:12px;margin-top:4px">${oc[p.id] ? "👁️ Mostrar de novo" : "🙈 Ocultar (vendido no PDV / teste)"}</button></div>`;
     }).join("");
@@ -339,7 +340,7 @@
       try { await separaEConclui(p.id, t => b.textContent = "⏳ " + t); toast("Pedido " + p.id + " separado e concluído no site.", 5000); carrega(); }
       catch (e) { b.disabled = false; b.textContent = "✅ Separar e concluir no site"; if (e instanceof SemLogin) return carrega(); toast("Erro na Mobile Sim: " + e.message, 7000); }
     });
-    const bd = document.getElementById("bdSite"); if (bd && ABA === 2) bd.textContent = VIS.filter(p => !SIT[p.id]).length || "";
+    const bd = document.getElementById("bdSite"); if (bd && ABA === 0) bd.textContent = VIS.filter(p => !SIT[p.id]).length || "";
   }
 
   async function abreImportar(p) {

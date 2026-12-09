@@ -5,24 +5,30 @@
 <meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pedidos do site — MIX</title>
-<link rel="stylesheet" href="../gestor/estilo.css?v=536b353-1796845478">
+<link rel="stylesheet" href="../gestor/estilo.css">
 <style>
-  body { background:#f3f5f7; margin:0; }
-  .pagina { max-width:760px; margin:0 auto; padding:10px 12px 60px; }
+  body { background:#f3f5f7; margin:0; zoom: var(--zoom, 1.4); }
+  .pagina { max-width:900px; margin:0 auto; padding:10px 12px 60px; }
   .pagina h3 { margin:6px 0; }
 </style>
 </head>
 <body>
-<header class="topo"><div><div class="eu">🛒 Pedidos do site</div><div class="mini">Loja online (Mobile Sim) → pedido de atacarejo no VR</div></div></header>
+<header class="topo"><div><div class="eu">🛒 Pedidos do site</div><div class="mini">Loja online (Mobile Sim) → pedido de atacarejo no VR</div></div>
+  <div style="margin-left:auto;display:flex;gap:6px"><button class="bt sec" onclick="tamanho(-0.1)" title="Letra menor">A−</button><button class="bt sec" onclick="tamanho(0.1)" title="Letra maior">A+</button></div></header>
+<script>
+  // tamanho da letra da página (guardado no navegador); começa grande
+  function tamanho(d) { const z = Math.min(2.2, Math.max(0.8, (Number(localStorage.getItem("site_zoom")) || 1.4) + (d || 0))); localStorage.setItem("site_zoom", z.toFixed(1)); document.body.style.setProperty("--zoom", z); }
+  tamanho(0);
+</script>
 <div class="pagina">
   <div class="mini" style="margin:6px 0 10px">Importe o pedido para o atacarejo escolhendo a vendedora: em até 1 minuto ele aparece no VR para imprimir e finalizar como os outros. Pedido de entrega cai no painel dos motoboys normalmente.</div>
   <div id="lojaSite"></div>
 </div>
 <div id="janela" class="janela oculto"><div class="caixa" id="janelaCaixa"></div></div>
 <div id="toast" class="toast oculto"></div>
-<script src="../gestor/config.js?v=536b353-1796845478"></script>
-<script src="base.js?v=536b353-1796845478"></script>
-<script src="site.js?v=d700049-1796845478"></script>
+<script src="../gestor/config.js"></script>
+<script src="base.js?v=30a89cc"></script>
+<script src="site.js?v=30a89cc"></script>
 <script>iniciaSite();</script>
 </body>
 </html>
