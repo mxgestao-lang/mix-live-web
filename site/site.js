@@ -167,7 +167,7 @@
       return { id_produto: Number(i.sku), emb: 1, qtd: Number(i.count), preco: ps != null ? ps : (c ? Number(c.preco_un) : null), preco_vr: c ? Number(c.preco_un) : null, do_site: ps != null, descricao: c ? c.nome : i.name, falta: !c, kg: Number(i.is_kg) === 1 };
     });
     const frete = Number(p.freight_value || 0);
-    if (frete > 0) lin.push({ id_produto: ID_FRETE, emb: 1, qtd: 1, preco: frete, descricao: "FRETE" });
+    if (frete > 0) lin.push({ id_produto: ID_FRETE, emb: 1, qtd: 1, preco: frete, descricao: "FRETE", do_site: true });
     const somaVR = r2(lin.reduce((s, i) => s + (i.preco || 0) * i.qtd, 0));
     const totalSite = r2(Number(p.total_value || 0) + frete);
     let desc = 0;
