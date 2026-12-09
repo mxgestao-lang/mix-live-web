@@ -2427,6 +2427,7 @@ function abaLoja(a) {
   document.querySelectorAll("[data-aloja]").forEach(b => b.classList.toggle("ativa", b.dataset.aloja === a));
   document.querySelectorAll("[data-aba-loja]").forEach(d => d.classList.toggle("oculto", d.dataset.abaLoja !== a));
   if (a === "prest") setTimeout(() => $("lojaBip").focus(), 50);
+  if (a === "site") setTimeout(() => window.SiteMix && window.SiteMix.carrega(), 0); // pedidos do site (site.js)
 }
 document.querySelectorAll("[data-aloja]").forEach(b => b.onclick = () => abaLoja(b.dataset.aloja));
 abaLoja(localStorage.getItem("ent_aba_loja") || "mb");

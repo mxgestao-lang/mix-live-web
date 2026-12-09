@@ -1,0 +1,308 @@
+/* ================================================================
+   🛒 Pedidos do site (loja online Mobile Sim) -> pedido de atacarejo no VR
+   - Lê os pedidos pela API do Sim Services com o login da loja (digitado aqui,
+     a senha não fica guardada; só o acesso da sessão, até fechar o navegador).
+   - "Importar para o atacarejo": escolhe a vendedora e manda pela MESMA fila do
+     Mix FV (vr.fv_envio). O servidor da loja cria o pedido no VR em DIGITANDO em
+     até 1 minuto; depois é só imprimir e finalizar no VR como os outros.
+   - O código do produto no site (sku) é o código do VR. O site não manda o preço
+     de cada item: usa o preço do VR e, se o site cobrou menos, dá o desconto para
+     o total bater com o do site (frete entra como item FRETE).
+   - Cliente: acha pelo CPF (histórico de pedidos na nuvem); o servidor também
+     procura o CPF no cadastro do VR. Sem cadastro: Consumidor Final com nome,
+     CPF e telefone na observação.
+   ================================================================ */
+(function () {
+  const API = "https://api.mobilesim.com.br";
+  const LOJA_SITE = "1413";           // loja MIX na Mobile Sim (header "stores")
+  const ID_FRETE = 11575;              // produto FRETE do VR
+  const CLIENTE_FINAL = 300;           // CONSUMIDOR FINAL
+  const SIM = {                        // caminhos do Sim Services (assets/callbacks_v111.json do painel)
+    login: "/simservices/v1.01/login",
+    pedidos: "/simservices/v1.04/orders",
+    itens: "/simservices/v1.00/order",
+    detalhe: "/simservices/v1.00/order/detail",
+    iniciar: "/simservices/v1.00/order/start",
+    validar: "/simservices/v1.00/order/item/validate",
+    concluir: "/simservices/v1.01/order/done",
+  };
+  const ABAS_SITE = [{ st: 2, nome: "À separar" }, { st: 3, nome: "Em andamento" }, { st: 4, nome: "Separado" }];
+  const SK = "site_sessao";            // sessionStorage: some quando fecha o navegador
+
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const brl = v => "R$ " + Number(v || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const so = s => String(s || "").replace(/\D/g, "");
+  const r2 = v => Math.round(Number(v) * 100) / 100;
+  const sessao = () => { try { return JSON.parse(sessionStorage.getItem(SK) || "null"); } catch (e) { return null; } };
+
+  /* ---------------- API Mobile Sim ---------------- */
+  class SemLogin extends Error {}
+  async function simReq(caminho, { metodo = "GET", cab = {}, corpo = null, semSessao = false, manter = false } = {}) {
+    const s = sessao();
+    if (!semSessao && !s) throw new SemLogin("Entre com o login do Sim Services");
+    const h = Object.assign({ "Content-Type": "application/json" }, semSessao ? {} : s.cab, cab);
+    let r;
+    try { r = await fetch(API + caminho, { method: metodo, headers: h, body: corpo == null ? undefined : JSON.stringify(corpo) }); }
+    catch (e) { throw new Error("sem internet ou Mobile Sim fora do ar"); }
+    const j = await r.json().catch(() => null);
+    if (!j) throw new Error("resposta inválida da Mobile Sim (" + r.status + ")");
+    if (j.cod && ![100, 200].includes(Number(j.cod))) { // a Mobile Sim responde cod 100 quando dá certo
+      if (/token|login|autoriz|expir/i.test(j.msg || "") || j.cod === 401) { if (!semSessao && !manter) sessionStorage.removeItem(SK); throw new SemLogin(j.msg || "login expirou"); }
+      throw new Error(j.msg || ("erro " + j.cod));
+    }
+    return j.return;
+  }
+  // Login igual ao painel: POST {user, password}; a resposta traz token (JWT, vai no cabeçalho "token") e utoken.
+  // O painel também manda "Authorization"; a API aceita só o token (testado 09/12). Se um dia pedir, tenta com o utoken.
+  async function simLogin(usuario, senha) {
+    const ret = await simReq(SIM.login, { metodo: "POST", corpo: { user: usuario, password: senha }, semSessao: true });
+    if (!ret || !ret.token) throw new Error("usuário ou senha não conferem");
+    const cab = { token: ret.token };
+    sessionStorage.setItem(SK, JSON.stringify({ cab, alt: ret.utoken ? { token: ret.token, Authorization: ret.utoken } : null, em: Date.now(), usuario, nome: ret.name || usuario }));
+    try { await simReq("/simservices/v1.01/orders/totalizers", { cab: { stores: LOJA_SITE, type: "0", filter: "" }, manter: true }); }
+    catch (e) {
+      const s = sessao(); if (!s || !s.alt) throw e;
+      s.cab = s.alt; sessionStorage.setItem(SK, JSON.stringify(s));
+      await simReq("/simservices/v1.01/orders/totalizers", { cab: { stores: LOJA_SITE, type: "0", filter: "" } });
+    }
+  }
+  async function pedidosSite(st) {
+    const todos = []; let ultimo = 0;
+    for (let i = 0; i < 20; i++) { // a lista vem em páginas (last-order-id)
+      const ret = await simReq(SIM.pedidos, { cab: { stores: LOJA_SITE, mode: "-1", status: String(st), filter: "", "last-order-schedule": "", "last-order-id": String(ultimo) } });
+      const novos = (ret || []).filter(p => !todos.some(t => t.id === p.id));
+      if (!novos.length) break;
+      todos.push(...novos); ultimo = novos[novos.length - 1].id;
+      if ((ret || []).length < 10) break;
+    }
+    return todos;
+  }
+  const itensSite = id => simReq(SIM.itens, { cab: { id: String(id) } });
+  SIM.conferir = "/simservices/v1.00/toValidate";
+  SIM.pagamento = "/simservices/v1.01/communicatesEsitef";
+  // preço que o site cobrou de cada item (vem na conferência por código de barras); sem ele, usa o do VR
+  async function precoSite(id, item) {
+    if (!item.code) return null;
+    try { const r = await simReq(SIM.conferir, { cab: { store: LOJA_SITE, id: String(id), barcode: String(item.code) } }); return r && Number(r.sku) === Number(item.sku) && r.price > 0 ? Number(r.price) : null; }
+    catch (e) { if (e instanceof SemLogin) throw e; return null; }
+  }
+  // Separar e concluir na Mobile Sim, os mesmos passos do painel de separação:
+  // iniciar -> conferir e validar cada item -> pagamento (eSitef) -> concluir.  aviso(t) mostra o andamento.
+  async function separaEConclui(id, aviso = () => {}) {
+    const corpo = { order_id: Number(id) }, loja = { store: LOJA_SITE };
+    const itens = (await itensSite(id)) || [];
+    if (itens.some(i => Number(i.status) === 0)) { aviso("iniciando a separação…"); await simReq(SIM.iniciar, { metodo: "POST", cab: loja, corpo }).catch(e => { if (!/separa|inici|andamento/i.test(e.message)) throw e; }); }
+    for (const [k, i] of itens.entries()) {
+      if (Number(i.status) === 1 || !(Number(i.count) > 0)) continue; // já conferido
+      aviso("conferindo item " + (k + 1) + " de " + itens.length + "…");
+      if (i.code) await simReq(SIM.conferir, { cab: { store: LOJA_SITE, id: String(id), barcode: String(i.code) } });
+      await simReq(SIM.validar, { metodo: "POST", corpo: { order_id: Number(id), sku: Number(i.sku) } });
+    }
+    aviso("confirmando o pagamento…"); await simReq(SIM.pagamento, { metodo: "POST", cab: loja, corpo });
+    aviso("concluindo…"); await simReq(SIM.concluir, { metodo: "POST", cab: loja, corpo });
+  }
+
+  /* ---------------- nuvem (Neon) ---------------- */
+  const uuidSite = id => "5173e000-0000-4000-8000-" + String(id).padStart(12, "0");
+  let VENDEDORAS = null;
+  async function vendedoras() {
+    if (!VENDEDORAS) VENDEDORAS = await sql("select distinct on (id_vendedor) id_vendedor, nome from vr.fv_vendedor where not coalesce(so_meta,false) order by id_vendedor, id");
+    return VENDEDORAS;
+  }
+  async function precosVR(skus) {
+    if (!skus.length) return {};
+    const rows = await sql("select sku, nome, preco_un, estoque_loja, ativo from vr.fv_catalogo where sku = any($1::text[])", ["{" + skus.join(",") + "}"]);
+    const m = {}; rows.forEach(r => m[r.sku] = r); return m;
+  }
+  async function clientePorCpf(cpf) {
+    const d = so(cpf).replace(/^0+/, "");
+    if (d.length < 9) return null;
+    const r = await sql(`select id, nome from (
+        select id_cliente id, cliente nome, 1 o, datahoraemissao dt from vr.ped_atac where cnpj::text = $1 and id_cliente not in (1,300,800)
+        union all select id_vr, coalesce(razao, fantasia), 2, null from vr.fv_cliente_credito where ltrim(regexp_replace(documento::text,'\\D','','g'),'0') = $1
+      ) x order by o, dt desc nulls last limit 1`, [d]);
+    return r[0] || null;
+  }
+  async function situacaoVR(ids) {
+    if (!ids.length) return {};
+    const rows = await sql(`select e.numero_app, e.status, e.id_venda_vr, e.erro, e.payload->>'vendedora' vendedora, e.criado_em, p.situacao
+        from vr.fv_envio e left join vr.ped_atac p on p.id = e.id_venda_vr
+       where e.pedido_app = any($1::uuid[])`, ["{" + ids.map(uuidSite).join(",") + "}"]);
+    const m = {}; rows.forEach(r => m[r.numero_app] = r); return m;
+  }
+
+  /* ---------------- monta o pedido ---------------- */
+  function observacao(p, cli) {
+    const entrega = Number(p.destiny_type) === 1;
+    // pago online: sem o nome do meio (PIX/CARTÃO) para o app do motoboy entender "Já pago" e não cobrar
+    const pg = Number(p.is_payment_online) === 1 ? "PAGO NO SITE - NAO COBRAR" : String(p.payment_method || "").toUpperCase();
+    const l = [entrega ? "ENTREGA" : "RETIRADA"];
+    if (entrega && p.address) l.push("END: " + String(p.address).replace(/\s+/g, " ").trim().toUpperCase());
+    if (pg) l.push("PGTO: " + pg);
+    if (p.contact_user) l.push("FONE: " + p.contact_user);
+    if (!cli) l.push("CLIENTE: " + String(p.name_user || "").toUpperCase() + (p.cpf_user ? " CPF " + p.cpf_user : ""));
+    l.push("SITE #" + p.id + (p.scheduled_date ? " " + p.scheduled_date.split("-").reverse().join("/") + " " + (p.scheduled_start_time || "").slice(0, 5) + "-" + (p.scheduled_end_time || "").slice(0, 5) : ""));
+    if (p.note_order) l.push(String(p.note_order).toUpperCase());
+    if (Number(p.fiscal_cpf) === 1 && p.cpf_user) l.push("CPF NA NOTA: " + p.cpf_user);
+    return l.join("\n");
+  }
+  // itens do site + preço do VR; desconto para o total bater com o site (nunca aumenta preço)
+  function montaPayload(p, itens, precos, idVend, nomeVend, cli, usarTotalSite) {
+    const lin = itens.filter(i => Number(i.count) > 0).map(i => {
+      const c = precos[String(i.sku)];
+      const ps = i.preco_site > 0 ? Number(i.preco_site) : null;
+      return { id_produto: Number(i.sku), emb: 1, qtd: Number(i.count), preco: ps != null ? ps : (c ? Number(c.preco_un) : null), preco_vr: c ? Number(c.preco_un) : null, do_site: ps != null, descricao: c ? c.nome : i.name, falta: !c, kg: Number(i.is_kg) === 1 };
+    });
+    const frete = Number(p.freight_value || 0);
+    if (frete > 0) lin.push({ id_produto: ID_FRETE, emb: 1, qtd: 1, preco: frete, descricao: "FRETE" });
+    const somaVR = r2(lin.reduce((s, i) => s + (i.preco || 0) * i.qtd, 0));
+    const totalSite = r2(Number(p.total_value || 0) + frete);
+    let desc = 0;
+    if (usarTotalSite && totalSite > 0 && somaVR > totalSite + 0.009) desc = Math.round((1 - totalSite / somaVR) * 1e6) / 1e4; // %, 4 casas
+    const payload = {
+      id_loja: 1, id_vendedor: idVend, vendedora: nomeVend, id_cliente: cli ? Number(cli.id) : CLIENTE_FINAL,
+      cpf: so(p.cpf_user) || null, observacao: observacao(p, cli), desconto_pct: desc, prazo_dias: 0,
+      total_app: totalSite, origem: "site", site_pedido: p.id,
+      itens: lin.map(i => ({ id_produto: i.id_produto, emb: i.emb, qtd: i.qtd, preco: i.preco, descricao: i.descricao })),
+    };
+    return { payload, lin, somaVR, totalSite, desc };
+  }
+
+  /* ---------------- tela ---------------- */
+  let ABA = 2, LISTA = [], SIT = {};
+  function caixa() { return document.getElementById("lojaSite"); }
+  async function carrega() {
+    const el = caixa(); if (!el) return;
+    if (!sessao()) return telaLogin(el);
+    el.innerHTML = `<div class="mini">carregando pedidos do site…</div>`;
+    try {
+      LISTA = await pedidosSite(ABA);
+      SIT = await situacaoVR(LISTA.map(p => p.id)).catch(() => ({}));
+      desenha();
+    } catch (e) {
+      if (e instanceof SemLogin) return telaLogin(el, e.message);
+      el.innerHTML = `<div class="vazio">⚠️ ${esc(e.message)}<br><button class="bt sec" id="stDeNovo">Tentar de novo</button></div>`;
+      el.querySelector("#stDeNovo").onclick = carrega;
+    }
+  }
+  function telaLogin(el, msg) {
+    el.innerHTML = `<div class="card"><div class="cli">Entrar no Sim Services</div>
+      <div class="mini" style="margin:4px 0 8px">Use o mesmo usuário e senha do painel de separação do site. A senha não fica guardada.</div>
+      ${msg ? `<div class="aviso" style="text-align:left">${esc(msg)}</div>` : ""}
+      <form id="stLogin" autocomplete="on"><input id="stUsu" placeholder="Usuário" autocomplete="username" style="width:100%;margin-bottom:6px">
+      <input id="stSenha" type="password" placeholder="Senha" autocomplete="current-password" style="width:100%;margin-bottom:8px">
+      <button class="bt pri" type="submit" style="width:100%">Entrar</button></form></div>`;
+    el.querySelector("#stLogin").onsubmit = async ev => {
+      ev.preventDefault();
+      const b = ev.target.querySelector("button"); b.disabled = true; b.textContent = "Entrando…";
+      try { await simLogin(el.querySelector("#stUsu").value.trim(), el.querySelector("#stSenha").value); carrega(); }
+      catch (e) { telaLogin(el, e.message); }
+    };
+  }
+  function selo(p) {
+    const s = SIT[p.id];
+    if (!s) return "";
+    if (s.status === "enviado" && s.id_venda_vr) return `<span class="pag dinheiro">✅ No VR: pedido ${esc(s.id_venda_vr)}${s.situacao ? " (" + esc(s.situacao) + ")" : ""}${s.vendedora ? " · " + esc(s.vendedora) : ""}</span>`;
+    if (s.status === "erro") return `<span class="pag ver">⚠️ Erro ao criar no VR: ${esc(s.erro || "")}</span>`;
+    return `<span class="pag pix">⏳ Indo para o VR (até 1 min)…</span>`;
+  }
+  function desenha() {
+    const el = caixa(); if (!el) return;
+    const abas = ABAS_SITE.map(a => `<button class="bt ${a.st === ABA ? "pri" : "sec"}" data-st="${a.st}" style="padding:6px 10px;font-size:13px">${a.nome}</button>`).join(" ");
+    const cards = LISTA.map(p => {
+      const s = SIT[p.id], noVR = s && s.status !== "erro";
+      return `<div class="card" data-id="${p.id}">
+        <div class="l1"><span class="num">Site ${esc(p.id)}</span><b>${brl(Number(p.total_value || 0) + Number(p.freight_value || 0))}</b></div>
+        <div class="cli">${esc(p.name_user)}</div>
+        <div class="ref">${Number(p.destiny_type) === 1 ? "🛵 Entrega" : "🏪 Retirada"} · ${esc((p.scheduled_date || "").split("-").reverse().join("/"))} ${esc((p.scheduled_start_time || "").slice(0, 5))} · ${esc(p.total_items)} itens · ${Number(p.is_payment_online) === 1 ? "pago online (" + esc(p.payment_method) + ")" : esc(p.payment_method)}</div>
+        ${Number(p.destiny_type) === 1 && p.address ? `<div class="end">${esc(p.address)}</div>` : ""}
+        <div class="ref">📞 ${esc(p.contact_user || "")} · CPF ${esc(p.cpf_user || "")}</div>
+        ${p.note_order ? `<div class="obs">${esc(p.note_order)}</div>` : ""}
+        <div style="margin:6px 0">${selo(p)}</div>
+        <div class="botoes" style="grid-template-columns:1fr 1fr">
+          <button class="bt ${noVR ? "sec" : "pri"}" data-imp="${p.id}">${noVR ? "🔁 Ver importação" : "📥 Importar para o atacarejo"}</button>
+          ${ABA !== 4 ? `<button class="bt az" data-sep="${p.id}">✅ Separar e concluir no site</button>` : ""}
+        </div></div>`;
+    }).join("");
+    el.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${abas}
+        <button class="bt sec" id="stAtual" style="padding:6px 10px;font-size:13px">🔄</button>
+        <button class="bt ic" id="stSair" style="margin-left:auto;font-size:12px">Sair do site</button></div>
+      ${cards || `<div class="vazio">Nenhum pedido do site nesta etapa.</div>`}`;
+    el.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { ABA = Number(b.dataset.st); carrega(); });
+    el.querySelector("#stAtual").onclick = carrega;
+    el.querySelector("#stSair").onclick = () => { sessionStorage.removeItem(SK); carrega(); };
+    el.querySelectorAll("[data-imp]").forEach(b => b.onclick = () => abreImportar(LISTA.find(p => String(p.id) === b.dataset.imp)));
+    el.querySelectorAll("[data-sep]").forEach(b => b.onclick = async () => {
+      const p = LISTA.find(x => String(x.id) === b.dataset.sep);
+      if (!(await pergunta("Separar e concluir no site?", "O pedido " + p.id + " (" + p.name_user + ") fica como SEPARADO na Mobile Sim, com todos os itens conferidos. Faça isso depois de separar as mercadorias de verdade.", "Separar e concluir"))) return;
+      b.disabled = true;
+      try { await separaEConclui(p.id, t => b.textContent = "⏳ " + t); toast("Pedido " + p.id + " separado e concluído no site.", 5000); carrega(); }
+      catch (e) { b.disabled = false; b.textContent = "✅ Separar e concluir no site"; if (e instanceof SemLogin) return carrega(); toast("Erro na Mobile Sim: " + e.message, 7000); }
+    });
+    const bd = document.getElementById("bdSite"); if (bd && ABA === 2) bd.textContent = LISTA.filter(p => !SIT[p.id]).length || "";
+  }
+
+  async function abreImportar(p) {
+    janela(`<h2>Pedido do site ${esc(p.id)}</h2><div class="mini">carregando itens e preços do VR…</div>`);
+    try {
+      const [itens, vends, cli] = await Promise.all([itensSite(p.id), vendedoras(), clientePorCpf(p.cpf_user).catch(() => null)]);
+      const precos = await precosVR([...new Set((itens || []).map(i => String(i.sku)))]);
+      for (const i of itens || []) i.preco_site = await precoSite(p.id, i);
+      const ja = SIT[p.id];
+      const vendSalva = localStorage.getItem("site_vend") || "";
+      const desenhaJanela = () => {
+        const usar = !document.getElementById("stUsarSite") || document.getElementById("stUsarSite").checked;
+        const sel = document.getElementById("stVend"), idV = sel ? Number(sel.value) : 0;
+        const nomeV = sel && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : "";
+        return montaPayload(p, itens || [], precos, idV, nomeV, cli, usar);
+      };
+      const m0 = montaPayload(p, itens || [], precos, 0, "", cli, true);
+      const faltam = m0.lin.filter(i => i.falta);
+      janela(`<h2>Importar pedido do site ${esc(p.id)}</h2>
+        <div class="mini">${esc(p.name_user)} · ${Number(p.destiny_type) === 1 ? "Entrega" : "Retirada"} · ${Number(p.is_payment_online) === 1 ? "pago online" : esc(p.payment_method)}</div>
+        <div style="margin:6px 0">Cliente no VR: ${cli ? `<b>${esc(cli.id)} – ${esc(cli.nome)}</b>` : `<b>procurar pelo CPF ${esc(p.cpf_user || "-")}</b> no cadastro do VR (sem cadastro: Consumidor Final)`}</div>
+        ${ja && ja.status !== "erro" ? `<div class="aviso" style="text-align:left">Este pedido já foi mandado para o VR${ja.id_venda_vr ? " (pedido " + esc(ja.id_venda_vr) + ")" : ""}. Não dá para importar de novo.</div>` : ""}
+        <div style="max-height:38vh;overflow:auto;border:1px solid #ddd;border-radius:10px;margin:8px 0">
+          <table style="width:100%;font-size:13px;border-collapse:collapse">
+          <tr style="background:#f3f5f7"><th style="text-align:left;padding:4px">Cód</th><th style="text-align:left">Produto</th><th>Qtd</th><th>Preço</th></tr>
+          ${m0.lin.map(i => `<tr style="border-top:1px solid #eee${i.falta ? ";background:#ffebee" : ""}"><td style="padding:4px">${esc(i.id_produto)}</td><td>${esc(i.descricao)}${i.falta ? " ⚠️ não achei no VR" : ""}${i.kg ? " (kg)" : ""}</td><td style="text-align:center">${esc(i.qtd)}</td><td style="text-align:right;padding-right:4px" title="${i.do_site ? "preço do site" : "preço do VR"}">${i.preco == null ? "-" : brl(i.preco)}${i.do_site ? "" : " (VR)"}</td></tr>`).join("")}
+          </table></div>
+        <div>Total montado: <b>${brl(m0.somaVR)}</b> · Total do site: <b>${brl(m0.totalSite)}</b></div>
+        ${m0.somaVR > m0.totalSite + 0.009 ? `<label style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="stUsarSite" checked style="width:auto"> Dar ${esc(String(m0.desc).replace(".", ","))}% de desconto para fechar no total do site</label>` : ""}
+        <label>Vendedora do pedido</label>
+        <select id="stVend"><option value="">— escolha —</option>${vends.map(v => `<option value="${v.id_vendedor}" ${String(v.id_vendedor) === vendSalva ? "selected" : ""}>${esc(v.nome)}</option>`).join("")}</select>
+        <details style="margin-top:6px"><summary class="mini">Observação que vai no pedido</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(m0.payload.observacao)}</pre></details>
+        ${faltam.length ? `<div class="aviso" style="text-align:left">⚠️ ${faltam.length} produto(s) sem cadastro no VR: não dá para importar. Lance esses à mão.</div>` : ""}
+        <div class="linha-bt"><button class="bt sec" id="stCancela">Fechar</button>
+        <button class="bt pri" id="stManda" ${faltam.length || (ja && ja.status !== "erro") ? "disabled" : ""}>📥 Mandar para o atacarejo</button></div>`, c => {
+        c.querySelector("#stCancela").onclick = fechaJanela;
+        c.querySelector("#stManda").onclick = async ev => {
+          const m = desenhaJanela();
+          if (!m.payload.id_vendedor) return toast("Escolha a vendedora");
+          localStorage.setItem("site_vend", String(m.payload.id_vendedor));
+          ev.target.disabled = true; ev.target.textContent = "Mandando…";
+          try {
+            const r = await sql(`insert into vr.fv_envio (pedido_app, numero_app, payload) values ($1::uuid, $2::int, $3::jsonb)
+                on conflict (pedido_app) do update set status = 'pendente', erro = null, tentativas = 0, payload = excluded.payload
+                where vr.fv_envio.status = 'erro' returning id`, [uuidSite(p.id), p.id, JSON.stringify(m.payload)]);
+            fechaJanela();
+            toast(r.length ? "Mandado! Em até 1 minuto o pedido aparece no VR para imprimir." : "Esse pedido já estava na fila do VR.", 5000);
+            SIT[p.id] = { status: "pendente" }; desenha(); acompanha();
+          } catch (e) { ev.target.disabled = false; ev.target.textContent = "📥 Mandar para o atacarejo"; toast("Erro: " + e.message, 6000); }
+        };
+      });
+    } catch (e) {
+      if (e instanceof SemLogin) { fechaJanela(); return carrega(); }
+      janela(`<h2>Pedido do site ${esc(p.id)}</h2><div class="aviso">${esc(e.message)}</div><div class="linha-bt"><button class="bt sec" onclick="fechaJanela()">Fechar</button></div>`);
+    }
+  }
+  // depois de mandar, confere a cada 10 s até o VR devolver o número
+  function acompanha() {
+    clearTimeout(acompanha.t);
+    const pend = LISTA.filter(p => SIT[p.id] && SIT[p.id].status !== "erro" && !SIT[p.id].id_venda_vr).map(p => p.id);
+    if (!pend.length) return;
+    acompanha.t = setTimeout(async () => { try { Object.assign(SIT, await situacaoVR(pend)); desenha(); } catch (e) {} acompanha(); }, 10000);
+  }
+
+  window.SiteMix = { carrega, montaPayload, observacao, uuidSite, clientePorCpf, separaEConclui };
+})();
