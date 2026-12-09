@@ -132,17 +132,30 @@
   }
 
   /* ---------------- monta o pedido ---------------- */
-  function observacao(p, cli) {
+  // Endereço do site "R. Luís Mota, 424, Bodocongó, 58430-710, Campina Grande - PB" -> "R. LUIS MOTA, 424 - BODOCONGO"
+  // (formato END: RUA, NÚMERO - BAIRRO que o Mix Entregas lê; CEP e cidade saem)
+  function enderecoSite(a) {
+    const semAcento = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+    let partes = String(a || "").split(",").map(x => x.trim()).filter(Boolean);
+    partes = partes.filter(x => !/^\d{5}-?\d{3}$/.test(x) && !/^[^,]+\s-\s[A-Z]{2}$/i.test(x) && !/^CAMPINA\s*GRANDE$/i.test(semAcento(x)));
+    if (partes.length >= 3) return semAcento(partes.slice(0, -1).join(", ") + " - " + partes[partes.length - 1]);
+    return semAcento(partes.join(", "));
+  }
+  const FALTA = { 1: "SUBSTITUIR POR PRODUTO SIMILAR E DE PRECO SEMELHANTE", 2: "EXCLUIR O ITEM DA COMPRA", 3: "DESEJA RECEBER O CONTATO" };
+  function observacao(p, cli, itens = []) {
     const entrega = Number(p.destiny_type) === 1;
     // pago online: sem o nome do meio (PIX/CARTÃO) para o app do motoboy entender "Já pago" e não cobrar
     const pg = Number(p.is_payment_online) === 1 ? "PAGO NO SITE - NAO COBRAR" : String(p.payment_method || "").toUpperCase();
     const l = [entrega ? "ENTREGA" : "RETIRADA"];
-    if (entrega && p.address) l.push("END: " + String(p.address).replace(/\s+/g, " ").trim().toUpperCase());
+    if (entrega && p.address) l.push("END: " + enderecoSite(p.address));
     if (pg) l.push("PGTO: " + pg);
     if (p.contact_user) l.push("FONE: " + p.contact_user);
     if (!cli) l.push("CLIENTE: " + String(p.name_user || "").toUpperCase() + (p.cpf_user ? " CPF " + p.cpf_user : ""));
     l.push("SITE #" + p.id + (p.scheduled_date ? " " + p.scheduled_date.split("-").reverse().join("/") + " " + (p.scheduled_start_time || "").slice(0, 5) + "-" + (p.scheduled_end_time || "").slice(0, 5) : ""));
-    if (p.note_order) l.push(String(p.note_order).toUpperCase());
+    if (p.note_order && String(p.note_order).trim()) l.push("OBS DO CLIENTE: " + String(p.note_order).trim().toUpperCase());
+    itens.filter(i => i.obs && String(i.obs).trim()).forEach(i => l.push("OBS " + String(i.name || i.sku).toUpperCase() + ": " + String(i.obs).trim().toUpperCase()));
+    const f = FALTA[Number(p.rupture_items)];
+    if (f) l.push("SE FALTAR PRODUTO: " + f + (p.rupture_items_comp ? " - " + String(p.rupture_items_comp).toUpperCase() : ""));
     if (Number(p.fiscal_cpf) === 1 && p.cpf_user) l.push("CPF NA NOTA: " + p.cpf_user);
     return l.join("\n");
   }
@@ -161,7 +174,7 @@
     if (usarTotalSite && totalSite > 0 && somaVR > totalSite + 0.009) desc = Math.round((1 - totalSite / somaVR) * 1e6) / 1e4; // %, 4 casas
     const payload = {
       id_loja: 1, id_vendedor: idVend, vendedora: nomeVend, id_cliente: cli ? Number(cli.id) : CLIENTE_FINAL,
-      cpf: so(p.cpf_user) || null, observacao: observacao(p, cli), desconto_pct: desc, prazo_dias: 0,
+      cpf: so(p.cpf_user) || null, observacao: observacao(p, cli, itens), desconto_pct: desc, prazo_dias: 0,
       total_app: totalSite, origem: "site", site_pedido: p.id,
       itens: lin.map(i => ({ id_produto: i.id_produto, emb: i.emb, qtd: i.qtd, preco: i.preco, descricao: i.descricao })),
     };
@@ -304,5 +317,5 @@
     acompanha.t = setTimeout(async () => { try { Object.assign(SIT, await situacaoVR(pend)); desenha(); } catch (e) {} acompanha(); }, 10000);
   }
 
-  window.SiteMix = { carrega, montaPayload, observacao, uuidSite, clientePorCpf, separaEConclui };
+  window.SiteMix = { carrega, montaPayload, observacao, enderecoSite, uuidSite, clientePorCpf, separaEConclui };
 })();
