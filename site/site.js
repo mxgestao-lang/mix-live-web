@@ -71,15 +71,18 @@
     throw erro || new Error("login não aceito");
   }
   async function pedidosSite(st) {
-    const todos = []; let ultimo = 0;
-    for (let i = 0; i < 20; i++) { // a lista vem em páginas (last-order-id)
-      const ret = await simReq(SIM.pedidos, { cab: { stores: LOJA_SITE, mode: "-1", status: String(st), filter: "", "last-order-schedule": "", "last-order-id": String(ultimo) } });
+    // a lista vem de 5 em 5, do mais antigo para o mais novo; a próxima página pede last-order-id + last-order-schedule (data agendada) do último
+    const todos = []; let ultimo = "0", agenda = "";
+    for (let i = 0; i < 60; i++) {
+      let ret;
+      try { ret = await simReq(SIM.pedidos, { cab: { stores: LOJA_SITE, mode: "-1", status: String(st), filter: "", "last-order-schedule": agenda, "last-order-id": ultimo } }); }
+      catch (e) { if (e instanceof SemLogin) throw e; if (/nenhum pedido/i.test(e.message || "") || todos.length) break; throw e; } // "Nenhum pedido encontrado" = fim da lista
       const novos = (ret || []).filter(p => !todos.some(t => t.id === p.id));
       if (!novos.length) break;
-      todos.push(...novos); ultimo = novos[novos.length - 1].id;
-      if ((ret || []).length < 10) break;
+      todos.push(...novos);
+      const u = novos[novos.length - 1]; ultimo = String(u.id); agenda = String(u.scheduled_date || "");
     }
-    return todos;
+    return todos.sort((a, b) => b.id - a.id); // mais novo primeiro
   }
   const itensSite = id => simReq(SIM.itens, { cab: { id: String(id) } });
   SIM.conferir = "/simservices/v1.00/toValidate";
