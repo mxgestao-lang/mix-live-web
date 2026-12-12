@@ -192,6 +192,8 @@ async function atualizaMinhas() {
     geocodificaFaltando(MINHAS.filter(i => i.status === "rota"));
     verRecados();
     verOleo();
+    // Rota pega por bipe: o que ninguém bipou volta para Aguardando mesmo com o painel da loja fechado (12/12: 15 pedidos presos às 19h)
+    if (Date.now() - (atualizaMinhas.limpa || 0) > 2 * 60000) { atualizaMinhas.limpa = Date.now(); limpaRotas(); }
   } catch (e) { log("atualizaMinhas", e.message); if (!(e instanceof ErroRede)) toast("Erro: " + e.message); }
 }
 // Recados da loja para o motoboy (pela tabela de eventos, grátis)
@@ -691,13 +693,21 @@ function dialogEntregue(i0) {
   const ms = membros(i0), i = Object.assign({}, i0, ms.length > 1 ? { total: totalGrupo(i0), pedido: ms.map(x => x.pedido).join(" + "),
     troco_levado: ms.reduce((a, x) => a + Number(x.troco_levado || 0), 0) || i0.troco_levado } : {});
   let forma = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag] || "";
+  // Baixa longe do cliente (análise 12/12: 13 entregas finalizadas a mais de 1 km do pino): o motoboy diz o porquê
+  const pAqui = POS && POS.precisao <= 150 ? POS : null;
+  const dl = pAqui && i0.lat != null && i0.fonteLocal !== "entrega" ? Math.round(N.distM(i0, pAqui)) : null;
+  const longe = N.baixaLonge(dl) ? dl : 0;
   janela(`<h2>Entrega finalizada — ${esc(i.nome)}</h2>
     <div class="mini">Pedido${ms.length > 1 ? "s" : ""} ${i.pedido} · total ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
     <label>Como o cliente pagou?</label>
     <div class="opcoes">${["dinheiro", "cartao", "pix", "boleto", "pago", "outro"].map(f => `<button class="bt sec ${f === forma ? "marcado" : ""}" data-f="${f}">${esc({ dinheiro: "💵 Dinheiro", cartao: "💳 Cartão", pix: "PIX", boleto: "🧾 Boleto entregue", pago: "Já estava pago", outro: "Outro / não pagou" }[f])}</button>`).join("")}</div>
     <div id="jValores"></div>
+    ${longe ? `<div class="aviso" style="margin-top:8px">📍 Você está a <b>${(longe / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} km</b> do endereço no mapa. O que aconteceu?</div>
+    <div class="opcoes">${[["pino", "Entreguei aqui (o mapa estava errado)"], ["depois", "Já tinha entregue, dando baixa agora"]].map(([k, t]) => `<button class="bt sec" data-lg="${k}">${t}</button>`).join("")}</div>` : ""}
     <label>Observação (opcional)</label><input id="jObs" style="font-size:16px" placeholder="ex.: deixei na portaria">
     <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">✔ Entrega finalizada</button></div>`, c => {
+    let motivoLonge = "";
+    c.querySelectorAll("[data-lg]").forEach(b => b.onclick = () => { motivoLonge = b.dataset.lg; c.querySelectorAll("[data-lg]").forEach(x => x.classList.toggle("marcado", x === b)); });
     const vals = c.querySelector("#jValores");
     const desenha = () => {
       c.querySelectorAll("[data-f]").forEach(b => b.classList.toggle("marcado", b.dataset.f === forma));
@@ -717,11 +727,12 @@ function dialogEntregue(i0) {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#jSim").onclick = async () => {
       if (!forma) return toast("Escolha como o cliente pagou.");
+      if (longe && !motivoLonge) return toast("Diga por que está longe do endereço do cliente.");
       const rec = c.querySelector("#jRec"), tr = c.querySelector("#jTroco");
       const valor = rec ? Number(rec.value || 0) : null, troco = tr ? Number(tr.value || 0) : null;
       const obs = c.querySelector("#jObs").value.trim();
       fechaJanela();
-      await finalizaGrupo(i0, "entregue", { forma, valor, troco, obs });
+      await finalizaGrupo(i0, "entregue", { forma, valor, troco, obs, longe: motivoLonge || undefined });
     };
   });
 }
@@ -753,14 +764,15 @@ async function finaliza(i, status, o) {
   const junto = o.junto || [i.pedido];
   const outroAqui = !!(p && ULT_FIN && !junto.includes(ULT_FIN.pedido) && Date.now() - ULT_FIN.em < 3 * 60000 && N.distM(ULT_FIN, p) < 40);
   const ctx = { chegada: !!i.chegadaPerguntada, paradoSeg: N.tempoParado(POS_HIST), distAntes, fonteAntes, outroAqui };
-  const aprende = status === "entregue" && N.deveAprender(p, ctx);
+  // "Entreguei aqui, o mapa estava errado" com GPS bom: o ponto certo do cliente é onde ele está
+  const aprende = status === "entregue" && (N.deveAprender(p, ctx) || (o.longe === "pino" && !!p && p.precisao <= 50 && !outroAqui));
   if (aprende) aprendeLocal(i, p, "gps_entrega");
   if (status === "entregue" && p) ULT_FIN = { pedido: i.pedido, lat: p.lat, lng: p.lng, em: Date.now() };
   grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,$2,$3,$4::jsonb)", [EU, status === "entregue" ? "entrega_finalizada" : "nao_entregue", i.pedido,
     JSON.stringify({ forma: o.forma || null, valor: o.valor, junto: o.junto || undefined, chegada: !!i.chegadaPerguntada,
       // conferência do endereço: distância entre onde o sistema achava que era o cliente e onde o motoboy entregou
       dist_m: status === "entregue" ? distAntes : null, fonte_antes: fonteAntes,
-      aprendeu: status === "entregue" ? aprende : undefined, parado_s: status === "entregue" ? ctx.paradoSeg : undefined, outro_aqui: outroAqui || undefined,
+      aprendeu: status === "entregue" ? aprende : undefined, longe: o.longe || undefined, parado_s: status === "entregue" ? ctx.paradoSeg : undefined, outro_aqui: outroAqui || undefined,
       gps: status === "entregue" && p ? { lat: p.lat, lng: p.lng, precisao: Math.round(p.precisao || 0) } : null })]);
   if (status === "entregue" && (!p || p.precisao > 80)) setTimeout(() => toast("GPS fraco: o local do cliente não foi guardado. Toque em ✋ Ajustar local no mapa.", 6000), 3200);
   Object.assign(i, { status, forma_pag: o.forma, valor_recebido: o.valor, troco: o.troco, motivo: o.motivo, finalizado_em: new Date().toISOString() });
@@ -1461,6 +1473,15 @@ async function atualizaLoja() {
       from (select pedido, erro, fone, 'saiu' as t from entregas.aviso_cliente where erro in ('numero sem whatsapp','sem celular no pedido') and criado_em >= $1::date
         union all select pedido, erro, fone, 'entregue' from entregas.aviso_entregue where erro in ('numero sem whatsapp','sem celular no pedido') and criado_em >= $1::date) x
       group by x.pedido order by x.pedido`, [dia]).catch(() => LOJA.avisoErros || []);
+    // Wellington 11/12: avisar quando o WhatsApp da loja (programa no PC do caixa) parar. O programa grava entregas.whats_status a cada ~1 min.
+    LOJA.whats = (await sql(`select s.estado, s.numero, extract(epoch from now() - s.atualizado_em)::int as idade_s,
+        (select count(*) from (select criado_em from entregas.aviso_cliente where enviado_em is null and erro is null and fone is not null and criado_em > now() - interval '40 minutes'
+          union all select criado_em from entregas.aviso_entregue where enviado_em is null and erro is null and fone is not null and status = 'entregue' and criado_em > now() - interval '2 hours') f
+          where f.criado_em < now() - interval '10 minutes')::int as presos
+      from (select 1) x left join entregas.whats_status s on true`).catch(() => [null]))[0];
+    // Baixa longe do cliente (análise 12/12: 13 entregas finalizadas a mais de 1 km do pino)
+    LOJA.longe = await sql(`select motoboy, pedido, (dados->>'dist_m')::int as dist, dados->>'longe' as motivo, dados->>'fonte_antes' as fonte from entregas.evento
+      where tipo = 'entrega_finalizada' and em >= ${ini} and em < ${fim} and (dados->>'dist_m')::numeric > $2 order by em`, [dia, N.LONGE_M]).catch(() => LOJA.longe || []);
     MOTOBOYS = mbs;
     await carregaFrota();
     LOJA.ents = ents.map(r => Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }));
@@ -1469,6 +1490,10 @@ async function atualizaLoja() {
     const naRotaAberta = new Set();
     (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).forEach(x => naRotaAberta.add(Number(x.pedido))));
     LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), r.end_novo ? { endereco: r.end_novo, bairro: r.bai_novo || "", endInformado: true } : {}, { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
+    // Pedido antigo (24 h úteis sem motoboy) vai para "Conferir": sai da rota automática e dos alertas (análise 12/12)
+    const agoraConf = Date.now();
+    LOJA.conferir = dia === hojeLocal() ? LOJA.pendTodos.filter(d => N.precisaConferir(d, agoraConf)) : [];
+    if (LOJA.conferir.length) { const fora = new Set(LOJA.conferir.map(d => d.pedido)); LOJA.pendTodos = LOJA.pendTodos.filter(d => !fora.has(d.pedido)); }
     LOJA.pend = LOJA.pendTodos.filter(d => !naRotaAberta.has(d.pedido));
     LOJA.pos = pos; LOJA.trilha = trilha; indexaTrilha();
     avisaMudancas(dia);
@@ -1558,8 +1583,38 @@ async function prestarLido(lido) {
       for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { e = Object.assign(montaItem(r), { motoboy: r.motoboy }); break; } }
     } catch (err) { return toast("Erro: " + err.message); }
   }
-  if (!e) return toast("Pedido " + cands[0] + " não está com nenhum motoboy.", 4000);
+  if (!e) return escolherMotorista(cands);
   dialogPrestar(e);
+}
+// Bipou no gestor um pedido que ainda não está com ninguém: a loja indica o motorista (Wellington 12/12)
+async function escolherMotorista(cands) {
+  let p = null;
+  try {
+    const rows = await sql("select * from entregas.v_pedidos_todos where pedido in (select (jsonb_array_elements_text($1::jsonb))::int)", [JSON.stringify(cands)]);
+    for (const c of cands) { p = rows.find(x => Number(x.pedido) === c); if (p) break; }
+  } catch (err) { return toast("Erro: " + err.message); }
+  if (!p) return toast("Pedido " + cands[0] + " não encontrado (últimos 10 dias).", 4000);
+  const d = N.lerPedido(p), n = Number(p.pedido);
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m));
+  janela(`<h2>🛵 Pedido ${n}: quem vai levar?</h2>
+    <div class="mini"><b>${esc(d.nome || p.cliente || "")}</b> · ${esc(d.endereco || d.referencia || "sem endereço")}${d.bairro ? " · " + esc(d.bairro) : ""}</div>
+    <div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")} · ${N.brl(d.total)}${p.situacao && p.situacao !== "FINALIZADO" ? ` · <b style="color:#c62828">no VR: ${esc(p.situacao)}</b>` : ""}</div>
+    <div class="opcoes" style="grid-template-columns:1fr">${mbs.map(m => `<button class="bt sec" data-mot="${esc(m.nome)}"><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${m.veiculo === "van" ? " 🚐" : ""}</button>`).join("")}</div>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt sec" id="jFora">✔ Já foi entregue</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jFora").onclick = () => { fechaJanela(); entreguePorFora(n, d.pag, d.total); };
+    c.querySelectorAll("[data-mot]").forEach(b => b.onclick = async () => {
+      const mb = b.dataset.mot; fechaJanela();
+      try {
+        const r = await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado) values ($1,$2,$3,$4,'loja',$5)
+          on conflict (pedido) where status <> 'cancelada' do nothing returning id`, [n, mb, d.pag || null, d.total || null, d.trocoLevar || null]);
+        if (!r.length) return toast("Esse pedido já está com um motoboy.", 4000);
+        await sql("insert into entregas.evento(motoboy, tipo, pedido) values ($1,'atribuido_pela_loja',$2)", [mb, n]);
+        await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [mb, JSON.stringify({ de: "loja", texto: `A loja colocou o pedido ${n} (${d.nome || ""}) na sua rota.` })]);
+        toast("🛵 Pedido " + n + " com " + mb, 4000); atualizaLoja(); setTimeout(() => $("lojaBip").focus(), 100);
+      } catch (err) { toast("Erro: " + err.message); }
+    });
+  });
 }
 function dialogPrestar(e) {
   const forma = N.formaDe(e), v = N.valorPrestar(e), precisa = N.precisaPrestar(e);
@@ -1571,7 +1626,7 @@ function dialogPrestar(e) {
     : forma === "cartao" ? "Comprovante do cartão" : forma === "boleto" ? "Boleto / canhoto assinado" : (N.PAG_ROTULO[forma] || forma);
   janela(`<h2>Prestação — pedido ${e.pedido}</h2>
     <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
-    ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p>`
+    ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p><button class="bt sec" id="jTroca" style="width:100%">⇄ Trocar o motorista</button>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
       : e.acerto_em ? `<p class="st entregue">${faltaPagar ? "Recebido até agora" : "✅ Já prestado"} ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${faltaPagar ? `<p class="aviso">Falta receber ${N.brl(faltaPagar)} (o certo era ${N.brl(v)}).</p>
          <label>Valor TOTAL recebido do motoboy neste pedido (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
@@ -1581,6 +1636,7 @@ function dialogPrestar(e) {
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
       ${precisa && (!e.acerto_em || faltaPagar) && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ ${faltaPagar ? "Receber o que falta" : "Recebido"}</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
+    const troca = c.querySelector("#jTroca"); if (troca) troca.onclick = () => { fechaJanela(); passarEntregas(e.motoboy, [e.pedido]); };
     // Pago junto com outro pedido do mesmo cliente (1.0.73): avisa para a loja conferir os dois
     sql("select dados->>'junto' as j from entregas.evento where tipo = 'entrega_finalizada' and pedido = $1 and dados ? 'junto' order by em desc limit 1", [e.pedido]).then(r => {
       const j = r[0] && JSON.parse(r[0].j || "[]").filter(p => Number(p) !== Number(e.pedido)); const el = c.querySelector("#jJunto");
@@ -1646,6 +1702,7 @@ function desenhaLoja() {
       <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
     <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
     : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
+  desenhaConferir();
   desenhaRotas();
   // lista do dia
   $("qtDia").textContent = "(" + ents.filter(e => e.status === "entregue").length + ")";
@@ -1664,6 +1721,7 @@ function desenhaLoja() {
   $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
   $("lojaLista").innerHTML = tabEnts(entregues, "Nenhuma entrega feita neste dia.");
   $("qtRua").textContent = "(" + naRua.length + ")"; $("bdRua").textContent = naRua.length || "";
+  desenhaWhats();
   desenhaAvisos();
   document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
   document.querySelectorAll("[data-prio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.prio)));
@@ -1775,8 +1833,24 @@ function desenhaFoco() {
 }
 // Prioridade (pedido do Alessandro, 07/12): o cliente pediu urgência. O pedido sai na próxima rota automática na hora
 // (sem esperar 7 pedidos nem 20 min) e fica em 1º na ordem, também no app do motoboy. Fica gravado em entregas.evento.
+// "Conferir": pedidos FINALIZADOS há mais de 24 h úteis sem motoboy (12/12: 11 pedidos de 09–11/12 rodavam nas rotas automáticas).
+// A loja diz o que aconteceu: entregue por fora, virou retirada, ou manda na rota (⭐ prioridade traz de volta).
+function desenhaConferir() {
+  const box = $("lojaConferir"); if (!box) return;
+  const l = LOJA.conferir || [];
+  box.innerHTML = !l.length ? "" : `<details class="mbcard" style="border-left:4px solid #e65100" ${l.length <= 5 ? "open" : ""}><summary style="cursor:pointer"><b>🔎 Conferir: ${l.length} pedido${l.length > 1 ? "s" : ""} antigo${l.length > 1 ? "s" : ""} sem motoboy</b>
+    <span class="mini">(finalizado${l.length > 1 ? "s" : ""} há mais de ${N.CONFERIR_HORAS} h, fora das rotas automáticas)</span></summary>
+    <table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th>O que aconteceu?</th></tr>${l.map(d => `<tr>
+      <td>${d.pedido}<div class="mini">${esc(String(d.emissao || "").slice(8, 10) + "/" + String(d.emissao || "").slice(5, 7))} · ${esc(N.PAG_ROTULO[d.pag] || "")}</div></td>
+      <td><b>${esc(d.nome)}</b><div class="mini">${esc(d.endereco || d.referencia || "")}</div></td>
+      <td><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-cfent="${d.pedido}">✔ Já foi entregue</button><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-cfret="${d.pedido}">🏬 Retirada</button><button class="bt pri" style="padding:3px 6px;font-size:12px;margin:1px" data-cfrota="${d.pedido}">⭐ Mandar na rota</button></td></tr>`).join("")}</table></details>`;
+  const ach = n => l.find(d => d.pedido === Number(n));
+  box.querySelectorAll("[data-cfent]").forEach(b => b.onclick = () => { const d = ach(b.dataset.cfent); entreguePorFora(d.pedido, d.pag, d.total); });
+  box.querySelectorAll("[data-cfret]").forEach(b => b.onclick = () => { const d = ach(b.dataset.cfret); virouRetirada(d.pedido, d.nome || ""); });
+  box.querySelectorAll("[data-cfrota]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.cfrota)));
+}
 async function marcaPrioridade(pedido) {
-  const d = (LOJA.pendTodos || LOJA.pend).find(x => x.pedido === pedido); if (!d) return;
+  const d = (LOJA.pendTodos || LOJA.pend).concat(LOJA.conferir || []).find(x => x.pedido === pedido); if (!d) return;
   const on = !d.prioridade;
   try {
     await sql("insert into entregas.evento(tipo, pedido, dados) values ('prioridade', $1, $2::jsonb)", [pedido, JSON.stringify({ on, de: "loja" })]);
@@ -2216,7 +2290,8 @@ async function rotasAutomaticas() {
       || (idade(a) >= ROTA_ESPERA_MIN ? idade(c) - idade(a) : 0) || String(a.emissao).localeCompare(String(c.emissao)));
     const plano = N.montarRotasInteligentes(ordem, { max: N.VAGAS_ROTA, maxPedidos: ROTA_MAX, juntar: 20000 });
     // Wellington 09/12 (análise 07–08/12: 14981 e 15007 ficaram 7–8 h parados): pedido esperando há 1 h ou mais sai mesmo sem completar 5
-    const prontas = plano.filter(r => N.rotaPodeSair(r, idade, ROTA_MIN, N.VAGAS_ROTA));
+    // Última leva (16h30–18h, análise 12/12): rota sai com qualquer quantidade para tudo sair antes de fechar
+    const prontas = plano.filter(r => N.rotaPodeSair(r, idade, N.ultimaLeva() ? 1 : ROTA_MIN, N.VAGAS_ROTA));
     const abertas = (LOJA.rotas || []).filter(r => r.status === "aberta").map(r => ({ id: Number(r.id), numero: Number(r.numero), ped: (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).map(x => Number(x.pedido)),
       prio: (() => { const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos; return l.filter(x => x.prio).map(x => Number(x.pedido)).sort((a, b) => a - b).map(n => n + "*").join(","); })() }));
     const chave = l => l.slice().sort((x, y) => x - y).join(",");
@@ -2429,7 +2504,7 @@ function abaLoja(a) {
   if (a === "prest") setTimeout(() => $("lojaBip").focus(), 50);
 }
 document.querySelectorAll("[data-aloja]").forEach(b => b.onclick = () => abaLoja(b.dataset.aloja));
-abaLoja((localStorage.getItem("ent_aba_loja") || "mb").replace(/^site$/, "mb"));
+abaLoja(localStorage.getItem("ent_aba_loja") || "mb");
 function desenhaAbasLoja() {
   const rs = (LOJA.rotas || []).filter(r => r.status === "aberta").length;
   $("bdRotas").textContent = rs || ""; $("bdPend").textContent = LOJA.pend.length || ""; $("bdDia").textContent = LOJA.ents.filter(e => e.status === "entregue").length || "";
@@ -2498,6 +2573,36 @@ function desenhaAlertas() {
     && LOJA.ents.some(e => e.pedido === Number(t.pedido) && e.motoboy === t.motoboy && e.status === "rota")).forEach(t =>
     al.push({ k: "of" + t.id, nivel: "forte", txt: `⇄ <b>${esc(t.motoboy)}</b> disse que passou o pedido <b>${t.pedido}</b> para <b>${esc(t.d.para)}</b> às ${hora(t.em)}, mas ${esc(t.d.para)} ainda não bipou. O pacote está com quem?`,
       bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-albusca="${t.pedido}">Ver pedido</button>` }));
+  // 2c) rota pronta parada (análise 12/12: rotas esperaram até 2h30 sem ninguém pegar). Quem está na loja agora pode levar.
+  const naLoja = (LOJA.pos || []).filter(p => agora - new Date(p.em) < 6 * 60000 && N.distM(p, N.LOJA) < 250 && !PAUSAS[p.motoboy]
+    && MOTOBOYS.some(m => m.nome === p.motoboy && !ehTeste(m))).map(p => p.motoboy);
+  (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => {
+    const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
+    const m = Math.max(0, ...l.map(x => { const d = (LOJA.pendTodos || []).find(p => p.pedido === Number(x.pedido)); return d ? minutosEspera(d) : 0; }));
+    if (m < N.ROTA_PARADA_MIN) return;
+    al.push({ k: "rp" + r.id, nivel: m >= 90 ? "forte" : "medio",
+      txt: `🧭 <b>Rota ${r.numero} pronta e parada</b> (${l.length} pedido${l.length > 1 ? "s" : ""}, o mais antigo espera ${fmtMin(m)}). ${naLoja.length ? "Na loja agora: <b>" + naLoja.map(esc).join(", ") + "</b>." : "Nenhum motoboy na loja agora."}`,
+      bt: naLoja.map(n => `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alrota="${r.id}" data-almb="${esc(n)}">Passar p/ ${esc(n)}</button>`).join("") || `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="rotas">Ver rotas</button>` });
+  });
+  // 2d) última leva (16h30–18h): tudo que está esperando sai agora, para não entregar depois das 18h (12/12: 18 entregas depois das 18h)
+  if (N.ultimaLeva()) {
+    const esp = (LOJA.pendTodos || []).length;
+    if (esp) al.push({ k: "ul" + esp, nivel: "medio", txt: `⏰ <b>Última leva</b>: a loja fecha às 18h e ainda há <b>${esp} pedido${esp > 1 ? "s" : ""}</b> esperando. Até as 18h a rota sai com qualquer quantidade.`,
+      bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="rotas">Ver rotas</button>` });
+  }
+  // 2e) pedidos antigos para conferir
+  if ((LOJA.conferir || []).length) al.push({ k: "cf" + LOJA.conferir.length, nivel: "medio", txt: `🔎 <b>${LOJA.conferir.length} pedido${LOJA.conferir.length > 1 ? "s" : ""} antigo${LOJA.conferir.length > 1 ? "s" : ""} para conferir</b> (finalizado${LOJA.conferir.length > 1 ? "s" : ""} há mais de ${N.CONFERIR_HORAS} h e sem motoboy): já foi entregue, virou retirada ou manda na rota?`,
+    bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Conferir</button>` });
+  // 2f) baixa longe do cliente
+  const lg = LOJA.longe || [];
+  if (lg.length) {
+    const porMbL = [...new Set(lg.map(x => x.motoboy))].map(n => `${esc(n)} ${lg.filter(x => x.motoboy === n).length}`).join(" · ");
+    // Pino aproximado (bairro/endereço achado na internet) longe é erro do mapa; pino confirmado (GPS de entrega/manual) longe é suspeito
+    const conf = lg.filter(x => N.localConfirmado(x.fonte)), depois = lg.filter(x => x.motivo === "depois");
+    al.push({ k: "lg" + lg.length, nivel: conf.length ? "forte" : "medio", txt: `📍 <b>${lg.length} baixa${lg.length > 1 ? "s" : ""} hoje a mais de 1 km do pino</b> (${porMbL}).`
+      + ` ${lg.length - conf.length} com pino aproximado (o mapa aprende quando o motoboy diz "entreguei aqui")${conf.length ? `; <b style="color:#c62828">${conf.length} com local já confirmado: ${conf.map(x => x.pedido + " " + esc(x.motoboy)).join(", ")}</b>` : ""}${depois.length ? `; ${depois.length} baixa${depois.length > 1 ? "s" : ""} dada${depois.length > 1 ? "s" : ""} depois` : ""}.`,
+      bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alconf="1">Conferir endereços</button>` });
+  }
   // 4) prestação em aberto depois das 18h
   const h = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" }));
   // a loja fecha às 18h: depois das 18h cobra só o que foi entregue até 17h30; o resto fica "amanhã cedo" (não é atraso)
@@ -2524,6 +2629,11 @@ function desenhaAlertas() {
   al.forEach(a => { if (!ALERTA_SOM[a.k]) { ALERTA_SOM[a.k] = agora; bip(); } else if (a.nivel === "forte" && agora - ALERTA_SOM[a.k] > 10 * 60000) { ALERTA_SOM[a.k] = agora; bip(); } });
   box.querySelectorAll("[data-alaba]").forEach(b => b.onclick = () => abaLoja(b.dataset.alaba));
   box.querySelectorAll("[data-albusca]").forEach(b => b.onclick = () => buscaPedido(b.dataset.albusca));
+  box.querySelectorAll("[data-alconf]").forEach(b => b.onclick = () => conferenciaEnderecos());
+  box.querySelectorAll("[data-alrota]").forEach(b => b.onclick = async () => {
+    if (!await pergunta("Passar rota", `Passar a rota para ${b.dataset.almb}? Os pedidos entram na lista dele, já na ordem.`, "Passar")) return;
+    try { const x = await pegaRota(Number(b.dataset.alrota), b.dataset.almb, "loja"); toast(`Rota ${x.numero} com ${b.dataset.almb}`); atualizaLoja(); } catch (e) { toast(e.message, 4000); atualizaLoja(); }
+  });
   box.querySelectorAll("[data-alpassa]").forEach(b => b.onclick = async () => {
     if (!await pergunta("Passar pedido", `Registrar o pedido ${b.dataset.alpassa} com ${b.dataset.almb}?`, "Registrar")) return;
     await lojaAtribui(Number(b.dataset.alpassa), b.dataset.almb);
@@ -2883,7 +2993,9 @@ function mudarEndereco(n, i, e) {
         if (ent[0]) await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [ent[0].motoboy,
           JSON.stringify({ texto: `📍 O pedido ${n} (${i.nome || ""}) MUDOU DE ENDEREÇO: ${end}${bai ? " - " + bai : ""}${ref ? ". " + ref : ""}`, de: "loja" })]);
         fechaJanela(); toast("📍 Endereço do pedido " + n + " atualizado" + (ent[0] ? ". " + ent[0].motoboy + " foi avisado." : ""), 5000);
-        GEO_TENTADO.delete(end); atualizaLoja();
+        // GEO_TENTADO é objeto (não Set): o .delete dava "Erro" depois de já ter salvo (Wellington 12/12)
+        Object.keys(GEO_TENTADO).filter(k => k.includes(end)).forEach(k => delete GEO_TENTADO[k]); localStorage.setItem("ent_geo_tentado2", JSON.stringify(GEO_TENTADO));
+        atualizaLoja();
       } catch (er) { toast("Erro: " + er.message); }
     };
   });
@@ -2921,6 +3033,23 @@ function textoAviso(a) {
   const nome = e.generico ? (e.nome && e.nome !== "Consumidor final" ? e.nome : "") : (e.contato || "");
   const pri = String(nome || "").trim().split(/\s+/)[0] || "", mb = String(a.motoboy || "").split(" ")[0];
   return `Olá${pri ? ", " + pri.charAt(0) + pri.slice(1).toLowerCase() : ""}! Aqui é da MIX Embalagens. Seu pedido ${a.pedido} saiu para entrega${mb ? " com o motoboy " + mb.charAt(0) + mb.slice(1).toLowerCase() : ""}. Acompanhe em tempo real: ${RASTREIO_URL}${a.token}`;
+}
+// Faixa vermelha no topo quando o WhatsApp da loja parou (sem sinal 5+ min, desconectado ou avisos presos 10+ min)
+let WHATS_FALHA_ANTES = false;
+function desenhaWhats() {
+  const box = $("whatsAlerta"), w = LOJA.whats; if (!box || !w) return;
+  let falha = "";
+  if (w.idade_s == null) falha = "sem sinal do programa do WhatsApp no PC do caixa";
+  else if (Number(w.idade_s) > 300) falha = `o programa do WhatsApp no PC do caixa não dá sinal há ${Math.round(Number(w.idade_s) / 60)} min (PC desligado ou programa fechado)`;
+  else if (w.estado !== "conectado") falha = `WhatsApp da loja ${esc(w.estado || "desconectado")}: abra http://localhost:8787 no PC do caixa e leia o QR`;
+  else if (Number(w.presos) > 0) falha = `${w.presos} aviso(s) parados há mais de 10 min na fila`;
+  box.innerHTML = falha ? `<div class="mbcard" style="border:2px solid #c62828;background:#fdecea;color:#c62828;font-weight:700">⚠️ Avisos aos clientes NÃO estão saindo: ${falha}.</div>` : "";
+  if (falha && !WHATS_FALHA_ANTES) {
+    toast("⚠️ WhatsApp da loja parou: avisos aos clientes não estão saindo", 8000); bip();
+    // PC do caixa desligado/programa fechado: o próprio programa não consegue avisar, então o painel avisa o celular do Wellington (app ntfy)
+    if (w.idade_s == null || Number(w.idade_s) > 300) fetch("https://ntfy.sh/mix-whats-88795e1bcc", { method: "POST", body: "Avisos aos clientes não estão saindo: " + falha.replace(/<[^>]+>/g, "") + ".", headers: { Title: "WhatsApp da loja PAROU (visto pelo painel)", Priority: "high", Tags: "warning" } }).catch(() => {});
+  }
+  WHATS_FALHA_ANTES = !!falha;
 }
 function desenhaAvisos() {
   const l = LOJA.avisos || [], box = $("lojaAvisaCli"); if (!box) return;

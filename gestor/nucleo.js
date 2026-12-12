@@ -63,10 +63,33 @@
       if (i === 0 && /^(ENTREGA|RETIRADA)\b/i.test(l)) { r.modo = sem(l); return; }
       r.outros.push(l);
     });
-    const k = r.end.lastIndexOf(" - "); // "RUA X, 220 - BAIRRO"
-    r.rua = (k > 0 ? r.end.slice(0, k) : r.end).trim();
-    r.bairro = k > 0 ? r.end.slice(k + 3).trim() : "";
+    const pe = partirEnd(r.end);
+    r.rua = pe.rua; r.bairro = pe.bairro;
+    if (pe.comp) r.comp = [pe.comp, r.comp].filter(Boolean).join(" · ");
+    if (pe.ref) r.ref = [pe.ref, r.ref].filter(Boolean).join(" · ");
     return r;
+  }
+  // END: "RUA X, 220 - BAIRRO" e as variações reais (análise 12/12, mapa mandava longe porque o bairro saía errado):
+  // "AV X - 1365" (número, sem bairro), "RUA X - 501 - APT 201" (complemento), "RUA X 410- BAIRRO- UNIMED - LATERAL" (referências),
+  // "RUA X S/N- SAO JOSE DA MATA" (hífen colado), "RUA X 48 - VELAME PROXIMO AO COLEGIO" (referência no bairro).
+  const SEG_NUM = /^(\d+\s*[A-Z]?|S\/?N|SN|SEM NUMERO)$/;
+  const SEG_COMP = /^(APT|APTO|AP|APARTAMENTO|BLOCO|BL|BLO|CASA|SALA|LOJA|ANDAR|QUADRA|QD|LOTE|LT|TERREO|FUNDOS|COND|CONDOMINIO|EDIFICIO|ED|RESIDENCIAL)\b/;
+  const REF_BAIRRO = /\s+\b(PROX|PROXIMO|PERTO|EM FRENTE|FRENTE|AO LADO|ATRAS|POR TRAS|ESQUINA|VIZINHO|DEPOIS|ANTES|APOS|REF|REFERENCIA)\b.*$/;
+  function partirEnd(end) {
+    const t = String(end || "").trim(); if (!t) return { rua: "", bairro: "", comp: "", ref: "" };
+    const segs = t.split(/\s+-\s*|\s*-\s+/).map(x => x.trim()).filter(Boolean);
+    let rua = segs.shift() || "", bairro = ""; const comp = [], ref = [];
+    for (const g of segs) {
+      const u = sem(g);
+      if (SEG_NUM.test(u) && !bairro && !/\d/.test(rua.replace(/^\D*\d{1,2}\s+DE\b/, ""))) { rua += ", " + g; continue; }
+      if (SEG_COMP.test(u)) { comp.push(g); continue; }
+      if (!bairro && /[A-Z]/.test(u) && !/^\d/.test(u)) {
+        const m = g.match(REF_BAIRRO); // "VELAME PROXIMO AO COLEGIO" -> bairro VELAME, resto é referência
+        bairro = (m ? g.slice(0, m.index) : g).trim(); if (m) ref.push(m[0].trim()); continue;
+      }
+      ref.push(g);
+    }
+    return { rua: rua.trim(), bairro, comp: comp.join(" · "), ref: ref.join(" · ") };
   }
   function lerPedido(p) {
     const obs = String(p.observacao || "");
@@ -621,6 +644,7 @@
     if (p.rua.length < 4) return "";
     return "end:" + p.rua + "|" + (p.numero || "") + "|" + p.bairro;
   }
+  const BAIRRO_COMUM = new Set(["SAO", "SANTO", "SANTA", "MONTE", "JARDIM", "VILA", "ALTO", "NOVO", "NOVA", "PARQUE", "BAIRRO", "CONJUNTO", "DISTRITO", "JOSE", "MARIA", "NOSSA", "SENHORA"]);
   const palavrasRua = t => String(t || "").split(" ").filter(w => w.length >= 3);
   function mesmaRua(a, b) {
     if (!a || !b) return false;
@@ -632,8 +656,13 @@
   }
   function mesmoBairro(a, b) {
     if (!a || !b) return null; // não dá para saber
-    const pa = palavrasRua(a), pb = palavrasRua(b);
-    return pa.some(w => pb.some(x => x === w || (x.length >= 5 && w.length >= 5 && x.slice(0, 5) === w.slice(0, 5))));
+    // Só palavras que distinguem o bairro (análise 12/12: SANTO ANTONIO casava com MONTE SANTO e MONTE CASTELO pela palavra
+    // comum e o "centro do bairro" caía 3–4 km longe). Bairro só de palavras comuns precisa ser igual.
+    const dist = t => palavrasRua(t).filter(w => !BAIRRO_COMUM.has(w));
+    const pa = dist(a), pb = dist(b);
+    if (!pa.length || !pb.length) return palavrasRua(a).join(" ") === palavrasRua(b).join(" ");
+    const igual = (w, x) => x === w || (x.length >= 5 && w.length >= 5 && x.slice(0, 5) === w.slice(0, 5));
+    return pa.some(w => pb.some(x => igual(w, x)));
   }
   // Entregas já feitas como mapa: procura pontos de GPS de entrega na mesma rua (e bairro, quando os dois têm)
   // e estima a casa pelo número (entre dois vizinhos interpola; senão usa o vizinho de número mais perto).
@@ -735,6 +764,31 @@
   function rotaPodeSair(r, idadeMin, min, vagasMax) {
     return r.pedidos.length >= min || r.vagas >= vagasMax || r.pedidos.some(p => p.prioridade) || r.pedidos.some(p => idadeMin(p) >= PARADO_SAI_MIN);
   }
+  // ----- Análise de 12/12 (Wellington aprovou as 5 melhorias) -----
+  // Horário da loja: a view traz a emissão sem fuso (hora de Campina Grande); "agora" é UTC. Trabalha tudo na hora local (UTC-3).
+  const localMs = t => typeof t === "number" ? t - 3 * 3600e3 : /[zZ]|[+-]\d\d:?\d\d$/.test(String(t)) ? Date.parse(t) - 3 * 3600e3 : Date.parse(String(t).replace(" ", "T") + "Z");
+  // Horas desde a emissão sem contar domingo (loja fechada).
+  function horasUteis(desde, agora = Date.now()) {
+    const a = localMs(desde), b = localMs(agora); if (isNaN(a) || isNaN(b) || b <= a) return 0;
+    let ms = 0, t = a;
+    while (t < b) { const fimDia = Math.floor(t / 864e5) * 864e5 + 864e5, f = Math.min(b, fimDia); if (new Date(t).getUTCDay() !== 0) ms += f - t; t = f; }
+    return ms / 3600e3;
+  }
+  // 1) Pedido FINALIZADO que espera mais de 24 h úteis sem motoboy quase sempre já saiu por fora, virou retirada ou foi cancelado
+  // (12/12: 11 pedidos de 09–11/12 entravam e saíam das rotas automáticas). Vai para "Conferir" e sai da rota automática.
+  // ⭐ Prioridade marcada pela loja traz de volta para a rota.
+  const CONFERIR_HORAS = 24;
+  function precisaConferir(d, agora = Date.now()) { return !!d && !d.prioridade && !!d.emissao && horasUteis(d.emissao, agora) > CONFERIR_HORAS; }
+  // 4) Última leva (12/12: 18 entregas depois das 18h): das 16h30 às 18h a rota pronta sai com qualquer quantidade de pedidos,
+  // para tudo que foi finalizado sair antes de a loja fechar.
+  const ULTIMA_LEVA = { de: 16 * 60 + 30, ate: 18 * 60 };
+  function minutoLocal(agora = Date.now()) { const d = new Date(localMs(agora)); return d.getUTCHours() * 60 + d.getUTCMinutes(); }
+  function ultimaLeva(agora = Date.now()) { const m = minutoLocal(agora); return new Date(localMs(agora)).getUTCDay() !== 0 && m >= ULTIMA_LEVA.de && m < ULTIMA_LEVA.ate; }
+  // 3) Rota pronta parada: alerta quando o pedido mais antigo dela espera 45 min ou mais
+  const ROTA_PARADA_MIN = 45;
+  // 5) Baixa longe do cliente (12/12: 13 entregas finalizadas a mais de 1 km do pino)
+  const LONGE_M = 1000;
+  function baixaLonge(distM) { return distM != null && Number(distM) > LONGE_M; }
   // ----- Manutenção e troca de óleo (Wellington 09/12) -----
   // Óleo: ideal a cada 1.500 km, no máximo 2.000 km (Wellington 09/12). Aviso quando faltam 50 km.
   const OLEO = { intervalo: 1500, tolerancia: 500, aviso: 50 };
@@ -778,7 +832,7 @@
     const total = (Number(combustivel) || 0) + (Number(manutencao) || 0);
     return { total, porEntrega: entregas > 0 && total ? total / entregas : null, porKm: km > 0 && total ? total / km : null };
   }
-  const api = { OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
