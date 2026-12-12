@@ -49,8 +49,13 @@ jobs:
           DS=$(TZ=America/Fortaleza date +%u); HOJE=$(TZ=America/Fortaleza date +%F)
           FIM=0; [ "$DS" -le 5 ] && FIM=18; [ "$DS" = 6 ] && FIM=14
           [[ "$FECHADA" == *" $HOJE "* ]] && FIM=0
-          ABRE=$(TZ=America/Fortaleza date -d "$HOJE 08:00" +%s)
-          if [ "$FIM" = 0 ] || [ "$H" -lt 8 ] || [ "$H" -ge "$FIM" ]; then echo "loja fechada, nada a conferir"; exit 0; fi
+          # Horário especial do dia no remoto.json: "horarios": {"AAAA-MM-DD": [abre, fecha]} ou null = fechada
+          INI=8
+          ESP=$(curl -s --max-time 15 "https://mxgestao-lang.github.io/mix-live-web/remoto.json?t=$(date +%s)" | jq -c --arg d "$HOJE" 'if (.horarios // {}) | has($d) then .horarios[$d] else "nao" end' 2>/dev/null || echo '"nao"')
+          if [ "$ESP" = "null" ]; then FIM=0
+          elif jq -e 'type=="array" and length==2' <<<"$ESP" >/dev/null 2>&1; then INI=$(jq -r '.[0]|floor' <<<"$ESP"); FIM=$(jq -r '.[1]|floor' <<<"$ESP"); fi
+          ABRE=$(TZ=America/Fortaleza date -d "$HOJE $(printf %02d "$INI"):00" +%s)
+          if [ "$FIM" = 0 ] || [ "$H" -lt "$INI" ] || [ "$H" -ge "$FIM" ]; then echo "loja fechada, nada a conferir"; exit 0; fi
           ABERTA_MIN=$(( (AGORA - ABRE) / 60 ))
           DIA=0; [ "$H" -ge 7 ] && [ "$H" -lt 21 ] && DIA=1
           # nome|minutos|limite|descrição  (limite 0 = não conferir nesse horário)

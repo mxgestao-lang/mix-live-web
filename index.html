@@ -748,7 +748,7 @@ const remotoP = (async () => {
     const j = await r.json();
     const painel = (Array.isArray(j.painel)?j.painel:[]).filter(e => Array.isArray(e) && (e[0]==="v"||e[0]==="f") && typeof e[1]==="string" && typeof e[2]==="string" && (()=>{ try{ soLeitura(e[2]); return true; }catch{ return false; } })()).slice(0,20);
     const jaTem = new Set(PAINEL.map(e => e[1]));
-    remoto = { texto: String(j.versao||"") === REMOTO_EMBUTIDO ? "" : String(j.texto||"").slice(0,20000), painel: painel.filter(e => !jaTem.has(e[1])), versao: String(j.versao||"") };
+    remoto = { texto: String(j.versao||"") === REMOTO_EMBUTIDO ? "" : String(j.texto||"").slice(0,20000), painel: painel.filter(e => !jaTem.has(e[1])), versao: String(j.versao||""), horarios: (j.horarios && typeof j.horarios==="object") ? j.horarios : {} };
     try{ localStorage.setItem("fvl.remoto", JSON.stringify(remoto)); }catch{}
     console.info("melhorias remotas", remoto.versao, painel.length, "consultas");
   }catch(e){ console.warn("remoto", e && e.message); }
@@ -776,13 +776,17 @@ function carregarPainel(){
 }
 function painelPronto(){ return !!(($("dbVendas").value.trim() && $("dbFin").value.trim()) || srv()); }
 // Minutos desde que a loja abriu hoje (Fortaleza); 0 = loja fechada agora. Seg a sex 8h-18h, sáb 8h-14h, domingo e 25/12 fechada.
+// Horário especial vem do remoto.json, campo "horarios": {"AAAA-MM-DD":[abre,fecha]} (ex. sáb 12/12/2026 até 18h) ou null = fechada o dia todo.
 function minLojaAberta(){
   const f=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Fortaleza",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",weekday:"short",hourCycle:"h23"}).formatToParts(new Date());
   const g=t=>(f.find(x=>x.type===t)||{}).value;
   const dia=g("year")+"-"+g("month")+"-"+g("day"), ds=g("weekday"), m=(+g("hour"))*60+(+g("minute"));
-  if(["2026-12-25"].includes(dia) || ds==="Sun") return 0;
-  const fim=(ds==="Sat"?14:18)*60;
-  return (m>=480 && m<fim) ? m-480 : 0;
+  const esp=(remoto.horarios||{})[dia];
+  if(esp===null) return 0;
+  let ini=480, fim;
+  if(Array.isArray(esp) && esp.length===2 && +esp[1]>+esp[0]){ ini=Math.round(+esp[0]*60); fim=Math.round(+esp[1]*60); }
+  else { if(["2026-12-25"].includes(dia) || ds==="Sun") return 0; fim=(ds==="Sat"?14:18)*60; }
+  return (m>=ini && m<fim) ? m-ini : 0;
 }
 async function carregarPainel1(){
   await Promise.race([remotoP, new Promise(r=>setTimeout(r,3000))]);
