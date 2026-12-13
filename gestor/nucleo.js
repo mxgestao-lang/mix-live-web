@@ -616,7 +616,9 @@
   }
   // ---- Precisão do mapa (análise de 07–08/12) ----
   // Local aproximado: achado pelo endereço (geocode), estimado pelas entregas da mesma rua (rua) ou só o bairro (bairro)
-  const APROX = ["geocode", "rua", "bairro", "sem_local"];
+  // gps_baixa = GPS de uma entrega que não deu para conferir (13/12: todo cliente entregue fica guardado); vale mais que endereço
+  // achado no mapa, mas o "Ir" ainda manda o endereço escrito e a próxima entrega conferida substitui.
+  const APROX = ["geocode", "rua", "bairro", "sem_local", "gps_baixa"];
   function localConfirmado(f) { return !!f && !APROX.includes(f); }
   // Endereço em partes: rua, número e bairro, sem complemento/referência. Base da chave única e da busca pela rua.
   const CORTE_COMPL = /\b(APT|APTO|AP|APARTAMENTO|BLOCO|BL|CASA|SALA|LOJA|ANDAR|QUADRA|QD|LOTE|LT|TERREO|FUNDOS|SEM COMPLEMENTO)\b\.?[\s.:º°-]*[A-Z0-9]{0,4}\b/g;
@@ -630,6 +632,9 @@
     s = s.replace(CORTE_REF, " ").replace(CORTE_COMPL, " ");
     const m = s.match(/^(.*?[A-Z]{2,}.*?)[\s,.-]+(?:N[º°O.]?\s*)?(\d{1,5}[A-Z]?|SN)\b(.*)$/);
     let rua = m ? m[1] : s, numero = m ? m[2] : "", resto = m ? m[3] : "";
+    // Sem número ("DONA LINDU II - APT 401 D - BODOCONGO"): a rua é só o 1º pedaço; o resto (bairro) não entra na rua (13/12: a
+    // rua guardada virava "DONA LINDU II D BODOCONGO", não casava com a do pedido e o mapa ia para o centro do bairro)
+    if (!m) { const pd = s.split(/\s+-\s+|\s*,\s*/).filter(x => x.trim()); if (pd.length > 1) { rua = pd[0]; resto = pd.slice(1).join(" "); } }
     rua = rua.replace(TIPO_RUA, " ").replace(/[^A-Z0-9 ]/g, " ").replace(/\b(DE|DA|DO|DAS|DOS|E)\b/g, " ").replace(/\s+/g, " ").trim();
     let b = sem(bairro || "");
     if (!b || /DIVERSOS/.test(b)) b = resto.replace(CORTE_COMPL, " ").replace(/\b(BAIRRO|CAMPINA GRANDE|PB)\b/g, " ");
@@ -832,7 +837,61 @@
     const total = (Number(combustivel) || 0) + (Number(manutencao) || 0);
     return { total, porEntrega: entregas > 0 && total ? total / entregas : null, porKm: km > 0 && total ? total / km : null };
   }
-  const api = { partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // ----- Pesquisa de pedido e previsão de entrega (Wellington 13/12) -----
+  // O que a pessoa digitou na busca: nº do pedido, valor (R$ 150 / 150,50), telefone ou texto (cliente, bairro, rua).
+  function entendeBusca(q) {
+    const t = String(q || "").trim(), dig = t.replace(/\D/g, "");
+    const r = { num: 0, valorDe: null, valorAte: null, fone: "", palavras: [] };
+    if (!t) return r;
+    const mv = t.match(/^(?:R\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+)(?:[,.](\d{1,2}))?$/i);
+    const temRS = /^R\$/i.test(t), temCent = /[,]\d{1,2}$|\.\d{1,2}$/.test(t) && !/^\d{1,3}(\.\d{3})+$/.test(t);
+    if (mv) {
+      const inteiro = Number(mv[1].replace(/\./g, "")), cent = mv[2] ? Number(mv[2].padEnd(2, "0")) / 100 : null;
+      if (!temRS && !temCent && /^\d{1,7}$/.test(t)) r.num = inteiro; // número solto: pode ser o pedido…
+      if (temRS || temCent || inteiro <= 20000) {                     // …ou o valor do pedido
+        if (cent != null) { r.valorDe = inteiro + cent - 0.009; r.valorAte = inteiro + cent + 0.009; }
+        else { r.valorDe = inteiro; r.valorAte = inteiro + 0.999; }
+      }
+      return r;
+    }
+    if (dig.length >= 8 && !/[a-z]/i.test(t)) { r.fone = dig.slice(-8); return r; }
+    r.palavras = sem(t).replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(w => w.length >= 2);
+    return r;
+  }
+  // Ritmo dos motoboys (13/12, últimos 7 dias): 1ª entrega ~13 min depois de sair, ~12 min entre uma entrega e outra.
+  // Primeira saída do dia ~9h20; loja fecha 18h (última leva sai até ~18h).
+  const RITMO = { primeira: 13, entre: 12, volta: 15, formar: 15, abre: 9 * 60 + 15, fecha: 18 * 60 };
+  // x.situacao: 'entregue' | 'nao_entregue' | 'rota' | 'rota_pronta' | 'aguardando' | 'retirada' | outro
+  // x.faltam: entregas antes dele (na rua) · x.posicao: lugar dele na rota pronta (0 = 1º) · x.fila: pedidos aguardando antes dele
+  // x.saiu: motoboy já saiu da loja · x.livreEm: minutos até um motoboy ficar livre (0 = tem motoboy na loja; null = ninguém trabalhando)
+  function previsaoEntrega(x, agora = Date.now(), ritmo = RITMO) {
+    const rt = Object.assign({}, RITMO, ritmo || {});
+    const hm = ms => { const d = new Date(localMs(ms)); return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0"); };
+    const arred = m => Math.max(5, Math.ceil(m / 5) * 5);
+    if (x.situacao === "entregue") return { tipo: "feito", texto: "Entregue" + (x.finalizado_em ? " às " + hm(new Date(x.finalizado_em).getTime()) : "") };
+    if (x.situacao === "nao_entregue") return { tipo: "parado", texto: "Não entregue: precisa combinar nova entrega com o cliente" };
+    if (x.situacao === "retirada") return { tipo: "parado", texto: "Retirada na loja (sem entrega)" };
+    if (!["rota", "rota_pronta", "aguardando"].includes(x.situacao)) return { tipo: "parado", texto: "Sem previsão: o pedido ainda não foi finalizado no VR" };
+    const mLocal = minutoLocal(agora), dom = new Date(localMs(agora)).getUTCDay() === 0;
+    let min, base = "";
+    if (x.situacao === "rota") {
+      min = (x.saiu ? 0 : 5) + rt.primeira + Math.max(0, x.faltam || 0) * rt.entre;
+      base = (x.faltam ? x.faltam + " entrega" + (x.faltam > 1 ? "s" : "") + " antes" : "é a próxima entrega") + (x.saiu ? "" : " · motoboy ainda na loja");
+    } else {
+      // ainda não saiu: precisa de um motoboy livre (e, se aguardando, de a rota se formar)
+      if (dom || mLocal >= rt.fecha) return { tipo: "amanha", texto: "Amanhã cedo: sai na 1ª leva (a partir das 9h)" + (dom ? " de segunda" : "") };
+      const espera = Math.max(x.livreEm == null ? 20 : x.livreEm, mLocal < rt.abre ? rt.abre - mLocal : 0);
+      const pos = x.situacao === "rota_pronta" ? Math.max(0, x.posicao || 0) : Math.min(6, Math.floor((x.fila || 0) % 7));
+      min = espera + (x.situacao === "aguardando" ? rt.formar : 0) + rt.primeira + pos * rt.entre;
+      base = (x.situacao === "rota_pronta" ? "na rota pronta, " + (pos + 1) + "º a entregar" : (x.fila ? x.fila + " pedido" + (x.fila > 1 ? "s" : "") + " na frente" : "1º da fila")) +
+        (x.livreEm == null ? " · nenhum motoboy rodando agora" : x.livreEm > 0 ? " · motoboy livre em ~" + Math.round(x.livreEm) + " min" : " · tem motoboy na loja");
+    }
+    const de = agora + min * 60000, ate = agora + arred(min * 1.4 + 5) * 60000;
+    const tarde = x.situacao !== "rota" && minutoLocal(ate) >= rt.fecha + 30;
+    return { tipo: x.situacao === "rota" ? "rua" : "loja", de, ate, min: Math.round(min), tarde,
+      texto: "Entre " + hm(de) + " e " + hm(ate) + (tarde ? " (pode ficar para amanhã cedo)" : ""), motivo: base };
+  }
+  const api = { entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

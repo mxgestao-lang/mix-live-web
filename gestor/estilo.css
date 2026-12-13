@@ -80,7 +80,7 @@ body { padding-top: env(safe-area-inset-top); }
 .tab td, .tab th { padding:6px; border-bottom:1px solid var(--borda); text-align:left; vertical-align:top; }
 .tab th { background:var(--fundo); font-size:12px; color:var(--cinza); }
 .st { font-weight:700; } .st.entregue { color:var(--verde); } .st.rota { color:var(--laranja); } .st.nao_entregue { color:var(--verm); }
-.pin-mb { color:#fff; font-weight:700; border-radius:50%; display:flex; align-items:center; justify-content:center; border:3px solid #fff; box-shadow:0 1px 4px #0006; font-size:13px; }
+.pin-mb { position:relative; color:#fff; font-weight:700; border-radius:50%; display:flex; align-items:center; justify-content:center; border:3px solid #fff; box-shadow:0 1px 4px #0006; font-size:13px; }
 .pin-ent { color:#fff; font-weight:700; border-radius:50% 50% 50% 0; transform:rotate(-45deg); display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 3px #0006; }
 .pin-ent span { transform:rotate(45deg); font-size:12px; }
 @media (max-width: 800px) { .loja { grid-template-columns:1fr; } .loja .mapa { height:55vh; } .painel { max-height:none; } }
@@ -182,3 +182,10 @@ body { padding-top: env(safe-area-inset-top); }
 .manut-tipos { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
 .manut-tipos .bt { padding:12px 6px; font-size:15px; }
 .oleo-tag { font-weight:700; }
+
+/* velocidade do motoboy no mapa e no cartão */
+.etq-vel { position:absolute; top:34px; left:50%; transform:translateX(-50%); background:#fff; color:#305186; border-radius:8px; padding:0 5px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 1px 3px #0005; }
+.etq-vel.rapido, .vel.rapido { background:#c62828; color:#fff; }
+.etq-vel.parado { color:#78909c; }
+.vel { font-weight:700; color:#305186; border-radius:6px; padding:0 4px; }
+.vel.parado { color:#78909c; font-weight:400; }
