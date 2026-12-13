@@ -757,16 +757,28 @@ async function finalizaGrupo(i, status, o) {
     const p = POS && POS.precisao <= 150 ? POS : null, junto = ms.map(x => x.pedido);
     if (p && ULT_FIN && !junto.includes(ULT_FIN.pedido) && Date.now() - ULT_FIN.em < 3 * 60000 && N.distM(ULT_FIN, p) < 40) {
       const ant = item(ULT_FIN.pedido);
-      if (!await pergunta("Mesmo lugar da entrega anterior", `Você ainda está onde entregou ${esc(ant ? ant.nome : "o pedido " + ULT_FIN.pedido)}. Já está na porta de ${esc(i.nome)}?`, "Sim, estou aqui", "Ainda não")) {
+      if (!await pergunta("Mesmo lugar da entrega anterior", `Você ainda está onde entregou ${ant ? ant.nome : "o pedido " + ULT_FIN.pedido}. Já está na porta de ${i.nome}?`, "Sim, estou aqui", "Ainda não")) {
         toast("Finalize quando chegar na casa do cliente: assim o mapa aprende o local certo.", 5000); return;
       }
       o = Object.assign({}, o, { mesmoPonto: true });
     }
   }
-  if (ms.length < 2) return finaliza(i, status, o);
-  const partes = status === "entregue" ? N.dividirPagamento(ms, o.valor, o.troco) : ms.map(() => ({ valor: o.valor, troco: o.troco }));
-  const junto = ms.map(x => x.pedido);
-  for (let k = 0; k < ms.length; k++) await finaliza(ms[k], status, Object.assign({}, o, partes[k], { junto }));
+  if (ms.length < 2) await finaliza(i, status, o);
+  else {
+    const partes = status === "entregue" ? N.dividirPagamento(ms, o.valor, o.troco) : ms.map(() => ({ valor: o.valor, troco: o.troco }));
+    const junto = ms.map(x => x.pedido);
+    for (let k = 0; k < ms.length; k++) await finaliza(ms[k], status, Object.assign({}, o, partes[k], { junto }));
+  }
+  if (status !== "nao_entregue" || o.motivo !== "Voltar depois") ofereceProxima();
+}
+// Navegação só pelo "Ir" (Wellington 13/12): o Maps vai a um cliente por vez; ao finalizar, o app oferece a próxima da rota.
+async function ofereceProxima() {
+  if (document.hidden) return;
+  const n = naRota()[0];
+  if (!n) { setTimeout(() => toast("🏁 Rota concluída. Volte para a loja.", 5000), 1500); return; }
+  await new Promise(r => setTimeout(r, 1200));
+  if (!$("janela").classList.contains("oculto")) return;
+  if (await pergunta("Próxima entrega", `${n.nome}${n.endereco ? " · " + n.endereco : ""}${n.bairro ? " · " + n.bairro : ""}`, "▶ Ir para a próxima", "Agora não")) irPara(n);
 }
 // Última finalização (para não aprender o mesmo ponto para dois clientes diferentes) e finalizações recentes (contra gravação em dobro)
 let ULT_FIN = null;
