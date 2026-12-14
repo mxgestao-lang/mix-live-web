@@ -189,3 +189,11 @@ body { padding-top: env(safe-area-inset-top); }
 .etq-vel.parado { color:#78909c; }
 .vel { font-weight:700; color:#305186; border-radius:6px; padding:0 4px; }
 .vel.parado { color:#78909c; font-weight:400; }
+
+/* leitor de código dentro do app (celular sem o leitor do Google) */
+html.leitor-ativo, html.leitor-ativo body { background:transparent !important; }
+html.leitor-ativo body > *:not(#leitorUI) { visibility:hidden !important; }
+#leitorUI { position:fixed; inset:0; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; }
+#leitorUI .leitor-mira { width:70vw; height:70vw; max-width:320px; max-height:320px; border:4px solid #fff; border-radius:18px; box-shadow:0 0 0 2000px #0007; }
+#leitorUI p { color:#fff; font-weight:700; text-shadow:0 1px 3px #000; margin:0; }
+#leitorUI .bt { min-width:160px; }

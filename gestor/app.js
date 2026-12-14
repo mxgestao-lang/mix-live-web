@@ -551,11 +551,18 @@ async function lerCodigo(paraLoja) {
   if (!BS && paraLoja) { abaLoja("prest"); $("lojaBip").focus(); toast("Use o leitor USB ou digite o número no campo e aperte Enter"); return null; }
   if (!BS) { digitarNumero("", nativo ? "Leitor de QR Code indisponível neste aparelho. Digite o número." : "No navegador não tem câmera: digite o número."); return null; }
   try {
-    const disp = localStorage.getItem("ent_leitor_ok") ? { available: true } : await BS.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
-    if (!disp.available) {
-      toast("Baixando o leitor de código (só na 1ª vez)…", 5000);
-      await BS.installGoogleBarcodeScannerModule().catch(() => {});
-      await new Promise(r => setTimeout(r, 4000));
+    // Celular sem o leitor do Google (Josenildo 13/12: "Google Barcode Scanner Module is not available"): usa o leitor
+    // que vem dentro do app (câmera aberta pelo próprio app), que não precisa baixar nada.
+    if (localStorage.getItem("ent_leitor_modo") === "interno") return await leitorInterno(BS);
+    if (!localStorage.getItem("ent_leitor_ok")) {
+      const disp = await BS.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
+      if (!disp.available) {
+        toast("Baixando o leitor de código do Google (só na 1ª vez)…", 6000);
+        BS.installGoogleBarcodeScannerModule().catch(() => {});
+        let ok = false;
+        for (let k = 0; k < 10 && !ok; k++) { await new Promise(r => setTimeout(r, 3000)); ok = (await BS.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: false }))).available; }
+        if (!ok) { localStorage.setItem("ent_leitor_modo", "interno"); return await leitorInterno(BS); }
+      }
     }
     const r = await BS.scan({ formats: ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"] });
     localStorage.setItem("ent_leitor_ok", "1");
@@ -565,10 +572,32 @@ async function lerCodigo(paraLoja) {
     const m = String(e && e.message || e);
     if (/cancel/i.test(m)) return null;
     log("scan", m);
+    if (/not available|install/i.test(m)) {
+      localStorage.removeItem("ent_leitor_ok"); localStorage.setItem("ent_leitor_modo", "interno");
+      try { return await leitorInterno(BS); } catch (e2) { log("scan interno", String(e2 && e2.message || e2)); }
+    }
     if (paraLoja) { toast("Não consegui abrir a câmera: digite o número"); return null; }
-    digitarNumero("", "Não consegui abrir a câmera (" + m + "). Digite o número.");
+    digitarNumero("", "Não consegui abrir a câmera. Digite o número.");
     return null;
   }
+}
+// Leitor dentro do app (ML Kit embutido + câmera do app): a tela fica transparente e a câmera aparece atrás.
+function leitorInterno(BS) {
+  return new Promise(async (res, rej) => {
+    try {
+      const p = await BS.checkPermissions().catch(() => ({ camera: "prompt" }));
+      if (p.camera !== "granted" && (await BS.requestPermissions()).camera !== "granted") return rej(new Error("sem permissão da câmera"));
+      const ui = document.createElement("div"); ui.id = "leitorUI";
+      ui.innerHTML = `<div class="leitor-mira"></div><p>Aponte para o código do pedido</p><button class="bt sec" id="leitorSair">Cancelar</button>`;
+      document.body.appendChild(ui); document.documentElement.classList.add("leitor-ativo");
+      let fim = false, h = null;
+      const sair = async v => { if (fim) return; fim = true; try { if (h) await h.remove(); } catch (e) {} await BS.stopScan().catch(() => {});
+        document.documentElement.classList.remove("leitor-ativo"); ui.remove(); res(v); };
+      ui.querySelector("#leitorSair").onclick = () => sair(null);
+      h = await BS.addListener("barcodesScanned", ev => { const b = ev && ev.barcodes && ev.barcodes[0]; if (b) { if (navigator.vibrate) navigator.vibrate(80); sair(b.rawValue || b.displayValue); } });
+      await BS.startScan({ formats: ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"] });
+    } catch (e) { document.documentElement.classList.remove("leitor-ativo"); const u = $("leitorUI"); if (u) u.remove(); rej(e); }
+  });
 }
 async function registraLido(lido, digitado = false) {
   const cands = N.numerosCandidatos(lido);
