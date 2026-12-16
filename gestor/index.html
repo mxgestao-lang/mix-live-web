@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#1A3263">
 <title>Mix Entregas</title>
 <link rel="stylesheet" href="lib/leaflet.css">
-<link rel="stylesheet" href="estilo.css?v=b0d2847-1797393309">
+<link rel="stylesheet" href="estilo.css?v=d12ddbd-1797393723">
 </head>
 <body>
 <!-- Escolha de quem usa -->
@@ -35,7 +35,7 @@
   <div class="acoes">
     <button class="bt pri enorme" id="btBipar">📷 BIPAR PEDIDO</button>
     <button class="bt sec" id="btDigitar">⌨️ Digitar nº</button>
-    <button class="bt sec" id="btPegarRota">🧭 Pegar rota pronta</button>
+    <!-- 16/12: rotas prontas tiradas (Wellington): motoboy bipa e o app ordena --><button class="bt sec" id="btPegarRota" style="display:none">🧭 Pegar rota pronta</button>
     <button class="bt sec" id="btAlmoco">🍽️ Parar para almoço</button>
   </div>
   <nav class="abas">
@@ -69,7 +69,7 @@
       <form id="lojaBusca" class="busca" autocomplete="off"><input id="lojaBuscaTxt" type="search" placeholder="🔍 Pedido, cliente, bairro, valor ou telefone"><button class="bt pri" type="submit">Pesquisar</button></form>
       <nav class="abas-loja" id="abasLoja">
         <button data-aloja="mb" class="ativa">🛵 Motoboys</button>
-        <button data-aloja="rotas">🧭 Rotas prontas <b id="bdRotas"></b></button>
+        <button data-aloja="rotas" style="display:none">🧭 Rotas prontas <b id="bdRotas"></b></button>
         <button data-aloja="pend">⏳ Aguardando rota <b id="bdPend"></b></button>
         <button data-aloja="rua">🛵 Em rota <b id="bdRua"></b></button>
         <button data-aloja="dia">✅ Entregues <b id="bdDia"></b></button>
@@ -85,7 +85,7 @@
         <div id="lojaRotas"></div>
       </div>
       <div class="aba-loja oculto" data-aba-loja="pend">
-        <h3>Aguardando rota <small id="qtPend"></small> <button class="bt pri" id="btMontar" style="padding:6px 10px;font-size:13px;float:right">🧭 Montar rotas</button></h3>
+        <h3>Aguardando rota <small id="qtPend"></small> <button class="bt pri" id="btMontar" style="display:none">🧭 Montar rotas</button></h3>
         <div id="lojaConferir"></div>
         <div id="lojaPend"></div>
       </div>
@@ -120,11 +120,11 @@
 <div id="toast" class="toast oculto"></div>
 
 <script src="lib/capacitor.js"></script>
-<script src="config.js?v=b0d2847-1797393309"></script>
+<script src="config.js?v=d12ddbd-1797393723"></script>
 <script src="lib/leaflet.js"></script>
   <script src="lib/pmtiles.js"></script>
   <script src="lib/protomaps-leaflet.js"></script>
-<script src="nucleo.js?v=b0d2847-1797393309"></script>
-<script src="app.js?v=b0d2847-1797393309"></script>
+<script src="nucleo.js?v=d12ddbd-1797393723"></script>
+<script src="app.js?v=d12ddbd-1797393723"></script>
 </body>
 </html>

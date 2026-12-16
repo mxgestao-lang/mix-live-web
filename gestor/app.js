@@ -1709,7 +1709,7 @@ async function atualizaLoja() {
     if (TV && Date.now() - TOQUE_MAPA > 90000) primeiraVista = true; // na TV o mapa se ajusta sozinho aos motoboys (se ninguém mexeu há 1,5 min)
     desenhaLoja();
     carregaRetiradas();
-    if (dia === hojeLocal()) rotasAutomaticas();
+    // 16/12 (Wellington): sem rotas prontas. Os motoboys bipam e o app ordena as entregas; o alerta de espera continua.
   } catch (e) { $("lojaAtual").textContent = "⚠️ " + e.message; log("loja", e.message); }
 }
 // Aviso no painel quando o motoboy finaliza, ou marca fechado / devolução (em tempo real, a cada 15 s)
@@ -3014,10 +3014,10 @@ function desenhaAlertas() {
   const parados = esperando.filter(x => x.m >= 60), quase = esperando.filter(x => x.m < 60);
   const lista = l => l.slice(0, 6).map(x => `${x.d.pedido} ${esc((x.d.nome || "").split(" ")[0])}${x.d.bairro ? " · " + esc(x.d.bairro) : ""} (${fmtMin(x.m)})`).join(" · ") + (l.length > 6 ? " …" : "");
   if (parados.length) al.push({ k: "parado" + parados.map(x => x.d.pedido).join(","), nivel: "forte",
-    txt: `⏰ <b>${parados.length} pedido${parados.length > 1 ? "s" : ""} esperando há mais de 1 hora</b> (já vira rota sozinho, mesmo com menos de 5): ${lista(parados)}`,
-    bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="rotas">Ver rotas</button>` });
+    txt: `⏰ <b>${parados.length} pedido${parados.length > 1 ? "s" : ""} esperando há mais de 1 hora</b>: ${lista(parados)}. Chame um motoboy para bipar.`,
+    bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
   if (quase.length) al.push({ k: "quase" + quase.map(x => x.d.pedido).join(","), nivel: "medio",
-    txt: `⏳ <b>${quase.length} pedido${quase.length > 1 ? "s" : ""} esperando há mais de ${N.PARADO_ALERTA_MIN} min</b>: ${lista(quase)}. Com 1 h sai em rota mesmo sozinho.`,
+    txt: `⏳ <b>${quase.length} pedido${quase.length > 1 ? "s" : ""} esperando há mais de ${N.PARADO_ALERTA_MIN} min</b>: ${lista(quase)}.`,
     bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
   // 2b) pedido do mesmo cliente de um que já saiu/foi entregue hoje (07–08/12: 14993 ficou o dia todo "aguardando" e tinha ido junto com o 14985)
   const donoHoje = {};
@@ -3041,7 +3041,7 @@ function desenhaAlertas() {
   // 2c) rota pronta parada (análise 12/12: rotas esperaram até 2h30 sem ninguém pegar). Quem está na loja agora pode levar.
   const naLoja = (LOJA.pos || []).filter(p => agora - new Date(p.em) < 6 * 60000 && N.distM(p, N.LOJA) < 250 && !PAUSAS[p.motoboy]
     && MOTOBOYS.some(m => m.nome === p.motoboy && !ehTeste(m))).map(p => p.motoboy);
-  (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => {
+  (LOJA.rotas || []).filter(r => r.status === "aberta" && false).forEach(r => { // 16/12: sem rotas prontas
     const l = typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos;
     const m = Math.max(0, ...l.map(x => { const d = (LOJA.pendTodos || []).find(p => p.pedido === Number(x.pedido)); return d ? minutosEspera(d) : 0; }));
     if (m < N.ROTA_PARADA_MIN) return;
@@ -3052,8 +3052,8 @@ function desenhaAlertas() {
   // 2d) última leva (16h30–18h): tudo que está esperando sai agora, para não entregar depois das 18h (12/12: 18 entregas depois das 18h)
   if (N.ultimaLeva()) {
     const esp = (LOJA.pendTodos || []).length;
-    if (esp) al.push({ k: "ul" + esp, nivel: "medio", txt: `⏰ <b>Última leva</b>: a loja fecha às 18h e ainda há <b>${esp} pedido${esp > 1 ? "s" : ""}</b> esperando. Até as 18h a rota sai com qualquer quantidade.`,
-      bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="rotas">Ver rotas</button>` });
+    if (esp) al.push({ k: "ul" + esp, nivel: "medio", txt: `⏰ <b>Última leva</b>: a loja fecha às 18h e ainda há <b>${esp} pedido${esp > 1 ? "s" : ""}</b> esperando. Mande sair com o que tiver.`,
+      bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
   }
   // 2e) pedidos antigos para conferir
   if ((LOJA.conferir || []).length) al.push({ k: "cf" + LOJA.conferir.length, nivel: "medio", txt: `🔎 <b>${LOJA.conferir.length} pedido${LOJA.conferir.length > 1 ? "s" : ""} antigo${LOJA.conferir.length > 1 ? "s" : ""} para conferir</b> (finalizado${LOJA.conferir.length > 1 ? "s" : ""} há mais de ${N.CONFERIR_HORAS} h e sem motoboy): já foi entregue, virou retirada ou manda na rota?`,
