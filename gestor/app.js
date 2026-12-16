@@ -579,6 +579,10 @@ function digitarNumero(pre = "", aviso = "") {
 }
 async function lerCodigo(paraLoja) {
   const BS = plugin("BarcodeScanner");
+  // Navegador (iPhone do Lucas/Daniel, Wellington 16/12): câmera pelo próprio navegador (html5-qrcode, lê QR e código de barras)
+  if (!BS && !nativo && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try { return await leitorWeb(); } catch (e) { log("leitor web", String(e && e.message || e)); toast("Não consegui abrir a câmera: digite o número", 4000); return null; }
+  }
   if (!BS && paraLoja) { abaLoja("prest"); $("lojaBip").focus(); toast("Use o leitor USB ou digite o número no campo e aperte Enter"); return null; }
   if (!BS) { digitarNumero("", nativo ? "Leitor de QR Code indisponível neste aparelho. Digite o número." : "No navegador não tem câmera: digite o número."); return null; }
   try {
@@ -3978,7 +3982,7 @@ function retEscolhe(ks, achou, foneOk) {
 if ($("retBip")) {
   $("retBip").addEventListener("keydown", e => { if (e.key !== "Enter") return; const v = e.target.value.trim(); e.target.value = ""; if (v) retLido(v); });
   $("retCam").onclick = async () => { const lido = await lerCodigo(true); if (lido) retLido(lido); };
-  $("retQuem").onclick = () => janela(`<h2>Quem está no balcão?</h2><input id="jN" value="${esc(localStorage.getItem("ent_balcao_nome") || "")}" placeholder="ex.: Lucas"><div class="linha-bt"><button class="bt pri" id="jS">Salvar</button></div>`, c => {
+  $("retQuem").onclick = () => document.body.classList.contains("so-ret") ? retLogin(true) : janela(`<h2>Quem está no balcão?</h2><input id="jN" value="${esc(localStorage.getItem("ent_balcao_nome") || "")}" placeholder="ex.: Lucas"><div class="linha-bt"><button class="bt pri" id="jS">Salvar</button></div>`, c => {
     const i = c.querySelector("#jN"); setTimeout(() => i.focus(), 50);
     c.querySelector("#jS").onclick = () => { localStorage.setItem("ent_balcao_nome", i.value.trim()); fechaJanela(); desenhaRetiradas(); };
   });
@@ -4040,10 +4044,59 @@ function retRecarrega() { if (document.body.classList.contains("so-ret")) carreg
 let retTimer = null;
 function abreRetiradas() {
   document.body.classList.add("so-ret");
+  // iPhone: "Adicionar à Tela de Início" fica com o nome e o ícone certos
+  document.title = "Mix Retiradas";
+  const meta = (n, v) => { let m = document.querySelector(`meta[name="${n}"]`); if (!m) { m = document.createElement("meta"); m.name = n; document.head.appendChild(m); } m.content = v; };
+  meta("apple-mobile-web-app-title", "Mix Retiradas"); meta("apple-mobile-web-app-capable", "yes"); meta("mobile-web-app-capable", "yes");
+  if (!document.querySelector('link[rel="apple-touch-icon"]')) { const l = document.createElement("link"); l.rel = "apple-touch-icon"; l.href = "mix-logo-3d.png"; document.head.appendChild(l); }
   mostra("telaLoja");
   const eu = document.querySelector("#telaLoja .eu"); if (eu) eu.textContent = "🏬 Retiradas · Expedição";
   abaLoja("ret");
   $("lojaAtual").textContent = "carregando…";
+  if (!localStorage.getItem("ent_balcao_ok")) retLogin();
   const vai = async () => { await carregaRetiradas(); $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s"; };
   vai(); clearInterval(retTimer); retTimer = setInterval(vai, 15000);
+}
+
+// Leitor pela câmera no navegador (Safari do iPhone, Chrome). A biblioteca só é baixada na 1ª vez que alguém toca em "Bipar com a câmera".
+function carregaScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[data-src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.dataset.src = src; s.onload = res; s.onerror = () => rej(new Error("não carregou " + src)); document.head.appendChild(s); }); }
+async function leitorWeb() {
+  await carregaScript("lib/html5-qrcode.min.js");
+  return new Promise((res, rej) => {
+    const ui = document.createElement("div"); ui.id = "leitorWeb";
+    ui.innerHTML = `<div class="lw-caixa"><div id="lwCam"></div><p>Aponte para o código do pedido</p><button class="bt sec" id="lwSair">Cancelar</button></div>`;
+    document.body.appendChild(ui);
+    const F = window.Html5QrcodeSupportedFormats || {};
+    const formatos = ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"].map(f => F[f]).filter(f => f != null);
+    const leitor = new Html5Qrcode("lwCam", { formatsToSupport: formatos, verbose: false });
+    let fim = false;
+    const sair = async v => { if (fim) return; fim = true; try { await leitor.stop(); } catch (e) {} ui.remove(); res(v); };
+    ui.querySelector("#lwSair").onclick = () => sair(null);
+    leitor.start({ facingMode: "environment" }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(Math.min(w, h) * 0.8), height: Math.floor(Math.min(w, h) * 0.55) }) },
+      txt => { if (navigator.vibrate) navigator.vibrate(80); sair(txt); }, () => {})
+      .catch(e => { fim = true; ui.remove(); rej(e); });
+  });
+}
+
+// Expedição: cada um entra com o seu PIN (tabela entregas.balcao), para o histórico mostrar quem guardou e quem entregou
+async function retLogin(trocar) {
+  let nomes = [];
+  try { nomes = (await sql("select nome from entregas.balcao where ativo order by nome")).map(r => r.nome); } catch (e) { return toast("Erro: " + e.message); }
+  janela(`<h2>🏬 Mix Retiradas</h2><p>Quem está usando?</p>
+    <div class="opcoes" style="grid-template-columns:1fr 1fr">${nomes.map(n => `<button class="bt sec" data-bn="${esc(n)}">${esc(n.charAt(0) + n.slice(1).toLowerCase())}</button>`).join("")}</div>
+    <label>PIN</label><input id="jPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+    <div class="linha-bt">${trocar ? `<button class="bt sec" id="jNao">Cancelar</button>` : ""}<button class="bt pri" id="jSim">Entrar</button></div>`, c => {
+    let nome = "";
+    c.querySelectorAll("[data-bn]").forEach(b => b.onclick = () => { nome = b.dataset.bn; c.querySelectorAll("[data-bn]").forEach(x => x.classList.toggle("pri", x === b)); c.querySelector("#jPin").focus(); });
+    if (trocar) c.querySelector("#jNao").onclick = fechaJanela;
+    const entra = async () => {
+      const pin = c.querySelector("#jPin").value.trim();
+      if (!nome) return toast("Toque no seu nome");
+      const ok = await sql("select nome from entregas.balcao where nome = $1 and pin = $2 and ativo", [nome, pin]).catch(() => []);
+      if (!ok.length) return toast("PIN errado");
+      localStorage.setItem("ent_balcao_nome", nome.charAt(0) + nome.slice(1).toLowerCase()); localStorage.setItem("ent_balcao_ok", "1");
+      aoFecharJanela = null; fechaJanela(); desenhaRetiradas(); toast("Olá, " + localStorage.getItem("ent_balcao_nome") + "!");
+    };
+    c.querySelector("#jSim").onclick = entra; c.querySelector("#jPin").onkeydown = e => { if (e.key === "Enter") entra(); };
+  }, trocar ? null : () => setTimeout(() => { if (!localStorage.getItem("ent_balcao_ok")) retLogin(); }, 300));
 }

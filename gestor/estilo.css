@@ -281,3 +281,9 @@ body.so-ret #mapaLoja, body.so-ret #lojaTopo, body.so-ret #whatsAlerta, body.so-
 body.so-ret #painelDia, body.so-ret #lojaDia, body.so-ret #lojaSair, body.so-ret .aba-loja:not([data-aba-loja="ret"]) { display:none !important; }
 body.so-ret .loja { display:block; }
 body.so-ret .painel { max-width:760px; margin:0 auto; width:100%; }
+
+/* leitor pela câmera no navegador */
+#leitorWeb { position:fixed; inset:0; background:#000c; z-index:9999; display:flex; align-items:center; justify-content:center; }
+#leitorWeb .lw-caixa { background:#fff; border-radius:14px; padding:10px; width:min(94vw,480px); text-align:center; }
+#leitorWeb #lwCam { width:100%; min-height:260px; border-radius:10px; overflow:hidden; }
+#leitorWeb p { margin:8px 0; font-weight:600; }
