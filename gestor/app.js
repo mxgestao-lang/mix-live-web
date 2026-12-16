@@ -74,6 +74,30 @@ function fechaJanela() {
   if (aoFecharJanela) { const f = aoFecharJanela; aoFecharJanela = null; f(); }
 }
 $("janela").addEventListener("click", e => { if (e.target.id === "janela") fechaJanela(); });
+/* visualizador de foto por cima de tudo: fecha no ✕, tocando fora ou no voltar do celular (antes abria aba nova / prendia o APK) */
+function verImagem(jpeg, titulo) {
+  fechaImagem();
+  const d = document.createElement("div"); d.id = "fotoVer"; d.className = "foto-ver";
+  d.innerHTML = `<div class="foto-topo"><span>${esc(titulo || "Foto")}</span><button class="foto-x" aria-label="Fechar">✕</button></div>
+    <div class="foto-area"><img alt="foto" src="data:image/jpeg;base64,${jpeg}"></div><div class="foto-dica">Toque na foto para ampliar · ✕ ou voltar para fechar</div>`;
+  d.querySelector(".foto-x").onclick = fechaImagem;
+  d.querySelector(".foto-area").onclick = e => { if (e.target.tagName !== "IMG") fechaImagem(); };
+  d.querySelector("img").onclick = e => { e.stopPropagation(); d.classList.toggle("zoom"); };
+  document.body.appendChild(d);
+}
+function fechaImagem() { const d = $("fotoVer"); if (d) { d.remove(); return true; } return false; }
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !fechaImagem() && !$("janela").classList.contains("oculto")) fechaJanela(); });
+(() => { const A = plugin("App"); if (A) A.addListener("backButton", ev => {
+  if (fechaImagem()) return;
+  if (!$("janela").classList.contains("oculto")) return fechaJanela();
+  if (ev && ev.canGoBack) history.back(); else A.exitApp();
+}); })();
+async function fotoDe(tabela, id, titulo) {
+  try {
+    const r = await sql(`select jpeg from entregas.${tabela} where id = $1`, [Number(id)]);
+    if (r[0] && r[0].jpeg) verImagem(r[0].jpeg, titulo); else toast("Foto não encontrada");
+  } catch (e) { toast("Erro: " + e.message); }
+}
 function pergunta(titulo, texto, sim = "Sim", nao = "Cancelar") {
   return new Promise(res => janela(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="linha-bt"><button class="bt sec" id="jNao">${esc(nao)}</button><button class="bt pri" id="jSim">${esc(sim)}</button></div>`, c => {
     c.querySelector("#jNao").onclick = () => { fechaJanela(); res(false); };
@@ -181,8 +205,9 @@ async function atualizaMinhas() {
     const rows = await sql(`select e.pedido, e.status, e.ordem, e.forma_pag, e.valor_recebido, e.troco, e.motivo, e.obs as obs_entrega,
         e.bipado_em, e.finalizado_em, e.pag_previsto, e.valor_pedido, e.lat as e_lat, e.lng as e_lng, e.troco_levado, e.acerto_em, e.acerto_valor, e.endereco_entrega, e.bairro_entrega, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = e.pedido order by ev.em desc limit 1) as prio, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra,
         (select ev.dados->>'para' from entregas.evento ev where ev.tipo = 'transf_oferta' and ev.pedido = e.pedido and ev.motoboy = e.motoboy and ev.em > now() - interval '3 hours' order by ev.em desc limit 1) as oferta_para,
-        p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
-      from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+        p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume,
+        (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de
+      from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
       where e.motoboy = $1 and e.status <> 'cancelada' and (e.status in ('rota','nao_entregue') and e.bipado_em > now() - interval '3 days' or e.bipado_em >= ${HOJE_SQL} or e.finalizado_em >= ${HOJE_SQL} or e.status = 'entregue' and e.acerto_em is null and coalesce(e.forma_pag, e.pag_previsto) in ('dinheiro','cartao','boleto') and e.finalizado_em > now() - interval '7 days')
       order by e.ordem nulls last, e.bipado_em`, [EU]);
     MINHAS = rows.map(montaItem);
@@ -215,6 +240,7 @@ function montaItem(r) {
   // Retirada que virou entrega: o frete informado na hora de bipar entra no valor a cobrar e a prestar
   if (it.freteExtra > 0) it.total = Math.round((Number(it.total || 0) + it.freteExtra) * 100) / 100;
   if (r.oferta_para) it.ofertaPara = r.oferta_para;
+  if (r.junto_de) it.juntoDe = Number(r.junto_de);
   return it;
 }
 function montaItem0(r) {
@@ -305,7 +331,8 @@ function agrupaRota() {
   });
 }
 const membros = i => [i].concat((i.junto || []).map(p => item(p)).filter(Boolean));
-const totalGrupo = i => Math.round(membros(i).reduce((a, x) => a + Number(x.total || 0), 0) * 100) / 100;
+const pagGrupo = i => N.aCobrar(membros(i))[0].pag;
+const totalGrupo = i => Math.round(N.aCobrar(membros(i)).reduce((a, x) => a + Number(x.total || 0), 0) * 100) / 100;
 const lider = i => i && i._membroDe ? item(i._membroDe) || i : i;
 const naRota = () => MINHAS.filter(x => x.status === "rota" && !x._membroDe);
 async function separaPedidos(i) {
@@ -395,6 +422,7 @@ function resumoFeitas(a) {
     </div>`;
 }
 function rotuloPag(i) {
+  if (i.status === "rota" && i.junto && i.junto.length) i = Object.assign({}, i, { pag: pagGrupo(i) });
   const p = i.pag || "x";
   let t = N.PAG_ROTULO[i.pag] || "Pagamento?";
   if (i.pag === "dinheiro" || i.pag === "cartao") t += " · cobrar " + N.brl(i.status === "rota" ? totalGrupo(i) : i.total);
@@ -414,11 +442,12 @@ function cardEntrega(i, n, naRota) {
       ${naRota && i.status === "rota" ? `<div class="mover"><button data-sobe="${i.pedido}">▲</button><button data-desce="${i.pedido}">▼</button></div>` : ""}</div>
     ${i.junto && i.junto.length && i.status === "rota" ? `<div class="st rota">🧾 Mesmo cliente: <b>${membros(i).length} pedidos juntos</b> (${membros(i).map(x => x.pedido + " " + N.brl(x.total)).join(" + ")}) · <b>cobrar ${N.brl(totalGrupo(i))}</b> numa passada só</div>` : ""}
     ${i.endDoPedido ? `<div class="ref">📦 Endereço do pedido ${i.endDoPedido} (mesmo cliente)</div>` : ""}
+    ${membros(i).some(x => x.juntoDe) && i.status === "rota" ? `<div class="st rota">🔗 ${membros(i).filter(x => x.juntoDe).map(x => "Pedido " + x.pedido + " (era retirada) vai JUNTO do " + x.juntoDe).join(" · ")}: leve no mesmo pacote</div>` : ""}
     ${i.prioridade && i.status === "rota" ? `<div class="st nao_entregue">⭐ PRIORIDADE: o cliente pediu urgência, entregue primeiro.</div>` : ""}
     ${i.semDados ? `<div class="ref">Dados do pedido ainda não chegaram do VR (até 10 min).</div>` : ""}
     <div class="end">${esc(i.endereco || "Endereço não informado")}${i.bairro ? " — " + esc(i.bairro) : ""}</div>
     ${i.endPeloFone ? `<div class="ref">📞 Endereço de uma entrega anterior para este telefone</div>` : ""}
-    ${i.endInformado ? `<div class="ref">✏️ Endereço informado pelo motoboy</div>` : ""}
+    ${i.endInformado && !i.juntoDe ? `<div class="ref">✏️ Endereço informado pelo motoboy</div>` : ""}
     ${i.freteExtra > 0 ? `<div class="ref">🛵 Frete combinado: ${N.brl(i.freteExtra)} (já somado no valor a cobrar)</div>` : ""}
     ${i.referencia ? `<div class="ref">${esc(i.referencia)}</div>` : ""}
     <div class="ref">${local}${POS && i.lat != null && i.status === "rota" ? " · a " + (N.distM(POS, i) / 1000).toFixed(1).replace(".", ",") + " km" : ""}${fone ? " · ☎ " + esc(fone.ddd + " " + fone.numero) : ""}</div>
@@ -458,7 +487,7 @@ function ligaBotoesCards() {
   on("passa", i => oferecerTransferencia(i));
   on("separa", i => separaPedidos(i));
   on("aqui", i => clienteAqui(i));
-  on("end", i => pedirEndereco(i, "", !(Number(i.frete) > 0) && !i.freteExtra && (i.retirada || i.endInformado)));
+  on("end", i => pedirEndereco(i, "", !(Number(i.frete) > 0) && !i.freteExtra && !i.juntoDe && (i.retirada || i.endInformado)));
   on("ajusta", i => ajustaNoMapa(i));
   on("sobe", i => mover(i, -1));
   on("desce", i => mover(i, +1));
@@ -672,7 +701,11 @@ async function atribui(numero, ped) {
   }
   const novo = d ? Object.assign(d, { status: "rota" }) : Object.assign(N.lerPedido({ pedido: numero }), { status: "rota", semDados: true, nome: "Pedido " + numero });
   // Retirada que virou entrega, ou sem endereço: o motoboy confirma o endereço certo (vem preenchido com o do cadastro)
-  if (d && (d.retirada || !d.endereco || ped.foraDaLista)) await pedirEndereco(novo, ped.foraDaLista ? "Esse pedido foi feito sem entrega (retirada/sem frete)." : d.retirada ? "A observação fala em RETIRADA." : "O pedido veio sem endereço.", !!(ped.foraDaLista || d.retirada));
+  // Retirada do mesmo cliente de outro pedido com endereço (Wellington 15/12): vai junto, sem pedir endereço nem frete
+  if (d && (d.retirada || !d.endereco || ped.foraDaLista)) {
+    const motivo = ped.foraDaLista ? "Esse pedido foi feito sem entrega (retirada/sem frete)." : d.retirada ? "A observação fala em RETIRADA." : "O pedido veio sem endereço.";
+    if (!await vaiJunto(novo, ped)) await pedirEndereco(novo, motivo, !!(ped.foraDaLista || d.retirada));
+  }
   MINHAS = MINHAS.filter(i => i.pedido !== numero); MINHAS.unshift(novo);
   posicionaItem(novo);
   desenhaMotoboy();
@@ -697,6 +730,56 @@ async function mesmoClienteEsperando(numero, ped) {
         await atribui(Number(r.pedido), Object.assign(r, { semJunto: true }));
     }
   } catch (e) { log("mesmo cliente", e.message); }
+}
+
+// Pedido de RETIRADA que vai junto de outro pedido do mesmo cliente (15/12): procura o parceiro na rota do motoboy;
+// se o parceiro ainda está na loja sem bipe, registra os dois. Cliente 1/300/800 só pelo mesmo celular.
+async function vaiJunto(i, ped) {
+  const naMinha = N.parceiroJunto(i, MINHAS.filter(x => x.status === "rota" && x.pedido !== i.pedido));
+  if (naMinha) {
+    if (!await pergunta("🔗 Vai junto do pedido " + naMinha.pedido,
+      `O pedido ${i.pedido} é do mesmo cliente do pedido ${naMinha.pedido} (${naMinha.nome} · ${naMinha.endereco}${naMinha.bairro ? " - " + naMinha.bairro : ""}). Não precisa de endereço nem de frete: LEVE JUNTO no mesmo pacote e entregue os dois de uma vez.`,
+      "OK, vai junto", "Não, é outra entrega")) return false;
+    await ligaJunto(i, naMinha, false); return true;
+  }
+  let esperando = [];
+  try {
+    const rows = await sql(`select p.* from entregas.v_pedidos p where p.situacao = 'FINALIZADO' and p.emissao >= current_date - 2 and p.pedido <> $1
+      and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
+      and ((p.id_cliente = $2 and p.id_cliente not in (1, 300, 800))
+        or (entregas.fone_whats($3, $4) is not null and entregas.fone_whats(p.observacao, p.telefone) = entregas.fone_whats($3, $4)))
+      order by p.pedido limit 3`, [i.pedido, Number(ped.id_cliente) || 0, ped.observacao || "", ped.telefone || ""]);
+    esperando = rows.map(r => Object.assign(N.lerPedido(r), { _row: r }));
+  } catch (e) { log("vai junto", e.message); }
+  const p = N.parceiroJunto(i, esperando);
+  if (p) {
+    if (!await pergunta("🔗 Vai junto do pedido " + p.pedido,
+      `O pedido ${i.pedido} é do mesmo cliente do pedido ${p.pedido} (${p.nome} · ${p.endereco}${p.bairro ? " - " + p.bairro : ""}), que ainda está na loja. Os dois vão juntos: registre o ${p.pedido} também.`,
+      "Registrar " + p.pedido + " e levar junto", "Não, é outra entrega")) return false;
+    await atribui(Number(p.pedido), Object.assign(p._row, { semJunto: true }));
+    const parceiro = item(Number(p.pedido)) || p;
+    await ligaJunto(i, parceiro, false); return true;
+  }
+  // Não achou sozinho (ex.: consumidor final sem celular): o motoboy pode escolher de qual pedido da rota ele vai junto
+  const outros = MINHAS.filter(x => x.status === "rota" && x.pedido !== i.pedido && x.endereco && !x.juntoDe);
+  if (!outros.length || !(ped.foraDaLista || i.retirada)) return false;
+  return await new Promise(res => janela(`<h2>📦 Pedido ${i.pedido} é de retirada</h2><div class="mini">${esc(i.nome)}${i.total ? " · " + N.brl(i.total) : ""}</div>
+    ${N.vaiJuntoNaObs(i.obs) ? `<p class="aviso" style="text-align:left">A observação diz que vai <b>JUNTO</b> com outro pedido.</p>` : ""}
+    <p>Ele vai junto de algum pedido da sua rota? Escolha qual, ou toque em "Outro endereço".</p>
+    <div class="opcoes">${outros.map(x => `<button class="bt sec" data-jt="${x.pedido}" style="text-align:left">🔗 ${x.pedido} · ${esc(x.nome)}<br><span class="mini">${esc(x.endereco)}</span></button>`).join("")}</div>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Outro endereço</button></div>`, c => {
+    c.querySelector("#jNao").onclick = () => { aoFecharJanela = null; fechaJanela(); res(false); };
+    c.querySelectorAll("[data-jt]").forEach(b => b.onclick = async () => { aoFecharJanela = null; fechaJanela(); await ligaJunto(i, item(Number(b.dataset.jt)), false); res(true); });
+  }, () => res(false)));
+}
+async function ligaJunto(i, p, quieto) {
+  if (!p) return;
+  // o evento vem antes do endereço: o banco só manda o aviso "saiu" de uma retirada quando ela ganha endereço e NÃO vai junto (1 aviso só)
+  await grava("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1,'vai_junto',$2,$3::jsonb)", [EU, i.pedido, JSON.stringify({ com: Number(p.pedido) })]);
+  await grava("update entregas.entrega set endereco_entrega = $2, bairro_entrega = $3, atualizado_em = now() where pedido = $1 and status <> 'cancelada'", [i.pedido, p.endereco, p.bairro || null]);
+  Object.assign(i, { endereco: p.endereco, bairro: p.bairro || "", retirada: false, endInformado: true, juntoDe: Number(p.pedido), lat: p.lat != null ? p.lat : null, lng: p.lng != null ? p.lng : null, fonteLocal: p.fonteLocal });
+  SEPARADOS.delete(Number(i.pedido)); SEPARADOS.delete(Number(p.pedido)); localStorage.setItem("ent_separados", JSON.stringify([...SEPARADOS].slice(-200)));
+  if (!quieto) toast("🔗 Pedido " + i.pedido + " vai junto do " + p.pedido, 3500);
 }
 
 function pedirEndereco(i, motivo, comFrete) {
@@ -732,15 +815,23 @@ function pedirEndereco(i, motivo, comFrete) {
 /* ----- entregue / problema ----- */
 function dialogEntregue(i0) {
   // Vários pedidos do mesmo cliente: a tela mostra o total somado e o troco somado; finalizaGrupo divide por pedido
-  const ms = membros(i0), i = Object.assign({}, i0, ms.length > 1 ? { total: totalGrupo(i0), pedido: ms.map(x => x.pedido).join(" + "),
+  const ms = membros(i0), cob0 = N.aCobrar(ms), pagos = ms.filter(x => !cob0.includes(x));
+  const i = Object.assign({}, i0, ms.length > 1 ? { total: totalGrupo(i0), pag: pagGrupo(i0), pedido: ms.map(x => x.pedido).join(" + "),
     troco_levado: ms.reduce((a, x) => a + Number(x.troco_levado || 0), 0) || i0.troco_levado } : {});
   let forma = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag] || "";
   // Baixa longe do cliente (análise 12/12: 13 entregas finalizadas a mais de 1 km do pino): o motoboy diz o porquê
   const pAqui = POS && POS.precisao <= 150 ? POS : null;
-  const dl = pAqui && i0.lat != null && i0.fonteLocal !== "entrega" ? Math.round(N.distM(i0, pAqui)) : null;
-  const longe = N.baixaLonge(dl) ? dl : 0;
+  // Só pergunta quando o local era confirmado: com pino aproximado (bairro/rua/geocode) a distância é erro do mapa, não do motoboy
+  // (análise 16/12: 8 baixas do Arleudo em 2 dias, todas "o mapa estava errado", com pino aproximado)
+  // Na loja (baixa atrasada) continua perguntando, para o mapa não aprender o ponto da loja.
+  const dl0 = pAqui && i0.lat != null && i0.fonteLocal !== "entrega" ? Math.round(N.distM(i0, pAqui)) : null;
+  const naLoja = pAqui && N.distM(pAqui, N.LOJA) < 300;
+  const longe = N.baixaLonge(dl0) && (N.localConfirmado(i0.fonteLocal) || naLoja) ? dl0 : 0;
+  const longeAprox = N.baixaLonge(dl0) && !longe ? "aprox" : undefined;
   janela(`<h2>Entrega finalizada — ${esc(i.nome)}</h2>
-    <div class="mini">Pedido${ms.length > 1 ? "s" : ""} ${i.pedido} · total ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
+    <div class="mini">Pedido${ms.length > 1 ? "s" : ""} ${i.pedido} · ${pagos.length ? "a cobrar" : "total"} ${N.brl(i.total)} · combinado: <b>${esc(N.PAG_ROTULO[i.pag] || "não informado")}</b></div>
+    ${pagos.filter(N.jaPago).length ? `<div class="mini">✅ Já pago: ${pagos.filter(N.jaPago).map(x => x.pedido + " (" + N.brl(x.total) + ")").join(", ")}: não cobrar.</div>` : ""}
+    ${pagos.filter(x => x.pag === "boleto").length ? `<div class="mini">🧾 Boleto à parte: entregar o boleto do ${pagos.filter(x => x.pag === "boleto").map(x => x.pedido + " (" + N.brl(x.total) + ")").join(", ")}.</div>` : ""}
     <label>Como o cliente pagou?</label>
     <div class="opcoes">${["dinheiro", "cartao", "pix", "boleto", "pago", "outro"].map(f => `<button class="bt sec ${f === forma ? "marcado" : ""}" data-f="${f}">${esc({ dinheiro: "💵 Dinheiro", cartao: "💳 Cartão", pix: "PIX", boleto: "🧾 Boleto entregue", pago: "Já estava pago", outro: "Outro / não pagou" }[f])}</button>`).join("")}</div>
     <div id="jValores"></div>
@@ -774,7 +865,7 @@ function dialogEntregue(i0) {
       const valor = rec ? Number(rec.value || 0) : null, troco = tr ? Number(tr.value || 0) : null;
       const obs = c.querySelector("#jObs").value.trim();
       fechaJanela();
-      await finalizaGrupo(i0, "entregue", { forma, valor, troco, obs, longe: motivoLonge || undefined });
+      await finalizaGrupo(i0, "entregue", { forma, valor, troco, obs, longe: motivoLonge || longeAprox });
     };
   });
 }
@@ -794,9 +885,12 @@ async function finalizaGrupo(i, status, o) {
   }
   if (ms.length < 2) await finaliza(i, status, o);
   else {
-    const partes = status === "entregue" ? N.dividirPagamento(ms, o.valor, o.troco) : ms.map(() => ({ valor: o.valor, troco: o.troco }));
+    // O que já estava pago no PIX (ou é boleto à parte) fica com a própria forma e o próprio valor; o pagamento recebido se divide entre os outros
+    const cob = status === "entregue" ? N.aCobrar(ms) : ms, pagos = ms.filter(x => !cob.includes(x));
+    const partes = status === "entregue" ? N.dividirPagamento(cob, o.valor, o.troco) : ms.map(() => ({ valor: o.valor, troco: o.troco }));
     const junto = ms.map(x => x.pedido);
-    for (let k = 0; k < ms.length; k++) await finaliza(ms[k], status, Object.assign({}, o, partes[k], { junto }));
+    for (let k = 0; k < cob.length; k++) await finaliza(cob[k], status, Object.assign({}, o, partes[k], { junto }));
+    for (const x of pagos) await finaliza(x, status, Object.assign({}, o, { forma: x.pag, valor: x.total, troco: 0, junto }));
   }
   if (status !== "nao_entregue" || o.motivo !== "Voltar depois") ofereceProxima();
 }
@@ -1037,9 +1131,9 @@ async function mostraBolha(i) {
   const B = plugin("Bolha"); if (!B || !i) return null;
   let pode = false; try { pode = (await B.pode()).ok; } catch (e) { return null; }
   const resto = naRota().length;
-  const pag = N.PAG_ROTULO[i.pag] || "Pagamento?";
+  const pg = pagGrupo(i), pag = N.PAG_ROTULO[pg] || "Pagamento?";
   const titulo = (i.nome || "Pedido " + i.pedido) + (i.junto && i.junto.length ? " (" + (i.junto.length + 1) + " pedidos)" : "");
-  const texto = `Pedido ${[i.pedido].concat(i.junto || []).join(" + ")} · ${pag}${i.pag === "dinheiro" || i.pag === "cartao" ? " · cobrar " + N.brl(totalGrupo(i)) : ""}${i.troco ? " · " + i.troco : ""}\n${resto} entrega${resto === 1 ? "" : "s"} na rota`;
+  const texto = `Pedido ${[i.pedido].concat(i.junto || []).join(" + ")} · ${pag}${pg === "dinheiro" || pg === "cartao" ? " · cobrar " + N.brl(totalGrupo(i)) : ""}${i.troco ? " · " + i.troco : ""}\n${resto} entrega${resto === 1 ? "" : "s"} na rota`;
   if (!pode) {
     // 1.0.73: em muitos celulares o Android bloqueia "sobrepor a outros apps" para app instalado fora da Play Store
     // ("Acesso negado ao app / permissão restrita"). Sem a permissão, o mesmo botão vai numa notificação fixa:
@@ -1081,7 +1175,7 @@ function atualizaBolha() {
 }
 // Entrega com um toque: usa a forma combinada no pedido. Sem forma no pedido, abre a tela normal para escolher.
 async function entregaRapida(i) {
-  const f = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[i.pag];
+  const f = { pix: "pix", cartao: "cartao", boleto: "boleto", dinheiro: "dinheiro", pago: "pago" }[pagGrupo(i)];
   if (!f) { toast("Escolha como o cliente pagou", 4000); dialogEntregue(i); return false; }
   let valor = null, troco = null;
   const T = totalGrupo(i), TL = membros(i).reduce((a, x) => a + Number(x.troco_levado || 0), 0);
@@ -1511,13 +1605,14 @@ function historicoManut(f, ctx) {
 }
 
 /* =============== LOJA =============== */
+let FOCO_MIN = localStorage.getItem("ent_focoMin") === "1", TV = false, tvCtl = null, TOQUE_MAPA = 0;
 let VER_ROTA = null, COMPARA = null, compCtl = null, FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
 function abreLoja() {
   mostra("telaLoja");
   if (!$("lojaDia").value) $("lojaDia").value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja", true); camLoja = L.layerGroup().addTo(mapaLoja); criaFocoMapa(); ligaBotoesPino(mapaLoja); }
+  if (!mapaLoja) { mapaLoja = novoMapa("mapaLoja", true); camLoja = L.layerGroup().addTo(mapaLoja); criaFocoMapa(); criaTelaCheia(); ligaBotoesPino(mapaLoja); }
   setTimeout(() => mapaLoja.invalidateSize(), 100);
   atualizaLoja();
   clearInterval(lojaTimer); lojaTimer = setInterval(atualizaLoja, 15000);
@@ -1529,9 +1624,9 @@ async function atualizaLoja() {
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
       sql("select nome, cor, teste, placa, veiculo, telefone, versao_app from entregas.motoboy where ativo order by teste, nome"),
-      sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+      sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
-        from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+        from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
         where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
           or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
         order by e.bipado_em`, [dia]),
@@ -1592,6 +1687,7 @@ async function atualizaLoja() {
     await carregaLocais(LOJA.ents.concat(LOJA.pendTodos));
     geocodificaFaltando(LOJA.pendTodos);
     $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s";
+    if (TV && Date.now() - TOQUE_MAPA > 90000) primeiraVista = true; // na TV o mapa se ajusta sozinho aos motoboys (se ninguém mexeu há 1,5 min)
     desenhaLoja();
     if (dia === hojeLocal()) rotasAutomaticas();
   } catch (e) { $("lojaAtual").textContent = "⚠️ " + e.message; log("loja", e.message); }
@@ -1627,9 +1723,10 @@ async function verFoto(id) {
     if (!r.length) return toast("Foto não encontrada");
     const f = r[0];
     janela(`<h2>📷 ${esc((OCORRENCIAS[f.tipo] || {}).rotulo || f.tipo)}</h2><div class="mini">Pedido ${f.pedido} · ${esc(f.motoboy)} · ${hora(f.em)}</div>
-      <img src="data:image/jpeg;base64,${f.jpeg}" style="width:100%;border-radius:10px;margin-top:8px">
+      <img src="data:image/jpeg;base64,${f.jpeg}" id="jFoto" style="width:100%;border-radius:10px;margin-top:8px;cursor:zoom-in">
       <div class="linha-bt">${f.lat ? `<button class="bt sec" id="jMapa">Ver no mapa</button>` : "<span></span>"}<button class="bt pri" id="jNao">Fechar</button></div>`, c => {
       c.querySelector("#jNao").onclick = fechaJanela;
+      c.querySelector("#jFoto").onclick = () => verImagem(f.jpeg, "Pedido " + f.pedido);
       const m = c.querySelector("#jMapa"); if (m) m.onclick = () => { fechaJanela(); mapaLoja.setView([Number(f.lat), Number(f.lng)], 17); };
     });
   } catch (e) { toast("Erro: " + e.message); }
@@ -1668,9 +1765,9 @@ async function prestarLido(lido) {
   for (const c of cands) { e = LOJA.ents.find(x => x.pedido === c); if (e) break; }
   if (!e) {
     try {
-      const rows = await sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+      const rows = await sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
-        from entregas.entrega e left join entregas.v_pedidos p on p.pedido = e.pedido
+        from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
         where e.status <> 'cancelada' and e.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(cands)]);
       for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { e = Object.assign(montaItem(r), { motoboy: r.motoboy }); break; } }
     } catch (err) { return toast("Erro: " + err.message); }
@@ -1775,6 +1872,8 @@ function pendentesPrestar(mb) {
 const corMb = n => (MOTOBOYS.find(m => m.nome === n) || {}).cor || "#555";
 function desenhaLoja() {
   const { ents, pend, pos, trilha } = LOJA;
+  try { desenhaLegendaTv(); } catch (e) {}
+  try { desenhaTopoLoja(); } catch (e) { log("topo", e.message); }
   // cartões por motoboy
   $("lojaMotoboys").innerHTML = MOTOBOYS.map(m => {
     const minhas = ents.filter(e => e.motoboy === m.nome), a = N.acerto(minhas), p = pos.find(x => x.motoboy === m.nome);
@@ -1802,7 +1901,7 @@ function desenhaLoja() {
   const tabEnts = (lista, vazio) => lista.length ? `<table class="tab"><tr><th>Hora</th><th>Motoboy</th><th>Cliente</th><th>Pagamento</th><th>Status</th><th></th></tr>${lista.slice().reverse().map(e => `<tr>
     <td>${hora(e.bipado_em)}${e.finalizado_em ? "<div class=mini>→ " + hora(e.finalizado_em) + "</div>" : ""}</td>
     <td><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span>${esc(e.motoboy)}</td>
-    <td><b>${esc(e.nome)}</b><div class="mini">Ped. ${e.pedido} · ${esc(e.endereco || e.referencia || "")}</div></td>
+    <td><b>${esc(e.nome)}</b><div class="mini">Ped. ${e.pedido} · ${esc(e.endereco || e.referencia || "")}</div>${e.juntoDe ? `<div class="mini" style="color:#305186">🔗 era retirada, foi junto do ${e.juntoDe}</div>` : ""}</td>
     <td>${esc(N.PAG_ROTULO[e.forma_pag] || N.PAG_ROTULO[e.pag] || "")}<div class="mini">${e.valor_recebido ? N.brl(e.valor_recebido) : (e.total ? N.brl(e.total) : "")}${Number(e.troco) ? " · troco " + N.brl(e.troco) : ""}</div></td>
     <td class="st ${esc(e.status)}">${esc({ rota: "Na rota", entregue: "Entregue", nao_entregue: "Não entregue" }[e.status] || e.status)}${e.motivo ? "<div class=mini>" + esc(e.motivo) + "</div>" : ""}
       ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
@@ -1886,6 +1985,46 @@ function popMb(nome, p) { const v = velMb(p);
   return `<b>${esc(nome)}</b><br>${haQuanto(p.em)} (${hora(p.em)})${v ? "<br>" + seloVel(p) : ""}`; }
 // Online = o celular mandou GPS nos últimos 5 minutos (o app manda pelo menos 1 vez por minuto enquanto está aberto ou em segundo plano).
 function online(p) { return !!p && Date.now() - new Date(p.em).getTime() < 5 * 60000; }
+// Quadro do motoboy no mapa pode ser diminuído (Wellington 16/12: atrapalhava a visão); abre de novo tocando no nome.
+function mudaFocoMin(min, semDesenhar) {
+  FOCO_MIN = min; localStorage.setItem("ent_focoMin", min ? "1" : "0");
+  if (!semDesenhar) desenhaLoja();
+}
+// Tela cheia só com o mapa e os motoboys em tempo real (TV da loja / apresentação).
+function criaTelaCheia() {
+  const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "tv-ctl"); L.DomEvent.disableClickPropagation(d);
+    d.innerHTML = `<button class="tv-bt" title="Mostrar só o mapa, em tela cheia">⛶ Tela cheia</button>`; d.querySelector("button").onclick = () => telaCheia(!TV); return d; } });
+  tvCtl = new C({ position: "topright" }).addTo(mapaLoja);
+  const L2 = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "tv-legenda oculto"); L.DomEvent.disableClickPropagation(d); return d; } });
+  tvCtl.legenda = new L2({ position: "bottomright" }).addTo(mapaLoja);
+  const toque = () => { TOQUE_MAPA = Date.now(); };
+  mapaLoja.on("dragstart", toque); mapaLoja.getContainer().addEventListener("wheel", toque, { passive: true }); mapaLoja.getContainer().addEventListener("touchstart", toque, { passive: true });
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && TV) telaCheia(false, true); });
+}
+function telaCheia(on, jaSaiu) {
+  TV = on; $("telaLoja").classList.toggle("tv", on);
+  if (on) { FOCO_MB = null; VER_ROTA = null; COMPARA = null; } // tela cheia começa com todos os motoboys
+  tvCtl.getContainer().querySelector("button").textContent = on ? "✕ Sair da tela cheia" : "⛶ Tela cheia";
+  try {
+    if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    if (!on && !jaSaiu && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  } catch (e) {}
+  TOQUE_MAPA = 0; primeiraVista = true;
+  setTimeout(() => { mapaLoja.invalidateSize(); desenhaLoja(); }, 150);
+}
+// Legenda da tela cheia: um botão por motoboy (cor, entregues, na rota, online); tocar mostra só ele.
+function desenhaLegendaTv() {
+  if (!tvCtl) return;
+  const d = tvCtl.legenda.getContainer(); d.classList.toggle("oculto", !TV);
+  if (!TV) return;
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m) && (LOJA.ents.some(e => e.motoboy === m.nome) || LOJA.pos.some(p => p.motoboy === m.nome)));
+  const tot = LOJA.ents.filter(e => e.status === "entregue").length, rua = LOJA.ents.filter(e => e.status === "rota").length;
+  d.innerHTML = `<div class="tv-tot"><b>${tot}</b> entregues hoje · <b>${rua}</b> na rua · <b>${LOJA.pend.length}</b> aguardando · ${hora(new Date())}</div>`
+    + mbs.map(m => { const p = LOJA.pos.find(x => x.motoboy === m.nome), minhas = LOJA.ents.filter(e => e.motoboy === m.nome);
+      return `<button class="tv-mb${FOCO_MB === m.nome ? " ativo" : ""}" data-tvmb="${esc(m.nome)}"><span class="bolinha" style="background:${esc(m.cor)}"></span><b>${esc(m.nome)}</b>
+        <span>${minhas.filter(e => e.status === "entregue").length} ✓ · ${minhas.filter(e => e.status === "rota").length} na rua</span>${online(p) ? '<span class="online">●</span>' : '<span class="offline">○</span>'}</button>`; }).join("");
+  d.querySelectorAll("[data-tvmb]").forEach(b => b.onclick = () => focaMotoboy(b.dataset.tvmb));
+}
 function criaFocoMapa() {
   const C = L.Control.extend({ onAdd() { const d = L.DomUtil.create("div", "foco-mapa oculto"); L.DomEvent.disableClickPropagation(d); return d; } });
   focoCtl = new C({ position: "topleft" }).addTo(mapaLoja);
@@ -1909,6 +2048,7 @@ function mudaModoMapa(dia) { MAPA_DIA = dia; primeiraVista = true; desenhaLoja()
 function focaMotoboy(nome) {
   VER_ROTA = null; COMPARA = null;
   FOCO_MB = FOCO_MB === nome ? null : nome;
+  if (FOCO_MB) mudaFocoMin(false, true);
   primeiraVista = true; desenhaLoja();
 }
 // Mapa só de um motoboy: entregas feitas (verde), problema (vermelho), rota que falta na ordem (laranja numerada), caminho do dia e onde ele está.
@@ -1931,8 +2071,12 @@ function desenhaFoco() {
   if (p) { const ll = [Number(p.lat), Number(p.lng)]; pts.push(ll);
     L.marker(ll, { icon: iconeMotoboy(cor, "🛵", velMb(p)), zIndexOffset: 1000 }).addTo(camLoja).bindPopup(popMb(nome, p)); }
   const sem = minhas.filter(e => e.lat == null).length;
-  const d = focoCtl.getContainer(); d.classList.remove("oculto");
-  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ sem sinal</span>'}</div>
+  const d = focoCtl.getContainer(); d.classList.remove("oculto"); d.classList.toggle("min", FOCO_MIN);
+  if (FOCO_MIN) {
+    d.innerHTML = `<button class="foco-abre" title="Abrir os dados de ${esc(nome)}"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> <span class="mini">${feitas.length} ✓ · ${faltam.length} faltam</span> ▸</button>`;
+    d.querySelector(".foco-abre").onclick = () => mudaFocoMin(false);
+  } else {
+  d.innerHTML = `<div class="tit"><span class="bolinha" style="background:${esc(cor)}"></span><b>${esc(nome)}</b> ${online(p) ? '<span class="online">● online</span>' : '<span class="offline">○ sem sinal</span>'}<button class="foco-min" title="Diminuir">–</button></div>
     <div class="mini"><b>${MAPA_DIA ? "Dia todo" : ini ? "Rota atual (saiu " + hora(ini.getTime() + 2 * 60000) + ")" : "Sem rota na rua agora"}</b>${MAPA_DIA ? "" : ` · no dia: ${doDia.filter(e => e.status === "entregue").length} entregues`}</div>
     ${(() => { const vd = velDia(nome, ini); return p ? `<div class="mini">${online(p) ? "Agora: " + (seloVel(p) || "sem leitura") + " · " : ""}máx ${MAPA_DIA ? "do dia" : "da rota"}: <b>${vd.max} km/h</b>${vd.acima ? ` · <span style="color:#c62828;font-weight:700">${vd.acima}x acima de ${VEL_LIMITE}</span>` : ""}</div>` : ""; })()}
     <div class="nums"><span><b>${feitas.length}</b> entregues</span><span><b>${faltam.length}</b> faltam</span>${prob.length ? `<span style="color:#c62828"><b>${prob.length}</b> problema</span>` : ""}</div>
@@ -1941,6 +2085,8 @@ function desenhaFoco() {
     <div class="linha"><button class="bt sec" id="focoTodos">Ver todos os motoboys</button><button class="bt sec" id="focoSeguiu">🧭 Seguiu a rota?</button></div>`;
   d.querySelector("#focoTodos").onclick = () => focaMotoboy(nome);
   d.querySelector("#focoSeguiu").onclick = () => abrirSeguiu(nome);
+  d.querySelector(".foco-min").onclick = () => mudaFocoMin(true);
+  }
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [50, 50], maxZoom: 16 }); primeiraVista = false; }
 }
 // Prioridade (pedido do Alessandro, 07/12): o cliente pediu urgência. O pedido sai na próxima rota automática na hora
@@ -2156,13 +2302,14 @@ async function frotaJanela() {
   }, () => $("janelaCaixa").classList.remove("larga"));
 }
 async function verFotoManut(id) {
-  const r = await sql("select jpeg from entregas.manutencao where id = $1", [Number(id)]);
-  if (r[0] && r[0].jpeg) { const w = window.open(""); if (w) w.document.write(`<img src="data:image/jpeg;base64,${r[0].jpeg}" style="max-width:100%">`); }
+  return fotoDe("manutencao", id, "🔧 Manutenção");
 }
 $("lojaSair").onclick = () => janela(`<h2>Painel da loja</h2><div class="opcoes" style="grid-template-columns:1fr">
-  <button class="bt pri" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button><button class="bt sec" id="lManut">🔧 Manutenção e óleo das motos</button><button class="bt sec" id="lConf">📍 Conferência de endereços</button>
+  <button class="bt pri" id="lCustos">💰 Custos e despesas</button><button class="bt sec" id="lDesp">＋ Lançar despesa</button><button class="bt sec" id="lRel">📊 Relatório por motoboy (dia / período)</button><button class="bt sec" id="lAbast">⛽ Abastecimentos</button><button class="bt sec" id="lManut">🔧 Manutenção e óleo das motos</button><button class="bt sec" id="lConf">📍 Conferência de endereços</button>
   <button class="bt sec" id="lAtu">🔄 Atualizar agora</button><button class="bt sec" id="lSai">Sair do painel</button><button class="bt sec" id="lF">Fechar</button></div>`, c => {
   c.querySelector("#lAtu").onclick = () => { fechaJanela(); atualizaLoja(); };
+  c.querySelector("#lCustos").onclick = () => custosJanela();
+  c.querySelector("#lDesp").onclick = () => lancaDespesa();
   c.querySelector("#lRel").onclick = () => relatorio();
   c.querySelector("#lAbast").onclick = () => relatorio(true);
   c.querySelector("#lManut").onclick = () => frotaJanela();
@@ -2178,6 +2325,193 @@ inicio();
 const dataBR = d => d ? String(d).slice(0, 10).split("-").reverse().join("/") : "";
 const num = (v, c = 1) => v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: c, maximumFractionDigits: c });
 let REL = { de: null, ate: null };
+// ======== Custos e despesas (Wellington 16/12: "acompanhamento melhor das despesas e gastos") ========
+// Tela própria com Hoje / 7 dias / Mês: combustível, manutenção, outras despesas, R$ por entrega e por km,
+// frete cobrado x custo, gráfico por dia, alertas de despesa, óleo de cada moto e galeria das fotos dos cupons.
+let CUSTO = { de: "", ate: "", per: "mes" };
+async function custosJanela() {
+  const hoje = diaLoja();
+  const periodo = per => { const fim = new Date(hoje + "T12:00:00"), ini = new Date(fim); if (per === "mes") ini.setDate(1); else ini.setDate(ini.getDate() - Number(per)); return [ini.toISOString().slice(0, 10), hoje]; };
+  if (!CUSTO.de) [CUSTO.de, CUSTO.ate] = periodo("mes");
+  janela(`<h2>💰 Custos e despesas</h2>
+    <div class="rel-filtro"><button class="bt sec" data-cper="0">Hoje</button><button class="bt sec" data-cper="6">7 dias</button><button class="bt sec" data-cper="mes">Mês</button><button class="bt sec" data-cper="29">30 dias</button>
+      <label>De</label><input type="date" id="cDe" value="${CUSTO.de}"><label>Até</label><input type="date" id="cAte" value="${CUSTO.ate}"><button class="bt sec" id="cVer">Ver</button>
+      <button class="bt pri" id="cLanca">＋ Lançar despesa</button></div>
+    <div id="cCorpo" class="mini">carregando…</div>
+    <div class="linha-bt"><button class="bt sec" id="cRel">📊 Relatório detalhado</button><button class="bt sec" id="jNao">Fechar</button></div>`, c => {
+    $("janelaCaixa").classList.add("larga");
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#cRel").onclick = () => { REL.de = CUSTO.de; REL.ate = CUSTO.ate; relatorio(); };
+    c.querySelector("#cLanca").onclick = () => lancaDespesa({ depois: custosJanela });
+    const marca = () => c.querySelectorAll("[data-cper]").forEach(b => b.classList.toggle("pri", b.dataset.cper === CUSTO.per));
+    const ver = () => { CUSTO.de = c.querySelector("#cDe").value; CUSTO.ate = c.querySelector("#cAte").value; marca(); carregaCustos(c); };
+    c.querySelector("#cVer").onclick = () => { CUSTO.per = ""; ver(); };
+    c.querySelectorAll("[data-cper]").forEach(b => b.onclick = () => { CUSTO.per = b.dataset.cper; const [d, a] = periodo(b.dataset.cper); c.querySelector("#cDe").value = d; c.querySelector("#cAte").value = a; ver(); });
+    ver();
+  }, () => $("janelaCaixa").classList.remove("larga"));
+}
+async function carregaCustos(c) {
+  const corpo = c.querySelector("#cCorpo"); corpo.innerHTML = `<div class="mini">carregando…</div>`;
+  const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($2::date + 1)::timestamp at time zone 'America/Fortaleza')`;
+  const dia = col => `(${col} at time zone 'America/Fortaleza')::date`, P = [CUSTO.de, CUSTO.ate];
+  try {
+    const [ent, km, ab, mt, abTodos, gps, fotos] = await Promise.all([
+      // entregas e frete cobrado (itens FRETE do pedido no VR)
+      sql(`select e.motoboy, ${dia("e.finalizado_em")}::text as dia, count(*) as entregues,
+          coalesce(sum((select sum(i.valortotal) from vr.ped_atac_item i where i.id_venda = e.pedido and i.descricao ilike 'FRETE%')), 0) as frete
+        from entregas.entrega e where e.status = 'entregue' and e.motoboy <> 'BAIXA' and e.finalizado_em >= ${ini} and e.finalizado_em < ${fim} group by 1, 2`, P),
+      sql(`with p as (select motoboy, em, lat, lng, lag(lat) over w as lat0, lag(lng) over w as lng0, lag(em) over w as em0
+          from entregas.posicao where em >= ${ini} and em < ${fim} and coalesce(precisao, 0) < 100 window w as (partition by motoboy, ${dia("em")} order by em)),
+        t as (select motoboy, em, em0, 6371000 * 2 * asin(sqrt(power(sin(radians(lat - lat0) / 2), 2) + cos(radians(lat0)) * cos(radians(lat)) * power(sin(radians(lng - lng0) / 2), 2))) as m from p where lat0 is not null)
+        select motoboy, round((sum(m) / 1000)::numeric, 1) as km from t where m < 5000 and m / greatest(extract(epoch from em - em0), 1) < 35 group by 1`, P),
+      sql(`select id, motoboy, placa, em, ${dia("em")}::text as dia, km, litros, valor from entregas.abastecimento where em >= ${ini} and em < ${fim} order by em`, P),
+      sql(`select id, motoboy, placa, em, ${dia("em")}::text as dia, tipo, descricao, km, valor, oficina, por, jpeg is not null as tem_foto from entregas.manutencao
+        where tipo <> 'km' and em >= ${ini} and em < ${fim} order by em`, P),
+      // para os alertas: todos os abastecimentos dos últimos 60 dias
+      sql(`select id, motoboy, placa, em, km, litros, valor, jpeg is not null as tem_foto from entregas.abastecimento where em > now() - interval '60 days'`),
+      // km no GPS desde o último abastecimento lançado de cada motoboy (até 20 dias)
+      sql(`with u as (select m.nome as motoboy, greatest(coalesce((select max(em) from entregas.abastecimento a where a.motoboy = m.nome), now() - interval '20 days'), now() - interval '20 days') as desde
+            from entregas.motoboy m where m.ativo and not coalesce(m.teste, false)),
+          p as (select p.motoboy, p.em, p.lat, p.lng, lag(p.lat) over w as lat0, lag(p.lng) over w as lng0, lag(p.em) over w as em0
+            from entregas.posicao p join u on u.motoboy = p.motoboy and p.em >= u.desde where coalesce(p.precisao, 0) < 100 window w as (partition by p.motoboy order by p.em)),
+          t as (select motoboy, em, em0, 6371000 * 2 * asin(sqrt(power(sin(radians(lat - lat0) / 2), 2) + cos(radians(lat0)) * cos(radians(lat)) * power(sin(radians(lng - lng0) / 2), 2))) as m from p where lat0 is not null)
+        select u.motoboy, u.desde, coalesce((select round((sum(m) / 1000)::numeric, 0) from t where t.motoboy = u.motoboy and m < 5000 and m / greatest(extract(epoch from em - em0), 1) < 35), 0) as km from u`).catch(() => []),
+      // galeria: fotos dos cupons do período (as 24 mais recentes)
+      sql(`select * from (select 'abastecimento' as tab, id, motoboy, em, valor, 'Abastecimento' as rotulo, jpeg from entregas.abastecimento where jpeg is not null and em >= ${ini} and em < ${fim}
+          union all select 'manutencao', id, motoboy, em, valor, tipo, jpeg from entregas.manutencao where jpeg is not null and em >= ${ini} and em < ${fim}) x order by em desc limit 24`, P).catch(() => [])
+    ]);
+    FROTA_EM = 0; await carregaFrota();
+    const mbs = {}, dias = {};
+    const M = n => mbs[n] = mbs[n] || { nome: n, entregues: 0, frete: 0, comb: 0, litros: 0, manut: 0, desp: 0, km: 0 };
+    const D = d => dias[d] = dias[d] || { comb: 0, manut: 0, desp: 0, entregues: 0, frete: 0 };
+    ent.forEach(r => { const m = M(r.motoboy); m.entregues += Number(r.entregues); m.frete += Number(r.frete); const d = D(r.dia); d.entregues += Number(r.entregues); d.frete += Number(r.frete); });
+    km.forEach(r => { if (mbs[r.motoboy] || Number(r.km) > 1) M(r.motoboy).km += Number(r.km); });
+    ab.forEach(r => { const m = M(r.motoboy); m.comb += Number(r.valor || 0); m.litros += Number(r.litros || 0); D(r.dia).comb += Number(r.valor || 0); });
+    mt.forEach(r => { const k = N.ehDespesa(r.tipo) ? "desp" : "manut"; M(r.motoboy || "—")[k] += Number(r.valor || 0); D(r.dia)[k] += Number(r.valor || 0); });
+    const ehT = n => ehTeste(MOTOBOYS.find(m => m.nome === n));
+    // KM/L pelo painel: KM rodados entre um abastecimento e o anterior ÷ litros colocados (só os abastecimentos do período)
+    const noPer = new Set(ab.map(r => Number(r.id))), porV = {};
+    abTodos.forEach(r => (porV[N.chaveVeiculo(r.placa, r.motoboy)] = porV[N.chaveVeiculo(r.placa, r.motoboy)] || []).push(r));
+    Object.values(porV).forEach(l => { l.sort((x, y) => new Date(x.em) - new Date(y.em)); for (let i = 1; i < l.length; i++) {
+      const a0 = l[i - 1], b0 = l[i], d = Number(b0.km) - Number(a0.km);
+      if (noPer.has(Number(b0.id)) && d > 0 && d < 2000 && Number(b0.litros) > 0) { const m = M(b0.motoboy); m.kmPainel = (m.kmPainel || 0) + d; m.litrosKm = (m.litrosKm || 0) + Number(b0.litros); } } });
+    const lista = Object.values(mbs).filter(m => !ehT(m.nome) && (m.entregues || m.comb || m.manut || m.desp)).map(m => Object.assign(m, { custo: m.comb + m.manut + m.desp }))
+      .sort((a, b) => b.entregues - a.entregues);
+    const T = lista.reduce((t, m) => { ["entregues", "frete", "comb", "litros", "manut", "desp", "km", "custo"].forEach(k => t[k] += m[k]); return t; }, { entregues: 0, frete: 0, comb: 0, litros: 0, manut: 0, desp: 0, km: 0, custo: 0 });
+    const rs = (v, n) => n > 0 && v ? N.brl(v / n) : "—";
+    const kpi = (v, rot, cor, sub) => `<div class="kpi"${cor ? ` style="border-top-color:${cor}"` : ""}><b>${v}</b><span>${rot}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    const saldo = T.frete - T.custo;
+    const html = [];
+    html.push(`<div class="kpis">
+      ${kpi(N.brl(T.custo), "gasto total", "#ED2788", `${N.brl(T.comb)} combustível · ${N.brl(T.manut)} manutenção${T.desp ? " · " + N.brl(T.desp) + " outras" : ""}`)}
+      ${kpi(rs(T.custo, T.entregues), "custo por entrega", "#305186", `${T.entregues} entregas`)}
+      ${kpi(T.km ? rs(T.custo, T.km) : "—", "custo por km", "#305186", `${num(T.km, 0)} km no GPS`)}
+      ${kpi(N.brl(T.frete), "frete cobrado", "#0E7C3A", `média ${rs(T.frete, T.entregues)} por entrega`)}
+      ${kpi(N.brl(saldo), "frete − gastos", saldo >= 0 ? "#0E7C3A" : "#c62828", "sem salário dos motoboys")}
+    </div>`);
+    // por motoboy
+    html.push(`<h3>Por motoboy</h3><div class="custo-mbs">${lista.map(m => `<div class="custo-mb" style="border-left-color:${esc(corMb(m.nome))}">
+      <div class="tit"><b>${esc(m.nome)}</b><span class="mini">${m.entregues} entregas · ${num(m.km, 0)} km</span></div>
+      <div class="grade"><span>Combustível<b>${N.brl(m.comb)}</b></span><span>Manutenção<b>${N.brl(m.manut)}</b></span>${m.desp ? `<span>Outras<b>${N.brl(m.desp)}</b></span>` : ""}
+        <span>Por entrega<b>${rs(m.custo, m.entregues)}</b></span><span>Por km<b>${rs(m.custo, m.km)}</b></span><span>KM/L<b>${m.litrosKm ? num(m.kmPainel / m.litrosKm, 1) : "—"}</b></span>
+        <span>Frete cobrado<b style="color:#0E7C3A">${N.brl(m.frete)}</b></span></div>
+      ${(() => { const mx = Math.max(m.frete, m.custo, 1); return `<div class="barra2"><i style="width:${Math.round(m.custo / mx * 100)}%;background:#ED2788"></i></div><div class="barra2"><i style="width:${Math.round(m.frete / mx * 100)}%;background:#0E7C3A"></i></div><div class="mini">rosa = gastos · verde = frete cobrado</div>`; })()}
+    </div>`).join("") || `<div class="mini">Nada no período.</div>`}</div>`);
+    // gráfico por dia (barras empilhadas: combustível, manutenção, outras; número de entregas embaixo)
+    const ds = Object.keys(dias).sort();
+    if (ds.length > 1) {
+      const mx = Math.max(...ds.map(d => dias[d].comb + dias[d].manut + dias[d].desp), 1);
+      html.push(`<h3>Gastos por dia</h3><div class="grafico">${ds.map(d => { const x = dias[d], tot = x.comb + x.manut + x.desp;
+        return `<div class="gcol" title="${dataBR(d)}: ${N.brl(tot)} (combustível ${N.brl(x.comb)}, manutenção ${N.brl(x.manut)}${x.desp ? ", outras " + N.brl(x.desp) : ""}) · ${x.entregues} entregas">
+          <div class="gval">${tot ? Math.round(tot) : ""}</div><div class="gpilha" style="height:${Math.round(tot / mx * 120)}px">${x.desp ? `<i style="flex:${x.desp};background:#8e24aa"></i>` : ""}${x.manut ? `<i style="flex:${x.manut};background:#f9a825"></i>` : ""}${x.comb ? `<i style="flex:${x.comb};background:#305186"></i>` : ""}</div>
+          <div class="gdia">${d.slice(8, 10)}/${d.slice(5, 7)}</div><div class="gent">${x.entregues || ""}</div></div>`; }).join("")}</div>
+        <div class="mini"><span class="leg" style="background:#305186"></span>combustível <span class="leg" style="background:#f9a825"></span>manutenção <span class="leg" style="background:#8e24aa"></span>outras · número embaixo = entregas do dia</div>`);
+    }
+    // alertas de despesa
+    const gpsDesde = {}; gps.forEach(g => gpsDesde[g.motoboy] = { km: Number(g.km), desde: g.desde });
+    const al = N.alertasDespesa(abTodos.filter(a => !ehT(a.motoboy)), gpsDesde);
+    html.push(`<h3>⚠️ Alertas de despesa ${al.length ? `<small class="mini">(${al.length})</small>` : ""}</h3>${al.length ? al.map(a => `<div class="alerta-desp ${a.nivel}"><b>${esc(a.motoboy)}</b>: ${esc(a.texto)}${a.id ? ` <button class="bt sec" style="padding:2px 6px;font-size:12px" data-cfoto="abastecimento:${a.id}">📷</button>` : ""}</div>`).join("") : `<div class="mini">Nenhum alerta: KM, consumo e lançamentos estão coerentes.</div>`}`);
+    // óleo de cada moto
+    html.push(`<h3>🛢️ Óleo das motos</h3>${barrasOleo(true) || `<div class="mini">Nenhuma troca de óleo registrada.</div>`}`);
+    // despesas lançadas no período
+    if (mt.length) html.push(`<h3>🔧 Manutenção e outras despesas (${mt.length})</h3><table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Tipo</th><th>Valor</th><th>KM</th><th></th></tr>${mt.slice().reverse().map(r => `<tr>
+      <td>${dataBR(r.dia)}</td><td>${esc(r.motoboy || "—")}</td><td>${N.tipoManut(r.tipo).ic} ${esc(N.tipoManut(r.tipo).rotulo)}${r.descricao ? `<div class="mini">${esc(r.descricao)}</div>` : ""}</td>
+      <td>${N.brl(r.valor || 0)}</td><td>${r.km ? num(r.km, 0) : "—"}</td><td>${r.tem_foto === true || r.tem_foto === "t" || r.tem_foto === "true" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-cfoto="manutencao:${r.id}">📷</button>` : ""}</td></tr>`).join("")}</table>`);
+    // galeria dos cupons
+    html.push(`<h3>📷 Fotos dos cupons ${fotos.length ? `<small class="mini">(${fotos.length} mais recentes)</small>` : ""}</h3>${fotos.length ? `<div class="galeria">${fotos.map(f => `<button class="gfoto" data-gal="${f.tab}:${f.id}">
+      <img loading="lazy" alt="" src="data:image/jpeg;base64,${f.jpeg}"><span>${f.tab === "abastecimento" ? "⛽" : N.tipoManut(f.rotulo).ic} ${esc(f.motoboy || "")} · ${new Date(f.em).toLocaleDateString("pt-BR").slice(0, 5)}${f.valor ? " · " + N.brl(f.valor) : ""}</span></button>`).join("")}</div>` : `<div class="mini">Nenhuma foto no período.</div>`}`);
+    corpo.innerHTML = html.join("");
+    const FOT = {}; fotos.forEach(f => FOT[f.tab + ":" + f.id] = f);
+    corpo.querySelectorAll("[data-gal]").forEach(b => b.onclick = () => { const f = FOT[b.dataset.gal]; verImagem(f.jpeg, (f.tab === "abastecimento" ? "⛽ Abastecimento" : N.tipoManut(f.rotulo).ic + " " + N.tipoManut(f.rotulo).rotulo) + " · " + f.motoboy + " · " + new Date(f.em).toLocaleDateString("pt-BR")); });
+    corpo.querySelectorAll("[data-cfoto]").forEach(b => b.onclick = () => { const [t, id] = b.dataset.cfoto.split(":"); fotoDe(t, id, t === "abastecimento" ? "⛽ Abastecimento" : "🔧 Manutenção"); });
+    corpo.querySelectorAll("[data-oleomb]").forEach(b => b.onclick = () => frotaJanela());
+  } catch (e) { corpo.textContent = "Erro: " + e.message; }
+}
+// Barras do óleo de cada moto (topo do painel e tela de custos): quanto rodou desde a troca, até 1.500 (ideal) / 2.000 (máximo).
+function barrasOleo(grande) {
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m));
+  const l = mbs.map(m => ({ m, f: frotaDe(m) })).filter(x => x.f && x.f.status && x.f.status.nivel !== "sem");
+  if (!l.length) return "";
+  return `<div class="oleos${grande ? " grande" : ""}">${l.map(({ m, f }) => { const b = N.barraOleo(f.status), st = f.status;
+    const pct = Math.min(100, Math.round(b.pct / (b.maximo / b.intervalo) * 100)), ideal = Math.round(100 / (b.maximo / b.intervalo));
+    return `<button class="oleo-linha" data-oleomb="${esc(m.nome)}" title="${esc(st.texto)}"><span class="nm">${esc(m.nome)}${m.placa ? ` <small>${esc(m.placa)}</small>` : ""}</span>
+      <span class="ob"><i style="width:${pct}%;background:${st.cor}"></i><u style="left:${ideal}%"></u></span><span class="okm" style="color:${st.cor}">${Math.round(b.rodou).toLocaleString("pt-BR")} / ${b.intervalo.toLocaleString("pt-BR")} km</span></button>`; }).join("")}</div>`;
+}
+// Lançar outra despesa (só o gestor): lavagem, peça, multa, documento, ajuda de custo… (KM e foto opcionais)
+function lancaDespesa(ctx) {
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m));
+  let tipo = "", foto = null;
+  janela(`<h2>＋ Lançar despesa</h2>
+    <label>Motoboy / veículo *</label><select id="dMb"><option value="">— escolha —</option>${mbs.map(m => `<option value="${esc(m.nome)}">${esc(m.nome)}${m.placa ? " · " + esc(m.placa) : ""}</option>`).join("")}<option value="LOJA">Loja (geral)</option></select>
+    <label>Tipo *</label><div class="manut-tipos">${N.TIPOS_DESPESA.concat(N.TIPOS_MANUT.filter(t => !t.soKm && t.id !== "oleo")).map(t => `<button class="bt sec" data-dtipo="${t.id}">${t.ic} ${esc(t.rotulo)}</button>`).join("")}</div>
+    <div class="mini">Troca de óleo: use 🔧 Manutenção e óleo (ela calcula a próxima troca).</div>
+    <label>Valor (R$) *</label><input id="dValor" type="number" step="0.01" inputmode="decimal">
+    <label>Data</label><input id="dData" type="date" value="${diaLoja()}">
+    <label>Descrição</label><input id="dDesc" maxlength="200" placeholder="ex.: lavagem completa, multa de velocidade…">
+    <label>KM do painel (opcional)</label><input id="dKm" type="number" step="1" inputmode="numeric">
+    <button class="bt sec" id="dFoto" style="margin-top:8px;width:100%">📷 Foto do cupom / nota (opcional)</button>
+    <p class="aviso" id="dErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    c.querySelectorAll("[data-dtipo]").forEach(b => b.onclick = () => { tipo = b.dataset.dtipo; c.querySelectorAll("[data-dtipo]").forEach(x => x.classList.toggle("pri", x === b)); });
+    c.querySelector("#jNao").onclick = () => ctx && ctx.depois ? ctx.depois() : fechaJanela();
+    c.querySelector("#dFoto").onclick = async () => { foto = await tirarFoto(); c.querySelector("#dFoto").textContent = foto ? "✅ Foto anexada" : "📷 Foto do cupom / nota (opcional)"; };
+    c.querySelector("#jSim").onclick = async () => {
+      const v = id => c.querySelector(id).value.trim(), err = t => c.querySelector("#dErr").textContent = t;
+      const mb = v("#dMb"), valor = Number(v("#dValor").replace(",", ".")), km = Number(v("#dKm")) || null, data = v("#dData") || diaLoja();
+      if (!mb) return err("Escolha o motoboy (ou Loja).");
+      if (!tipo) return err("Escolha o tipo da despesa.");
+      if (!(valor > 0)) return err("Informe o valor.");
+      if ((tipo === "despesa" || tipo === "outro") && !v("#dDesc")) return err("Escreva o que foi.");
+      const m = MOTOBOYS.find(x => x.nome === mb) || {};
+      const em = data === hojeLocal() ? new Date().toISOString() : new Date(data + "T12:00:00-03:00").toISOString();
+      try {
+        await sql("insert into entregas.manutencao(motoboy, placa, em, tipo, descricao, km, valor, jpeg, por) values ($1,$2,$3,$4,$5,$6,$7,$8,'gestor')", [mb, m.placa || null, em, tipo, v("#dDesc") || null, km, valor, foto]);
+        toast(N.tipoManut(tipo).ic + " Despesa lançada");
+        if (ctx && ctx.depois) ctx.depois(); else fechaJanela();
+      } catch (e) { err("Erro ao salvar: " + e.message); }
+    };
+  });
+}
+// Topo do painel (Wellington 16/12): resumo do dia + a receber por forma + óleo das motos + atalho para Custos.
+function desenhaTopoLoja() {
+  const box = $("lojaTopo"); if (!box) return;
+  const { ents, pend } = LOJA, ehT = n => ehTeste(MOTOBOYS.find(m => m.nome === n));
+  const reais = ents.filter(e => !ehT(e.motoboy));
+  const ent = reais.filter(e => e.status === "entregue"), rua = reais.filter(e => e.status === "rota");
+  const mins = ent.filter(e => e.finalizado_em && e.bipado_em).map(e => (new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000).filter(x => x > 0 && x < 600).sort((a, b) => a - b);
+  const med = mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : null;
+  const r = N.resumoPrestacao(reais), F = r.formas;
+  const parte = (ic, rot, x) => x.faltaValor > 0.009 ? `<span title="${x.faltaQtd} pedido(s)">${ic} ${rot} <b>${N.brl(x.faltaValor)}</b></span>` : "";
+  box.innerHTML = `<div class="topo-kpis">
+      <div class="tk"><b>${ent.length}</b><span>entregues</span></div><div class="tk"><b>${rua.length}</b><span>na rua</span></div>
+      <div class="tk${pend.length >= 5 ? " alerta" : ""}"><b>${pend.length}</b><span>aguardando</span></div><div class="tk"><b>${med != null ? med + "′" : "—"}</b><span>tempo médio</span></div>
+      <div class="tk receber${r.totalFalta > 0.009 ? " alerta" : ""}"><b>${N.brl(r.totalFalta)}</b><span>falta prestar</span></div>
+      <button class="tk bt-custos" id="topoCustos"><b>💰</b><span>Custos</span></button></div>
+    ${r.totalFalta > 0.009 ? `<div class="topo-receber">${[parte("💵", "dinheiro", F.dinheiro), parte("💳", "cartão", F.cartao), parte("🧾", "boleto", F.boleto), parte("↩️", "devolver", F.devolver)].filter(Boolean).join(" · ")}</div>` : ""}
+    ${barrasOleo()}`;
+  $("topoCustos").onclick = () => custosJanela();
+  box.querySelectorAll("[data-oleomb]").forEach(b => b.onclick = () => frotaJanela());
+}
 async function relatorio(soAbast) {
   const hoje = diaLoja();
   REL.de = REL.de || hoje; REL.ate = REL.ate || hoje;
@@ -2281,10 +2615,7 @@ async function carregaRelatorio(c, soAbast) {
     corpo.innerHTML = `<div class="mini" style="margin:6px 0">Período: <b>${periodo}</b> · KM pelo GPS do celular (trechos com erro de GPS descartados). Aproveitamento = entregues ÷ (entregues + problemas).</div>`
       + (soAbast ? tabAb + tabMan + tabMb : tabMb + tabDia + tabAb + tabMan);
     corpo.querySelectorAll("[data-fotoman]").forEach(b => b.onclick = () => verFotoManut(b.dataset.fotoman));
-    corpo.querySelectorAll("[data-fotoab]").forEach(b => b.onclick = async () => {
-      const r = await sql("select jpeg from entregas.abastecimento where id = $1", [Number(b.dataset.fotoab)]);
-      if (r[0] && r[0].jpeg) { const w = window.open(""); if (w) w.document.write(`<img src="data:image/jpeg;base64,${r[0].jpeg}" style="max-width:100%">`); }
-    });
+    corpo.querySelectorAll("[data-fotoab]").forEach(b => b.onclick = () => fotoDe("abastecimento", b.dataset.fotoab, "⛽ Abastecimento"));
   } catch (e) { corpo.textContent = "Erro: " + e.message; }
 }
 function baixaCsvRelatorio() {
@@ -3021,6 +3352,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}${d.via === "rua" ? " na rua (confirmado no bipe)" : ""}`, transf_oferta: `⇄ ${v.motoboy} avisou que vai passar para ${d.para || "?"}`, transferido: `⇄ Pego de ${d.de || "?"} por ${v.motoboy}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
+      vai_junto: "🔗 Era retirada: vai junto do pedido " + (d.com || "") + " (mesmo cliente, sem frete)",
       virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)",
       nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
       endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];

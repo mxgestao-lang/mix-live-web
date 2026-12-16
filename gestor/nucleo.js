@@ -589,7 +589,8 @@
     const sep = separados || new Set(), dono = {}, grupos = [];
     for (const i of itens) {
       if (sep.has(Number(i.pedido))) { grupos.push([i]); continue; }
-      const ks = chavesLocal(Object.assign({ fones: [] }, i));
+      // Pedido que "vai junto" (retirada do mesmo cliente, ligado na hora do bipe) fica no grupo do outro mesmo sem chave igual
+      const ks = chavesLocal(Object.assign({ fones: [] }, i)).concat(["ped:" + i.pedido], i.juntoDe ? ["ped:" + i.juntoDe] : []);
       const g = ks.map(k => dono[k]).find(Boolean);
       if (g) g.push(i); else grupos.push([i]);
       const alvo = g || grupos[grupos.length - 1];
@@ -603,6 +604,28 @@
       if (loc) g.forEach(i => { if (i.lat == null) { i.lat = loc.lat; i.lng = loc.lng; i.fonteLocal = loc.fonteLocal; } });
     });
     return grupos;
+  }
+  // Pedido de RETIRADA do mesmo cliente que o motoboy bipou: acha o pedido com endereço com que ele vai junto
+  // (Wellington 15/12: o 2º pedido sai como retirada para não cobrar o frete duas vezes). Mesmo código de cliente,
+  // ou, no consumidor final (1/300/800, vários clientes no mesmo código), só pelo mesmo celular.
+  function parceiroJunto(alvo, lista) {
+    const fs = new Set((alvo.fones || []).map(f => f.numero).filter(n => n.length >= 8).map(n => n.slice(-8)));
+    const ok = x => Number(x.pedido) !== Number(alvo.pedido) && x.endereco && !x.retirada && (
+      (!alvo.generico && !x.generico && alvo.id_cliente && Number(x.id_cliente) === Number(alvo.id_cliente)) ||
+      (x.fones || []).some(f => f.numero.length >= 8 && fs.has(f.numero.slice(-8))));
+    return (lista || []).find(ok) || null;
+  }
+  // A vendedora escreveu na observação que vai junto com o outro ("IR JUNTO COM O OUTRO", "VITORIA JUNTO COM O OUTRO")
+  const vaiJuntoNaObs = obs => /\bJUNTO\b/.test(sem(obs || ""));
+  // Pedidos juntos do mesmo cliente: o que já foi pago no PIX (ex.: 2º pedido "PIX RETIRADA" que vai junto) não entra na cobrança
+  // (Wellington 16/12). Se for cartão/dinheiro, soma com o primeiro e o motoboy recebe tudo. Todos pagos: o grupo inteiro.
+  const jaPago = x => x.pag === "pix" || x.pag === "pago";
+  // Dinheiro e cartão somam e o motoboy recebe tudo junto; boleto também vai junto, mas é outra nota com o próprio boleto (entrega o boleto).
+  function aCobrar(ms) {
+    const naHora = ms.filter(x => !jaPago(x) && x.pag !== "boleto");
+    if (naHora.length && naHora.length < ms.length) return naHora;
+    const c = ms.filter(x => !jaPago(x));
+    return c.length && c.length < ms.length ? c : ms;
   }
   // Um pagamento só para vários pedidos: cada pedido fica com o seu valor; o 1º leva a sobra (ou a falta) e o troco.
   function dividirPagamento(itens, valor, troco) {
@@ -700,12 +723,17 @@
     return null;
   }
   // Centro do bairro pelas entregas feitas nele (mediana; precisa de 3 pontos)
+  const CENTRO_ESPALHADO_M = 900;
   function centroBairro(bairro, pontos) {
     const b = partesEndereco("", bairro).bairro; if (!b) return null;
     const l = (pontos || []).filter(p => p.lat != null && mesmoBairro(b, (p._p || (p._p = partesEndereco(p.endereco, p.bairro))).bairro));
     if (l.length < 3) return null;
     const med = v => { const s = v.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-    return { lat: med(l.map(p => Number(p.lat))), lng: med(l.map(p => Number(p.lng))), n: l.length };
+    const c = { lat: med(l.map(p => Number(p.lat))), lng: med(l.map(p => Number(p.lng))), n: l.length };
+    // Pontos espalhados demais (bairro grande ou nomes parecidos de bairros diferentes): o "centro" engana.
+    // Análise 16/12: 21 baixas com pino no centro do bairro, mediana 2,7 km do cliente; sem pino, o Ir manda o endereço escrito ao Maps.
+    if (med(l.map(p => distM(p, c))) > CENTRO_ESPALHADO_M) return null;
+    return c;
   }
   // Pode guardar o GPS da finalização como o ponto da casa do cliente?
   // ctx: { chegada (o app viu ele chegar), paradoSeg (tempo parado ali), distAntes (m do ponto que o app tinha),
@@ -802,7 +830,13 @@
     { id: "freio", rotulo: "Freio (pastilha/lona)", ic: "🛑" }, { id: "relacao", rotulo: "Relação / corrente", ic: "⛓️" },
     { id: "revisao", rotulo: "Revisão", ic: "🔧" }, { id: "eletrica", rotulo: "Elétrica / bateria", ic: "💡" },
     { id: "outro", rotulo: "Outro serviço", ic: "📝" }, { id: "km", rotulo: "Atualizar KM", ic: "📏", soKm: true }];
-  const tipoManut = id => TIPOS_MANUT.find(t => t.id === id) || { id, rotulo: id || "Outro", ic: "📝" };
+  // Outras despesas (Wellington 16/12): lançadas só pelo gestor, na mesma tabela entregas.manutencao (KM opcional)
+  const TIPOS_DESPESA = [
+    { id: "lavagem", rotulo: "Lavagem", ic: "🧽" }, { id: "peca", rotulo: "Peça / acessório", ic: "🔩" },
+    { id: "multa", rotulo: "Multa", ic: "🚨" }, { id: "documento", rotulo: "IPVA / licenciamento / seguro", ic: "📄" },
+    { id: "ajuda", rotulo: "Ajuda de custo / diária", ic: "💵" }, { id: "despesa", rotulo: "Outra despesa", ic: "🧾" }];
+  const ehDespesa = tipo => TIPOS_DESPESA.some(t => t.id === tipo);
+  const tipoManut = id => TIPOS_MANUT.find(t => t.id === id) || TIPOS_DESPESA.find(t => t.id === id) || { id, rotulo: id || "Outro", ic: "📝" };
   // Moto = placa; sem placa (ex.: van sem cadastro) fica pelo nome do motoboy
   const chaveVeiculo = (placa, motoboy) => { const p = String(placa || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return p || "MB:" + String(motoboy || ""); };
   // troca = última troca de óleo { km, proxima_km }; kmAtual = maior KM informado (abastecimento ou manutenção)
@@ -831,6 +865,41 @@
       if (r.orig === "m" && r.tipo === "oleo" && km > 0) x.troca = { km, proxima_km: r.proxima_km, em: r.em };
     }
     return Object.values(v).map(x => Object.assign(x, { status: statusOleo(x.kmAtual, x.troca) }));
+  }
+  // ----- Alertas de despesa (Wellington 16/12) -----
+  // abast: { id, motoboy, placa, em, km, litros, valor, tem_foto } (todos do veículo, em ordem qualquer)
+  // gpsDesde: { [motoboy]: km rodados pelo GPS desde o último abastecimento lançado }
+  const ALERTA_DESP = { kmVolta: 50, pertoKm: 60, consumoDesvio: 0.35, semAbastKm: 300 };
+  function alertasDespesa(abast, gpsDesde) {
+    const out = [], porVeic = {};
+    (abast || []).forEach(a => (porVeic[chaveVeiculo(a.placa, a.motoboy)] = porVeic[chaveVeiculo(a.placa, a.motoboy)] || []).push(a));
+    const f0 = n => Math.round(n).toLocaleString("pt-BR"), dt = d => new Date(d).toLocaleDateString("pt-BR");
+    Object.values(porVeic).forEach(l => {
+      l.sort((a, b) => new Date(a.em) - new Date(b.em));
+      const consumo = []; // km/l de cada trecho: km rodados até este abastecimento ÷ litros deste
+      for (let i = 1; i < l.length; i++) {
+        const a = l[i - 1], b = l[i], ka = Number(a.km) || 0, kb = Number(b.km) || 0;
+        if (ka > 0 && kb > 0 && kb < ka - ALERTA_DESP.kmVolta) out.push({ nivel: "forte", motoboy: b.motoboy, id: b.id, texto: `KM menor que o anterior: ${f0(kb)} em ${dt(b.em)} (antes ${f0(ka)} em ${dt(a.em)})` });
+        else if (ka > 0 && kb >= ka && kb - ka < ALERTA_DESP.pertoKm && Number(b.valor) > 20) out.push({ nivel: "medio", motoboy: b.motoboy, id: b.id, texto: `Abasteceu de novo com só ${f0(kb - ka)} km rodados (${dt(a.em)} → ${dt(b.em)})` });
+        if (ka > 0 && kb > ka && Number(b.litros) > 0) consumo.push({ b, kml: (kb - ka) / Number(b.litros) });
+      }
+      if (consumo.length >= 2) {
+        const ord = consumo.map(c => c.kml).sort((x, y) => x - y), med = ord[Math.floor(ord.length / 2)];
+        consumo.forEach(c => { if (Math.abs(c.kml - med) / med > ALERTA_DESP.consumoDesvio) out.push({ nivel: "medio", motoboy: c.b.motoboy, id: c.b.id,
+          texto: `Consumo fora do normal: ${c.kml.toFixed(1).replace(".", ",")} km/l em ${dt(c.b.em)} (o normal desta moto é ${med.toFixed(1).replace(".", ",")} km/l)` }); });
+      }
+      l.forEach(a => { if (a.tem_foto === false || a.tem_foto === "false" || a.tem_foto === "f") out.push({ nivel: "leve", motoboy: a.motoboy, id: a.id, texto: `Abastecimento de ${dt(a.em)} sem foto do cupom` }); });
+    });
+    Object.entries(gpsDesde || {}).forEach(([mb, o]) => { if (o && o.km > ALERTA_DESP.semAbastKm) out.push({ nivel: "medio", motoboy: mb,
+      texto: `${f0(o.km)} km rodados no GPS desde o último abastecimento lançado${o.desde ? " (" + dt(o.desde) + ")" : ""}: falta lançar abastecimento?` }); });
+    const peso = { forte: 0, medio: 1, leve: 2 };
+    return out.sort((a, b) => peso[a.nivel] - peso[b.nivel]);
+  }
+  // Barra do óleo: quanto da troca já rodou (0–1 até a ideal; passa de 1 depois)
+  function barraOleo(st) {
+    if (!st || st.nivel === "sem") return null;
+    const intervalo = st.proxima - st.ultimaKm || OLEO.intervalo;
+    return { pct: Math.max(0, st.rodou / intervalo), rodou: st.rodou, intervalo, maximo: intervalo + OLEO.tolerancia };
   }
   // Custo por entrega = (combustível + manutenção) ÷ entregas feitas
   function custoEntrega(combustivel, manutencao, entregas, km) {
@@ -891,7 +960,7 @@
     return { tipo: x.situacao === "rota" ? "rua" : "loja", de, ate, min: Math.round(min), tarde,
       texto: "Entre " + hm(de) + " e " + hm(ate) + (tarde ? " (pode ficar para amanhã cedo)" : ""), motivo: base };
   }
-  const api = { entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

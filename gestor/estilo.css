@@ -197,3 +197,81 @@ html.leitor-ativo body > *:not(#leitorUI) { visibility:hidden !important; }
 #leitorUI .leitor-mira { width:70vw; height:70vw; max-width:320px; max-height:320px; border:4px solid #fff; border-radius:18px; box-shadow:0 0 0 2000px #0007; }
 #leitorUI p { color:#fff; font-weight:700; text-shadow:0 1px 3px #000; margin:0; }
 #leitorUI .bt { min-width:160px; }
+
+/* visualizador de foto */
+.foto-ver { position:fixed; inset:0; z-index:5000; background:#000e; display:flex; flex-direction:column; }
+.foto-topo { display:flex; align-items:center; justify-content:space-between; color:#fff; padding:calc(8px + env(safe-area-inset-top)) 12px 8px; font-size:16px; }
+.foto-x { background:#ED2788; color:#fff; border:0; border-radius:50%; width:48px; height:48px; font-size:24px; line-height:48px; cursor:pointer; }
+.foto-area { flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; }
+.foto-area img { max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; }
+.foto-ver.zoom .foto-area { display:block; }
+.foto-ver.zoom .foto-area img { max-width:none; max-height:none; width:200%; cursor:zoom-out; }
+.foto-dica { color:#bbb; text-align:center; font-size:12px; padding:6px 0 calc(8px + env(safe-area-inset-bottom)); }
+
+/* quadro do motoboy no mapa: diminuir / abrir */
+.foco-mapa .tit { display:flex; align-items:center; gap:6px; }
+.foco-min { margin-left:auto; border:0; background:#eceff1; border-radius:8px; width:32px; height:28px; font-size:20px; line-height:20px; cursor:pointer; color:#37474f; }
+.foco-mapa.min { min-width:0; padding:0; }
+.foco-abre { border:0; background:#fff; border-radius:10px; padding:8px 12px; font-size:14px; cursor:pointer; display:flex; align-items:center; gap:6px; }
+/* tela cheia (TV da loja) */
+.tv-bt { border:0; background:#fff; border-radius:10px; padding:8px 12px; font-size:14px; font-weight:600; cursor:pointer; box-shadow:0 2px 8px #0005; color:#1A3263; }
+#telaLoja.tv .topo, #telaLoja.tv .painel { display:none !important; }
+#telaLoja.tv .loja { display:block; padding:0; margin:0; }
+#telaLoja.tv .loja .mapa { position:fixed; inset:0; width:100vw; height:100vh; border-radius:0; border:0; z-index:1500; }
+.tv-legenda { background:#fffe; border-radius:12px; box-shadow:0 2px 10px #0006; padding:8px; display:flex; flex-direction:column; gap:6px; max-width:340px; }
+.tv-tot { font-size:14px; color:#1A3263; padding:2px 4px; }
+.tv-mb { border:1px solid #cfd8dc; background:#fff; border-radius:10px; padding:6px 10px; font-size:15px; display:flex; gap:8px; align-items:center; cursor:pointer; text-align:left; }
+.tv-mb span:nth-of-type(2) { margin-left:auto; color:#455a64; font-size:13px; }
+.tv-mb.ativo { border-color:#ED2788; box-shadow:0 0 0 2px #ED278844; }
+/* ===== 16/12: topo do painel, custos, óleo, galeria (visual mais moderno) ===== */
+.mbcard { box-shadow:0 1px 4px #0001; transition:box-shadow .15s; }
+.mbcard:hover { box-shadow:0 3px 12px #0002; }
+#lojaTopo:empty { display:none; }
+#lojaTopo { margin-bottom:10px; }
+.topo-kpis { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; }
+.tk { background:#fff; border:1px solid var(--borda); border-radius:12px; padding:8px 6px; text-align:center; box-shadow:0 1px 4px #0001; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.tk b { font-size:20px; color:var(--marca-esc); line-height:1.2; }
+.tk span { font-size:11px; color:var(--cinza); }
+.tk.alerta b { color:var(--verm); }
+.tk.receber b { font-size:15px; }
+.bt-custos { cursor:pointer; background:linear-gradient(135deg,var(--marca),var(--marca-esc)); border:0; }
+.bt-custos b, .bt-custos span { color:#fff; }
+.topo-receber { font-size:13px; color:#5d4037; background:#fff8e1; border-radius:10px; padding:6px 10px; margin-top:6px; }
+.oleos { display:flex; flex-direction:column; gap:4px; margin-top:6px; }
+.oleo-linha { display:grid; grid-template-columns:140px 1fr 120px; align-items:center; gap:8px; background:#fff; border:1px solid var(--borda); border-radius:10px; padding:4px 10px; cursor:pointer; font-size:13px; text-align:left; }
+.oleo-linha .nm { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.oleo-linha .nm small { font-weight:400; color:var(--cinza); }
+.oleo-linha .ob { position:relative; height:10px; background:#eceff1; border-radius:6px; overflow:hidden; }
+.oleo-linha .ob i { position:absolute; left:0; top:0; bottom:0; border-radius:6px; }
+.oleo-linha .ob u { position:absolute; top:-2px; bottom:-2px; width:2px; background:#37474f; }
+.oleo-linha .okm { text-align:right; font-weight:700; }
+.oleos.grande .oleo-linha { grid-template-columns:150px 1fr 140px; padding:8px 12px; font-size:14px; }
+.oleos.grande .ob { height:14px; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin:8px 0; }
+.kpi { background:#fff; border:1px solid var(--borda); border-top:4px solid var(--marca); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; box-shadow:0 1px 4px #0001; }
+.kpi b { font-size:24px; color:var(--marca-esc); }
+.kpi span { font-size:13px; color:var(--cinza); font-weight:600; }
+.kpi small { font-size:12px; color:var(--cinza); margin-top:4px; }
+.custo-mbs { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:8px; }
+.custo-mb { background:#fff; border:1px solid var(--borda); border-left:6px solid var(--marca); border-radius:12px; padding:10px 12px; }
+.custo-mb .tit { display:flex; justify-content:space-between; align-items:baseline; font-size:16px; }
+.custo-mb .grade { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:8px 0; font-size:12px; color:var(--cinza); }
+.custo-mb .grade b { display:block; font-size:15px; color:#263238; }
+.barra2 { height:8px; background:#eceff1; border-radius:5px; margin-top:4px; overflow:hidden; }
+.barra2 i { display:block; height:100%; border-radius:5px; }
+.grafico { display:flex; align-items:flex-end; gap:4px; overflow-x:auto; padding:6px 2px; border-bottom:1px solid var(--borda); min-height:170px; }
+.gcol { flex:1 0 34px; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; }
+.gpilha { width:24px; display:flex; flex-direction:column; border-radius:5px 5px 0 0; overflow:hidden; min-height:2px; }
+.gpilha i { display:block; }
+.gval { font-size:10px; color:var(--cinza); }
+.gdia { font-size:11px; color:#37474f; margin-top:2px; }
+.gent { font-size:11px; color:var(--verde); font-weight:700; }
+.leg { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 3px 0 8px; vertical-align:middle; }
+.alerta-desp { border-radius:10px; padding:6px 10px; margin:4px 0; font-size:14px; background:#fff8e1; border-left:4px solid #f9a825; }
+.alerta-desp.forte { background:#ffebee; border-left-color:var(--verm); }
+.alerta-desp.leve { background:#f5f5f5; border-left-color:#9e9e9e; }
+.galeria { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:8px; }
+.gfoto { border:1px solid var(--borda); background:#fff; border-radius:10px; padding:0; overflow:hidden; cursor:zoom-in; display:flex; flex-direction:column; }
+.gfoto img { width:100%; height:110px; object-fit:cover; display:block; }
+.gfoto span { font-size:11px; padding:4px 6px; color:#37474f; text-align:left; }
+@media (max-width: 800px) { .topo-kpis { grid-template-columns:repeat(3, 1fr); } .custo-mb .grade { grid-template-columns:repeat(2, 1fr); } .oleo-linha { grid-template-columns:90px 1fr 105px; } }
