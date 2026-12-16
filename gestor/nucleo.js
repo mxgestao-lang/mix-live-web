@@ -960,7 +960,55 @@
     return { tipo: x.situacao === "rota" ? "rua" : "loja", de, ate, min: Math.round(min), tarde,
       texto: "Entre " + hm(de) + " e " + hm(ate) + (tarde ? " (pode ficar para amanhã cedo)" : ""), motivo: base };
   }
-  const api = { entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // ---- Retiradas no balcão (Wellington 16/12) ----
+  // Pedido de retirada vai para uma VAGA numerada do balcão (mesmo cliente = mesma vaga).
+  // Quem vem buscar diz o nº do pedido (ou nome) e confirma com os 4 últimos números do telefone do cliente.
+  const RETIRADA = { VAGAS: 40, ESQUECIDO_MIN: 120 };
+  function proximaVaga(ocupadas, max) {
+    max = max || RETIRADA.VAGAS; const usadas = new Set((ocupadas || []).map(Number));
+    for (let v = 1; v <= max; v++) if (!usadas.has(v)) return v;
+    return Math.max(max, ...usadas) + 1; // todas cheias: abre uma vaga extra
+  }
+  // Dinheiro e cartão se pagam no caixa: o balcão não entrega a quem veio buscar enquanto não estiver pago
+  function retiradaTravaPagamento(pag, pagoEm) { return !pagoEm && (pag === "dinheiro" || pag === "cartao" || pag === ""); }
+  // 4 últimos números de algum telefone do pedido
+  function confereFoneFinal(fones, quatro) {
+    const q = soDigitos(quatro); if (q.length !== 4) return false;
+    return (fones || []).some(f => soDigitos((f.ddd || "") + (f.numero || "")).slice(-4) === q);
+  }
+  // Aviso ao cliente quando quem levou foi Uber/outra pessoa (Wellington 16/12; se foi ele mesmo não manda, para economizar)
+  function textoRetirado(nome, pedidos, quem, quando) {
+    const n = String(nome || "").trim(); const primeiro = n && !/CONSUMIDOR/i.test(n) ? n.split(/\s+/)[0] : "";
+    const P = primeiro ? primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase() : "";
+    const ps = [].concat(pedidos); const h = new Date(quando || Date.now()).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" });
+    return `Olá${P ? " " + P : ""}! ${ps.length > 1 ? "Seus pedidos nº " + ps.join(", ") + " da MIX Embalagens foram retirados" : "Seu pedido nº " + ps[0] + " da MIX Embalagens foi retirado"} na loja às ${h}` +
+      `${quem ? " por " + quem : " pela pessoa que você enviou"}. Obrigado pela preferência!`;
+  }
+  // Separa o que vem no campo do balcão: 4 números (final do telefone), nº do pedido (5+ dígitos ou código de barras) ou texto (nome/telefone)
+  function entendeBalcao(txt) {
+    const t = String(txt || "").trim(); const d = soDigitos(t);
+    if (/^\d{4}$/.test(t)) return { tipo: "codigo", codigo: t };
+    if (d && d.length >= 5 && /^[\d\s.-]+$/.test(t) && d.length <= 7) return { tipo: "pedido", pedidos: [Number(d)] };
+    if (d.length > 7 && /^\d+$/.test(t)) return { tipo: "pedido", pedidos: numerosCandidatos(t), barras: true };
+    return { tipo: "texto", texto: t };
+  }
+  // Mesmo cliente = mesma vaga (Wellington 16/12: várias compras em dias diferentes ficavam em cantos diferentes e uma era esquecida).
+  // Cliente cadastrado: pelo código; consumidor final (1/300/800, muita gente no mesmo código): pelo celular.
+  function chaveClienteRetirada(d) {
+    if (!d) return null;
+    if (!d.generico && d.id_cliente) return "cli:" + d.id_cliente;
+    const f = (d.fones || [])[0]; return f ? "tel:" + soDigitos(f.numero).slice(-8) : null;
+  }
+  // Em que pé está a retirada
+  function estadoRetirada(r, agora) {
+    agora = agora || Date.now();
+    if (r.entregue_em) return { fase: "entregue" };
+    if (!r.vaga) return { fase: "guardar" };
+    const min = r.guardado_em ? Math.round((agora - new Date(r.guardado_em)) / 60000) : 0;
+    return { fase: r.vai_passar_em ? "caminho" : "pronto", min, esquecido: min >= RETIRADA.ESQUECIDO_MIN, diaInteiro: min >= 24 * 60 };
+  }
+
+  const api = { RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

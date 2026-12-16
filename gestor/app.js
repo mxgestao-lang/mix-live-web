@@ -1689,6 +1689,7 @@ async function atualizaLoja() {
     $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s";
     if (TV && Date.now() - TOQUE_MAPA > 90000) primeiraVista = true; // na TV o mapa se ajusta sozinho aos motoboys (se ninguém mexeu há 1,5 min)
     desenhaLoja();
+    carregaRetiradas();
     if (dia === hojeLocal()) rotasAutomaticas();
   } catch (e) { $("lojaAtual").textContent = "⚠️ " + e.message; log("loja", e.message); }
 }
@@ -2945,6 +2946,7 @@ function abaLoja(a) {
   document.querySelectorAll("[data-aloja]").forEach(b => b.classList.toggle("ativa", b.dataset.aloja === a));
   document.querySelectorAll("[data-aba-loja]").forEach(d => d.classList.toggle("oculto", d.dataset.abaLoja !== a));
   if (a === "prest") setTimeout(() => $("lojaBip").focus(), 50);
+  if (a === "ret") { setTimeout(() => $("retBip").focus(), 50); if (typeof carregaRetiradas === "function" && $("telaLoja") && !$("telaLoja").classList.contains("oculto")) carregaRetiradas(); }
 }
 document.querySelectorAll("[data-aloja]").forEach(b => b.onclick = () => abaLoja(b.dataset.aloja));
 abaLoja(localStorage.getItem("ent_aba_loja") || "mb");
@@ -3695,4 +3697,263 @@ function desenhaRotaPronta() {
   d.querySelectorAll("[data-rprio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.rprio)));
   d.querySelector("#vrFecha").onclick = () => { VER_ROTA = null; d.classList.add("oculto"); primeiraVista = true; desenhaLoja(); };
   if (primeiraVista && pts.length) { mapaLoja.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }); primeiraVista = false; }
+}
+
+/* ================= RETIRADAS NO BALCÃO (Wellington 16/12) =================
+   Pedido de retirada: bipa para GUARDAR -> o sistema dá a VAGA (mesmo cliente = mesma vaga).
+   Quem vem buscar diz o nº do pedido (ou nome); a confirmação são os 4 últimos números do telefone do cliente.
+   A tela mostra a vaga e TODOS os pedidos do cliente; dinheiro/cartão sem pagar trava. Só avisa o cliente se foi Uber/outra pessoa. */
+const RET_INICIO = "2026-12-16";
+const RET = { lista: [], erro: "" };
+const retPor = () => localStorage.getItem("ent_balcao_nome") || "loja";
+const retDados = r => Object.assign(N.lerPedido(r), { emissao: r.emissao, vendedor: r.vendedor, ret: r });
+const retChave = d => (d.ret && d.ret.cliente_chave) || N.chaveClienteRetirada(d) || ("ped:" + d.pedido);
+const retAberta = d => !d.ret.entregue_em;
+// emissao do VR vem sem fuso ("2026-12-16 09:11:50", hora de Campina Grande)
+const retEmissao = v => { const t = String(v || "").replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"); if (!t) return null; const d = new Date(/[zZ]|[+-]\d\d(:?\d\d)?$/.test(t) ? t : t + "-03:00"); return isNaN(d) ? null : d; };
+async function carregaRetiradas() {
+  try {
+    const rows = await sql(`select p.pedido, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume,
+        r.cliente_chave, r.vaga, r.codigo, r.guardado_em, r.guardado_por, r.codigo_enviado_em, r.codigo_enviado_por, r.vai_passar_em, r.vai_passar_quem, r.vai_passar_por,
+        r.pago_em, r.pago_por, r.entregue_em, r.entregue_a, r.entregue_tipo, r.com_codigo, r.entregue_por, r.fica_em
+      from entregas.v_pedidos_todos p left join entregas.retirada r on r.pedido = p.pedido
+      where p.situacao = 'FINALIZADO'
+        and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
+        and (p.pedido not in (select pedido from entregas.v_pedidos)
+          or (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'virou_retirada' and ev.pedido = p.pedido order by ev.em desc limit 1) is true)
+        and (r.vaga is not null and r.entregue_em is null
+          or r.entregue_em >= (now() at time zone 'America/Fortaleza')::date::timestamp at time zone 'America/Fortaleza'
+          or r.entregue_em is null and p.emissao >= greatest(now() at time zone 'America/Fortaleza' - interval '3 days', $1::timestamp))
+      order by p.emissao`, [RET_INICIO]);
+    RET.lista = rows.map(retDados);
+    RET.erro = "";
+  } catch (e) { RET.erro = e.message; }
+  desenhaRetiradas();
+}
+function retGrupos() {
+  const g = {};
+  RET.lista.filter(retAberta).forEach(d => { const k = retChave(d); (g[k] = g[k] || []).push(d); });
+  return g;
+}
+function retLinhaPedido(d) {
+  const pag = N.PAG_ROTULO[d.pag] || d.pag || "?", trava = N.retiradaTravaPagamento(d.pag, d.ret.pago_em);
+  return `<span class="mini">nº <b>${d.pedido}</b> · ${N.brl(d.total)} · ${esc(pag)}${trava ? ' <b style="color:#c62828">💰 pagar no caixa</b>' : d.ret.pago_em ? " ✔ pago" : ""}${d.vendedor ? " · " + esc(d.vendedor) : ""}</span>`;
+}
+function desenhaRetiradas() {
+  const el = $("retLista"); if (!el) return;
+  $("retQuem").textContent = "👤 No balcão: " + (localStorage.getItem("ent_balcao_nome") || "(toque para dizer quem)");
+  if (RET.erro) { el.innerHTML = `<p class="mini" style="color:#c62828">⚠️ ${esc(RET.erro)}</p>`; return; }
+  const G = retGrupos(), grupos = Object.entries(G).map(([k, ps]) => ({ k, ps, vaga: (ps.find(p => p.ret.vaga) || { ret: {} }).ret.vaga, d: ps[0] }));
+  const caminho = grupos.filter(g => g.ps.some(p => p.ret.vai_passar_em)).sort((a, b) => Math.min(...a.ps.map(p => +new Date(p.ret.vai_passar_em || 8e15))) - Math.min(...b.ps.map(p => +new Date(p.ret.vai_passar_em || 8e15))));
+  const guardar = RET.lista.filter(d => retAberta(d) && !d.ret.vaga);
+  const naVaga = grupos.filter(g => g.vaga).sort((a, b) => a.vaga - b.vaga);
+  const entregues = RET.lista.filter(d => d.ret.entregue_em).sort((a, b) => new Date(b.ret.entregue_em) - new Date(a.ret.entregue_em));
+  $("bdRet").textContent = (caminho.length + guardar.length) || "";
+  const botoes = g => `<div class="linha-bt" style="margin-top:6px;justify-content:flex-start;gap:6px;flex-wrap:wrap">
+      <button class="bt sec" style="padding:4px 8px;font-size:12px" data-retvem="${esc(g.k)}">🚶 Vai passar</button>
+      ${g.vaga ? `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-retent="${esc(g.k)}">🤝 Entregar</button>` : ""}</div>`;
+  const cartao = (g, extra) => {
+    const est = g.vaga ? N.estadoRetirada(g.ps.find(p => p.ret.vaga).ret) : {};
+    const cor = est.diaInteiro ? "#c62828" : est.esquecido ? "#e67e00" : "#305186";
+    const semVaga = g.ps.filter(p => !p.ret.vaga);
+    return `<div class="mbcard" style="border-left:6px solid ${cor}">
+      <div class="tit"><span>${g.vaga ? `<b style="font-size:22px;color:${cor}">VAGA ${g.vaga}</b> · ` : ""}<b>${esc(g.d.nome)}</b>${g.ps.length > 1 ? ` <b style="color:#ED2788">· ${g.ps.length} pedidos</b>` : ""}</span>
+        <span class="mini">${g.vaga && est.min != null ? (est.diaInteiro ? "⚠️ " : "") + "guardado " + haQuanto(g.ps.find(p => p.ret.vaga).ret.guardado_em) : ""}</span></div>
+      ${extra || ""}
+      ${g.ps.map(p => `<div>${retLinhaPedido(p)}${!p.ret.vaga && g.vaga ? ' <b style="color:#e67e00">⚠️ ainda não guardado</b>' : ""}</div>`).join("")}
+      ${semVaga.length && !g.vaga ? `<div class="mini" style="color:#e67e00">⚠️ ainda não guardado na vaga</div>` : ""}
+      ${botoes(g)}</div>`;
+  };
+  let h = "";
+  if (caminho.length) h += `<h3>🚶 A caminho <small>(${caminho.length})</small></h3>` + caminho.map(g => {
+    const p = g.ps.find(x => x.ret.vai_passar_em);
+    return cartao(g, `<div style="background:#fff4e0;border-radius:8px;padding:4px 8px;margin:4px 0">🚶 <b>${esc(p.ret.vai_passar_quem || "vai passar")}</b> <span class="mini">· avisado ${hora(p.ret.vai_passar_em)}${p.ret.vai_passar_por ? " por " + esc(p.ret.vai_passar_por) : ""}</span></div>`);
+  }).join("");
+  h += `<h3>📦 Para guardar <small>(${guardar.length})</small></h3>` + (guardar.length ? `<div class="mini" style="margin-bottom:6px">Pedido de retirada finalizado e ainda sem vaga. Bipe o papel (ou toque em Guardar) e coloque na vaga que aparecer.</div>` +
+    guardar.map(d => `<div class="mbcard"><div class="tit"><span><b>${esc(d.nome)}</b></span><span class="mini">${retEmissao(d.emissao) ? "finalizado " + haQuanto(retEmissao(d.emissao)) : ""}</span></div>${retLinhaPedido(d)}
+      <div class="linha-bt" style="margin-top:6px;justify-content:flex-start;gap:6px;flex-wrap:wrap"><button class="bt pri" style="padding:4px 10px;font-size:13px" data-retguarda="${d.pedido}">📦 Guardar</button>
+      <button class="bt sec" style="padding:4px 8px;font-size:12px" data-retbalcao="${d.pedido}">✔ Já levou (balcão)</button></div></div>`).join("") : `<p class="mini">Nada para guardar.</p>`);
+  h += `<h3>✅ Nas vagas <small>(${(n => n + (n === 1 ? " cliente" : " clientes"))(naVaga.length)} · ${(n => n + (n === 1 ? " pedido" : " pedidos"))(naVaga.reduce((t, g) => t + g.ps.length, 0))})</small></h3>` + (naVaga.length ? naVaga.map(g => cartao(g)).join("") : `<p class="mini">Nenhuma vaga ocupada.</p>`);
+  h += `<h3>🤝 Entregues hoje <small>(${entregues.length})</small></h3>` + (entregues.length ? `<table class="tab"><tr><th>Hora</th><th>Pedido</th><th>Cliente</th><th>Quem levou</th><th></th></tr>${entregues.map(d => `<tr><td>${hora(d.ret.entregue_em)}</td><td>${d.pedido}</td><td>${esc(d.nome)}</td>
+      <td>${esc(d.ret.entregue_a || d.ret.entregue_tipo || "")}</td><td class="mini">${d.ret.entregue_tipo === "balcao" ? "no balcão" : d.ret.com_codigo ? "✔ telefone conferido" : '<b style="color:#e67e00">sem conferir</b>'}${d.ret.guardado_em ? " · esperou " + Math.round((new Date(d.ret.entregue_em) - new Date(d.ret.guardado_em)) / 60000) + " min" : ""}</td></tr>`).join("")}</table>` : `<p class="mini">Nenhuma ainda.</p>`);
+  el.innerHTML = h;
+  el.querySelectorAll("[data-retguarda]").forEach(b => b.onclick = () => retGuardar(Number(b.dataset.retguarda)));
+  el.querySelectorAll("[data-retvem]").forEach(b => b.onclick = () => retVaiPassar(b.dataset.retvem));
+  el.querySelectorAll("[data-retent]").forEach(b => b.onclick = () => retEntregar(b.dataset.retent, false));
+  el.querySelectorAll("[data-retbalcao]").forEach(b => b.onclick = () => retJaLevou(Number(b.dataset.retbalcao)));
+}
+// Vaga que o cliente já ocupa (mesmo cliente = mesma vaga) e os pedidos abertos dele
+function retDoCliente(k) {
+  const abertos = RET.lista.filter(d => retAberta(d) && retChave(d) === k);
+  const comVaga = abertos.find(d => d.ret.vaga);
+  return { vaga: comVaga ? comVaga.ret.vaga : null, abertos };
+}
+async function retPedido(n) {
+  let d = RET.lista.find(x => x.pedido === n);
+  if (d) return d;
+  const rows = await sql(`select p.*, r.cliente_chave, r.vaga, r.codigo, r.guardado_em, r.codigo_enviado_em, r.vai_passar_em, r.vai_passar_quem, r.pago_em, r.entregue_em, r.entregue_a, r.entregue_tipo, r.com_codigo
+    from entregas.v_pedidos_todos p left join entregas.retirada r on r.pedido = p.pedido where p.pedido = $1`, [n]);
+  return rows[0] ? retDados(rows[0]) : null;
+}
+async function retGuardar(n) {
+  try {
+    const d = await retPedido(n); if (!d) return toast("Pedido " + n + " não encontrado");
+    if (d.ret.entregue_em) return toast(`Pedido ${n} já foi entregue às ${hora(d.ret.entregue_em)} (${d.ret.entregue_a || ""})`, 5000);
+    const k = retChave(d), cli = retDoCliente(k);
+    let vaga = d.ret.vaga || cli.vaga;
+    if (!vaga) { const oc = (await sql("select distinct vaga from entregas.retirada where entregue_em is null and vaga is not null")).map(r => r.vaga); vaga = N.proximaVaga(oc); }
+    await sql(`insert into entregas.retirada(pedido, cliente_chave, vaga, guardado_em, guardado_por) values ($1,$2,$3, now(), $4)
+      on conflict (pedido) do update set cliente_chave = excluded.cliente_chave, vaga = coalesce(retirada.vaga, excluded.vaga),
+        guardado_em = coalesce(retirada.guardado_em, now()), guardado_por = coalesce(retirada.guardado_por, excluded.guardado_por)`, [n, k, vaga, retPor()]);
+    sql("insert into entregas.evento(tipo, pedido, dados) values ('retirada_guardada', $1, $2::jsonb)", [n, JSON.stringify({ vaga, por: retPor() })]).catch(() => {});
+    const outros = cli.abertos.filter(x => x.pedido !== n);
+    bip();
+    janela(`<div style="text-align:center"><div class="mini">Pedido ${n} · ${esc(d.nome)}</div>
+      <div style="font-size:64px;font-weight:800;color:#305186;line-height:1.1">VAGA ${vaga}</div>
+      ${outros.length ? `<p style="color:#ED2788;font-weight:700">Junto com ${outros.length === 1 ? "o pedido" : "os pedidos"} ${outros.map(x => x.pedido).join(", ")} do mesmo cliente</p>` : ""}
+      <p>Escreva <b>VAGA ${vaga}</b> no papel e guarde lá.</p></div>
+      <div class="linha-bt"><button class="bt pri" id="jOk">OK</button></div>`, c => { c.querySelector("#jOk").onclick = fechaJanela; });
+    await carregaRetiradas(); setTimeout(() => $("retBip") && $("retBip").focus(), 50);
+  } catch (e) { toast("Erro: " + e.message, 5000); }
+}
+function retVaiPassar(k) {
+  const ps = RET.lista.filter(d => retAberta(d) && retChave(d) === k); if (!ps.length) return;
+  const atual = (ps.find(p => p.ret.vai_passar_em) || { ret: {} }).ret;
+  janela(`<h2>🚶 Vai passar para buscar</h2><p class="mini">${esc(ps[0].nome)} · ${ps.map(p => p.pedido).join(", ")}</p>
+    <div class="opcoes" style="grid-template-columns:1fr 1fr 1fr"><button class="bt sec" data-q="O próprio cliente">🙋 Ele mesmo</button><button class="bt sec" data-q="Uber / moto">🛵 Uber/moto</button><button class="bt sec" data-q="Outra pessoa">👤 Outra pessoa</button></div>
+    <label>Quem vem / detalhe (nome, placa, horário)</label><input id="jQuem" value="${esc(atual.vai_passar_quem || "")}" placeholder="ex.: Uber moto em 15 min">
+    <div class="linha-bt">${atual.vai_passar_em ? `<button class="bt sec" id="jLimpa">Não vem mais</button>` : ""}<button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    const inp = c.querySelector("#jQuem");
+    c.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { inp.value = b.dataset.q + (inp.value && !/^(O próprio|Uber|Outra)/.test(inp.value) ? " · " + inp.value : ""); inp.focus(); });
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const salva = async quem => {
+      try {
+        for (const p of ps) await sql(`insert into entregas.retirada(pedido, cliente_chave, vai_passar_em, vai_passar_quem, vai_passar_por) values ($1,$2,$3,$4,$5)
+          on conflict (pedido) do update set vai_passar_em = excluded.vai_passar_em, vai_passar_quem = excluded.vai_passar_quem, vai_passar_por = excluded.vai_passar_por`, [p.pedido, k, quem == null ? null : new Date().toISOString(), quem, quem == null ? null : retPor()]);
+        fechaJanela(); toast(quem == null ? "Tirado de A caminho" : "🚶 Avisado no balcão"); carregaRetiradas();
+      } catch (e) { toast("Erro: " + e.message); }
+    };
+    c.querySelector("#jSim").onclick = () => salva(inp.value.trim() || "Vai passar");
+    if (atual.vai_passar_em) c.querySelector("#jLimpa").onclick = () => salva(null);
+  });
+}
+async function retJaLevou(n) {
+  if (!await pergunta("Já levou no balcão", `O pedido ${n} saiu na hora (cliente estava na loja)? Ele sai da lista de retiradas.`, "Sim, já levou")) return;
+  try {
+    await sql(`insert into entregas.retirada(pedido, entregue_em, entregue_tipo, entregue_a, entregue_por) values ($1, now(), 'balcao', 'cliente no balcão', $2)
+      on conflict (pedido) do update set entregue_em = now(), entregue_tipo = 'balcao', entregue_a = 'cliente no balcão', entregue_por = excluded.entregue_por`, [n, retPor()]);
+    carregaRetiradas();
+  } catch (e) { toast("Erro: " + e.message); }
+}
+// Entrega a quem veio buscar: mostra a vaga e TODOS os pedidos abertos do cliente; cada um sai ou "fica para depois"
+function retEntregar(k, foneOk) {
+  const ps = RET.lista.filter(d => retAberta(d) && retChave(d) === k); if (!ps.length) return toast("Nada aberto para esse cliente");
+  const vaga = (ps.find(p => p.ret.vaga) || { ret: {} }).ret.vaga, d = ps[0];
+  const temFone = (d.fones || []).length > 0;
+  const linha = p => { const trava = N.retiradaTravaPagamento(p.pag, p.ret.pago_em);
+    return `<div style="border:1px solid #ddd;border-radius:8px;padding:6px 8px;margin:4px 0;${trava ? "background:#ffebee" : ""}">
+      <label style="display:flex;gap:10px;align-items:center;font-weight:600;text-align:left;margin:0"><input type="checkbox" style="width:24px;height:24px;flex:none;margin:0" data-rp="${p.pedido}" ${trava ? "disabled" : "checked"}> Pedido ${p.pedido} · ${N.brl(p.total)} · ${esc(N.PAG_ROTULO[p.pag] || p.pag || "?")}${p.ret.vaga ? "" : ' <span style="color:#e67e00">(ainda não guardado: procure no balcão)</span>'}</label>
+      ${trava ? `<div style="color:#c62828;font-weight:800">⛔ NÃO ENTREGAR: falta pagamento (${esc(N.PAG_ROTULO[p.pag] || "forma não informada")})</div><button class="bt sec" style="padding:3px 8px;font-size:12px" data-rpago="${p.pedido}">💵 Já pagou no caixa</button>` : ""}</div>`; };
+  janela(`<div style="text-align:center">${vaga ? `<div style="font-size:56px;font-weight:800;color:#305186;line-height:1.1">VAGA ${vaga}</div>` : ""}<div><b>${esc(d.nome)}</b></div>
+    ${ps.length > 1 ? `<p style="color:#fff;background:#ED2788;border-radius:8px;padding:6px;font-weight:800;font-size:18px">⚠️ Este cliente tem ${ps.length} pedidos! Confira todos.</p>` : ""}</div>
+    ${ps.map(linha).join("")}
+    ${foneOk ? `<p style="color:#0E7C3A;font-weight:700">✔ Telefone conferido</p>` : `<label>Confirmação: 4 últimos números do telefone do cliente</label><input id="jFone" inputmode="numeric" maxlength="4" placeholder="${temFone ? "pergunte a quem veio buscar" : "pedido sem telefone"}">`}
+    <label>Quem veio buscar?</label>
+    <div class="opcoes" style="grid-template-columns:1fr 1fr"><button class="bt sec" data-t="cliente">🙋 O próprio cliente</button><button class="bt sec" data-t="uber">🛵 Uber / outra pessoa</button></div>
+    <input id="jQuem" class="oculto" placeholder="nome ou placa de quem levou (opcional)" value="${esc((ps.find(p => p.ret.vai_passar_quem) || { ret: {} }).ret.vai_passar_quem || "")}">
+    <p class="mini" id="jAvisoCli"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jSim">🤝 Entregar marcados</button></div>`, c => {
+    let tipo = "";
+    c.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { tipo = b.dataset.t; c.querySelectorAll("[data-t]").forEach(x => x.classList.toggle("pri", x === b));
+      c.querySelector("#jQuem").classList.toggle("oculto", tipo !== "uber"); if (tipo === "uber") c.querySelector("#jQuem").focus();
+      c.querySelector("#jAvisoCli").textContent = tipo === "uber" ? (temFone ? "📲 O cliente vai receber a mensagem de que o pedido foi retirado." : "Pedido sem telefone: não dá para avisar o cliente.") : "Sem mensagem ao cliente (foi ele mesmo)."; });
+    c.querySelectorAll("[data-rpago]").forEach(b => b.onclick = async () => {
+      const n = Number(b.dataset.rpago);
+      try { await sql(`insert into entregas.retirada(pedido, pago_em, pago_por) values ($1, now(), $2) on conflict (pedido) do update set pago_em = now(), pago_por = excluded.pago_por`, [n, retPor()]);
+        const p = ps.find(x => x.pedido === n); p.ret.pago_em = new Date().toISOString(); fechaJanela(); retEntregar(k, foneOk); } catch (e) { toast("Erro: " + e.message); }
+    });
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jSim").onclick = async () => {
+      const marcados = [...c.querySelectorAll("[data-rp]")].filter(x => x.checked && !x.disabled).map(x => Number(x.dataset.rp));
+      const ficam = ps.filter(p => !marcados.includes(p.pedido));
+      if (!marcados.length) return toast("Marque pelo menos um pedido");
+      if (!tipo) return toast("Diga quem veio buscar: o próprio cliente ou Uber/outra pessoa", 4000);
+      let conferiu = !!foneOk;
+      if (!conferiu) {
+        const q = (c.querySelector("#jFone").value || "").trim();
+        conferiu = N.confereFoneFinal(d.fones, q);
+        if (!conferiu && !await pergunta("Telefone não confere", q ? `Os números ${q} não batem com o telefone do pedido. Entregar mesmo assim? Fica registrado.` : "Não conferiu o telefone. Entregar mesmo assim? Fica registrado.", "Entregar mesmo assim")) return;
+      }
+      const quem = c.querySelector("#jQuem").value.trim();
+      const entregueA = tipo === "cliente" ? "O próprio cliente" : ["Uber / outra pessoa", quem].filter(Boolean).join(" · ");
+      if (ficam.length && !await pergunta("Fica pedido na vaga", `${ficam.length === 1 ? "O pedido " + ficam[0].pedido + " fica" : "Os pedidos " + ficam.map(p => p.pedido).join(", ") + " ficam"} ${vaga ? "na vaga " + vaga : "na loja"} para depois. Confirma?`, "Confirmo, fica")) return;
+      try {
+        for (const n of marcados) {
+          await sql(`insert into entregas.retirada(pedido, cliente_chave, entregue_em, entregue_a, entregue_tipo, com_codigo, entregue_por) values ($1,$2, now(), $3, $4, $5, $6)
+            on conflict (pedido) do update set entregue_em = now(), entregue_a = excluded.entregue_a, entregue_tipo = excluded.entregue_tipo, com_codigo = excluded.com_codigo, entregue_por = excluded.entregue_por`,
+            [n, k, entregueA, tipo, conferiu, retPor()]);
+          sql("insert into entregas.evento(tipo, pedido, dados) values ('retirada_entregue', $1, $2::jsonb)", [n, JSON.stringify({ a: entregueA, tipo, conferiu_fone: conferiu, fica: ficam.map(p => p.pedido), por: retPor() })]).catch(() => {});
+        }
+        for (const p of ficam) await sql("update entregas.retirada set fica_em = now() where pedido = $1", [p.pedido]).catch(() => {});
+        fechaJanela(); toast(`🤝 Entregue${marcados.length > 1 ? "s " + marcados.length + " pedidos" : ""}${ficam.length ? " · " + ficam.length + " fica" + (vaga ? " na vaga " + vaga : "") : ""}`, 5000);
+        carregaRetiradas();
+        if (tipo === "uber" && temFone) retAvisaCliente(d, marcados, quem); else setTimeout(() => $("retBip") && $("retBip").focus(), 50);
+      } catch (e) { toast("Erro: " + e.message, 5000); }
+    };
+  });
+}
+// Wellington 16/12: só avisa o cliente quando quem levou foi Uber/outra pessoa (se foi ele mesmo, não precisa, para economizar).
+// Vai para a fila entregas.aviso_retirada (o programa do WhatsApp oficial manda quando o modelo estiver aprovado) e, já agora, a loja pode mandar pelo WhatsApp com um toque.
+async function retAvisaCliente(d, pedidos, quem) {
+  const f = d.fones[0], txt = N.textoRetirado(d.nome, pedidos, quem, new Date());
+  await sql(`insert into entregas.aviso_retirada(pedido, fone, quem, texto) select x::int, $2, $3, $4 from jsonb_array_elements_text($1::jsonb) x on conflict (pedido) do nothing`,
+    [JSON.stringify(pedidos), "55" + f.ddd + f.numero, quem || null, txt]).catch(e => log("aviso_retirada", e.message));
+  janela(`<h2>📲 Avisar o cliente</h2><p class="mini">${esc(d.nome)} · (${f.ddd}) ${esc(f.numero)}</p><textarea id="jTxt" rows="4" style="width:100%">${esc(txt)}</textarea>
+    <div class="linha-bt"><button class="bt sec" id="jCopia">📋 Copiar</button><button class="bt pri" id="jZap">WhatsApp</button><button class="bt sec" id="jFecha">Fechar</button></div>`, c => {
+    const marca = () => sql("update entregas.aviso_retirada set enviado_em = now(), msg_id = 'manual' where pedido in (select (jsonb_array_elements_text($1::jsonb))::int) and enviado_em is null", [JSON.stringify(pedidos)]).catch(() => {});
+    c.querySelector("#jFecha").onclick = fechaJanela;
+    c.querySelector("#jCopia").onclick = async () => { try { await navigator.clipboard.writeText(c.querySelector("#jTxt").value); toast("Copiado"); marca(); } catch (e) { toast("Não deu para copiar aqui."); } };
+    c.querySelector("#jZap").onclick = () => { window.open(N.linkWhats(f, c.querySelector("#jTxt").value), "_blank"); marca(); fechaJanela(); };
+  });
+}
+// Campo do balcão: leitor USB (bipe do papel), código de 4 números, nº do pedido, nome ou telefone
+async function retLido(v) {
+  const e = N.entendeBalcao(v);
+  if (e.tipo === "codigo") { // 4 números = final do telefone do cliente (já confere)
+    const ks = [...new Set(RET.lista.filter(d => retAberta(d) && N.confereFoneFinal(d.fones, e.codigo)).map(retChave))];
+    if (!ks.length) return toast("Nenhuma retirada aberta com telefone terminado em " + e.codigo, 5000);
+    if (ks.length === 1) return retEntregar(ks[0], true);
+    return retEscolhe(ks, RET.lista.filter(d => retAberta(d) && ks.includes(retChave(d))), true);
+  }
+  if (e.tipo === "pedido") {
+    for (const n of e.pedidos) {
+      const d = RET.lista.find(x => x.pedido === n) || await retPedido(n).catch(() => null);
+      if (!d) continue;
+      if (d.ret.entregue_em) return toast(`Pedido ${n} já foi entregue às ${hora(d.ret.entregue_em)} (${d.ret.entregue_a || ""})`, 5000);
+      if (!d.ret.vaga) return retGuardar(n);
+      return retEntregar(retChave(d), false);
+    }
+    return toast("Pedido não encontrado");
+  }
+  const q = N.sem(e.texto), dig = e.texto.replace(/\D/g, "");
+  const achou = RET.lista.filter(d => retAberta(d) && (dig.length >= 4 ? (d.fones || []).some(f => (f.ddd + f.numero).includes(dig)) : N.sem(d.nome).includes(q)));
+  const ks = [...new Set(achou.map(retChave))];
+  if (!ks.length) return toast("Ninguém com \"" + e.texto + "\" nas retiradas abertas");
+  if (ks.length === 1) return retEntregar(ks[0], false);
+  retEscolhe(ks, achou, false);
+}
+function retEscolhe(ks, achou, foneOk) {
+  janela(`<h2>Qual cliente?</h2><div class="opcoes" style="grid-template-columns:1fr">${ks.map(k => { const ps = achou.filter(d => retChave(d) === k); const vg = (ps.find(p => p.ret.vaga) || { ret: {} }).ret.vaga;
+    return `<button class="bt sec" data-k="${esc(k)}">${vg ? "VAGA " + vg + " · " : ""}${esc(ps[0].nome)} · ${ps.map(p => p.pedido).join(", ")}</button>`; }).join("")}</div><div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { fechaJanela(); retEntregar(b.dataset.k, foneOk); });
+  });
+}
+if ($("retBip")) {
+  $("retBip").addEventListener("keydown", e => { if (e.key !== "Enter") return; const v = e.target.value.trim(); e.target.value = ""; if (v) retLido(v); });
+  $("retCam").onclick = async () => { const lido = await lerCodigo(true); if (lido) retLido(lido); };
+  $("retQuem").onclick = () => janela(`<h2>Quem está no balcão?</h2><input id="jN" value="${esc(localStorage.getItem("ent_balcao_nome") || "")}" placeholder="ex.: Lucas"><div class="linha-bt"><button class="bt pri" id="jS">Salvar</button></div>`, c => {
+    const i = c.querySelector("#jN"); setTimeout(() => i.focus(), 50);
+    c.querySelector("#jS").onclick = () => { localStorage.setItem("ent_balcao_nome", i.value.trim()); fechaJanela(); desenhaRetiradas(); };
+  });
 }
