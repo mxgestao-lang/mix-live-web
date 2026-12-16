@@ -577,6 +577,8 @@ function digitarNumero(pre = "", aviso = "") {
     inp.onkeydown = e => { if (e.key === "Enter") c.querySelector("#jSim").onclick(); };
   });
 }
+// Expedição (Mix Retiradas) só lê o QR Code do pedido impresso: menos formatos = leitura mais rápida (Wellington 16/12)
+function formatosLeitor() { return document.body.classList.contains("so-ret") ? ["QR_CODE"] : ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"]; }
 async function lerCodigo(paraLoja) {
   const BS = plugin("BarcodeScanner");
   // Navegador (iPhone do Lucas/Daniel, Wellington 16/12): câmera pelo próprio navegador (html5-qrcode, lê QR e código de barras)
@@ -599,7 +601,7 @@ async function lerCodigo(paraLoja) {
         if (!ok) { localStorage.setItem("ent_leitor_modo", "interno"); return await leitorInterno(BS); }
       }
     }
-    const r = await BS.scan({ formats: ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"] });
+    const r = await BS.scan({ formats: formatosLeitor() });
     localStorage.setItem("ent_leitor_ok", "1");
     const b = r && r.barcodes && r.barcodes[0];
     return b ? (b.rawValue || b.displayValue) : null;
@@ -630,7 +632,7 @@ function leitorInterno(BS) {
         document.documentElement.classList.remove("leitor-ativo"); ui.remove(); res(v); };
       ui.querySelector("#leitorSair").onclick = () => sair(null);
       h = await BS.addListener("barcodesScanned", ev => { const b = ev && ev.barcodes && ev.barcodes[0]; if (b) { if (navigator.vibrate) navigator.vibrate(80); sair(b.rawValue || b.displayValue); } });
-      await BS.startScan({ formats: ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"] });
+      await BS.startScan({ formats: formatosLeitor() });
     } catch (e) { document.documentElement.classList.remove("leitor-ativo"); const u = $("leitorUI"); if (u) u.remove(); rej(e); }
   });
 }
@@ -4043,6 +4045,7 @@ function retCasa(d, txt) {
 function retRecarrega() { if (document.body.classList.contains("so-ret")) carregaRetiradas(); else atualizaLoja(); }
 let retTimer = null;
 function abreRetiradas() {
+  carregaScript("lib/html5-qrcode.min.js").catch(() => {}); // já deixa o leitor carregado: a câmera abre na hora
   document.body.classList.add("so-ret");
   // iPhone: "Adicionar à Tela de Início" fica com o nome e o ícone certos
   document.title = "Mix Retiradas";
@@ -4059,7 +4062,10 @@ function abreRetiradas() {
 }
 
 // Leitor pela câmera no navegador (Safari do iPhone, Chrome). A biblioteca só é baixada na 1ª vez que alguém toca em "Bipar com a câmera".
-function carregaScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[data-src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.dataset.src = src; s.onload = res; s.onerror = () => rej(new Error("não carregou " + src)); document.head.appendChild(s); }); }
+const _scripts = {};
+function carregaScript(src) {
+  return _scripts[src] || (_scripts[src] = new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => { delete _scripts[src]; rej(new Error("não carregou " + src)); }; document.head.appendChild(s); }));
+}
 async function leitorWeb() {
   await carregaScript("lib/html5-qrcode.min.js");
   return new Promise((res, rej) => {
@@ -4067,12 +4073,15 @@ async function leitorWeb() {
     ui.innerHTML = `<div class="lw-caixa"><div id="lwCam"></div><p>Aponte para o código do pedido</p><button class="bt sec" id="lwSair">Cancelar</button></div>`;
     document.body.appendChild(ui);
     const F = window.Html5QrcodeSupportedFormats || {};
-    const formatos = ["QR_CODE", "CODE_128", "EAN_13", "CODE_39", "ITF", "DATA_MATRIX"].map(f => F[f]).filter(f => f != null);
-    const leitor = new Html5Qrcode("lwCam", { formatsToSupport: formatos, verbose: false });
+    const formatos = formatosLeitor().map(f => F[f]).filter(f => f != null);
+    // Android/Chrome: usa o leitor do próprio sistema (BarcodeDetector), bem mais rápido; iPhone cai no leitor da biblioteca
+    const leitor = new Html5Qrcode("lwCam", { formatsToSupport: formatos, verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     let fim = false;
     const sair = async v => { if (fim) return; fim = true; try { await leitor.stop(); } catch (e) {} ui.remove(); res(v); };
     ui.querySelector("#lwSair").onclick = () => sair(null);
-    leitor.start({ facingMode: "environment" }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(Math.min(w, h) * 0.8), height: Math.floor(Math.min(w, h) * 0.55) }) },
+    const cfg = { fps: 20, disableFlip: true, qrbox: (w, h) => { const l = Math.floor(Math.min(w, h) * 0.85); return { width: l, height: l }; },
+      videoConstraints: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 }, advanced: [{ focusMode: "continuous" }] } };
+    leitor.start({ facingMode: "environment" }, cfg,
       txt => { if (navigator.vibrate) navigator.vibrate(80); sair(txt); }, () => {})
       .catch(e => { fim = true; ui.remove(); rej(e); });
   });
