@@ -145,6 +145,8 @@ async function inicio() {
   mostraFila();
   if (CFG.autoteste && !localStorage.getItem("ent_eu")) localStorage.setItem("ent_eu", CFG.autoteste.motoboy);
   const eu = localStorage.getItem("ent_eu");
+  // App/página só das retiradas para a expedição (Wellington 16/12): ?retiradas no endereço do gestor web, ou o APK MixRetiradas (CFG.modo "retiradas")
+  if ((/[?&]retiradas\b/.test(location.search) || CFG.modo === "retiradas") && conexao()) return abreRetiradas();
   if (localStorage.getItem("ent_modo") === "loja") return abreLoja();
   if (CFG.modo === "loja" && !CFG.pinLoja && conexao()) { localStorage.setItem("ent_modo", "loja"); return abreLoja(); }
   if (CFG.modo === "loja") { mostra("telaInicio"); $("listaMotoboys").innerHTML = ""; return $("btLoja").onclick(); }
@@ -702,7 +704,16 @@ async function atribui(numero, ped) {
   const novo = d ? Object.assign(d, { status: "rota" }) : Object.assign(N.lerPedido({ pedido: numero }), { status: "rota", semDados: true, nome: "Pedido " + numero });
   // Retirada que virou entrega, ou sem endereço: o motoboy confirma o endereço certo (vem preenchido com o do cadastro)
   // Retirada do mesmo cliente de outro pedido com endereço (Wellington 15/12): vai junto, sem pedir endereço nem frete
-  if (d && (d.retirada || !d.endereco || ped.foraDaLista)) {
+  // Retirada que a LOJA já transformou em entrega (aba Retiradas, Wellington 16/12): endereço e frete já vêm prontos, não pergunta nada
+  let daLoja = null;
+  if (d && (d.retirada || !d.endereco || ped.foraDaLista)) daLoja = (await sql(`select ep.endereco, ep.bairro, ep.referencia, (select (ev.dados->>'frete')::numeric from entregas.evento ev
+      where ev.tipo = 'frete_informado' and ev.pedido = ep.pedido order by ev.em desc limit 1) as frete from entregas.endereco_pedido ep where ep.pedido = $1`, [numero]).catch(() => []))[0] || null;
+  if (daLoja) {
+    const fr = Number(daLoja.frete || 0);
+    Object.assign(novo, { endereco: daLoja.endereco, bairro: daLoja.bairro || "", retirada: false, endInformado: true, freteExtra: fr, total: Math.round((Number(novo.total || 0) + fr) * 100) / 100,
+      referencia: [daLoja.referencia, novo.referencia].filter(Boolean).join(" · ") });
+    geocodificaFaltando([novo]);
+  } else if (d && (d.retirada || !d.endereco || ped.foraDaLista)) {
     const motivo = ped.foraDaLista ? "Esse pedido foi feito sem entrega (retirada/sem frete)." : d.retirada ? "A observação fala em RETIRADA." : "O pedido veio sem endereço.";
     if (!await vaiJunto(novo, ped)) await pedirEndereco(novo, motivo, !!(ped.foraDaLista || d.retirada));
   }
@@ -1630,7 +1641,9 @@ async function atualizaLoja() {
         where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
           or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
         order by e.bipado_em`, [dia]),
-      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, ep.endereco as end_novo, ep.bairro as bai_novo from entregas.v_pedidos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
+      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, ep.endereco as end_novo, ep.bairro as bai_novo from (select * from entregas.v_pedidos
+          union all select t.* from entregas.v_pedidos_todos t where t.pedido not in (select pedido from entregas.v_pedidos)
+            and (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'virou_entrega' and ev.pedido = t.pedido order by ev.em desc limit 1) is true) p left join entregas.endereco_pedido ep on ep.pedido = p.pedido where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
         and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
         and (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'virou_retirada' and ev.pedido = p.pedido order by ev.em desc limit 1) is not true
         order by p.emissao`, [dia, INICIO_APP]),
@@ -1676,7 +1689,7 @@ async function atualizaLoja() {
     // pedidos que já estão numa rota pronta (ainda não pega) ficam fora de "Aguardando", mas entram no reagrupamento
     const naRotaAberta = new Set();
     (LOJA.rotas || []).filter(r => r.status === "aberta").forEach(r => (typeof r.pedidos === "string" ? JSON.parse(r.pedidos) : r.pedidos).forEach(x => naRotaAberta.add(Number(x.pedido))));
-    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), r.end_novo ? { endereco: r.end_novo, bairro: r.bai_novo || "", endInformado: true } : {}, { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
+    LOJA.pendTodos = pend.map(r => Object.assign(N.lerPedido(r), r.end_novo ? { endereco: r.end_novo, bairro: r.bai_novo || "", endInformado: true, retirada: false } : {}, { volume: Number(r.volume || 0), emissao: r.emissao, prioridade: r.prio === true || r.prio === "t" || r.prio === "true" })).filter(d => !d.retirada);
     // Pedido antigo (24 h úteis sem motoboy) vai para "Conferir": sai da rota automática e dos alertas (análise 12/12)
     const agoraConf = Date.now();
     LOJA.conferir = dia === hojeLocal() ? LOJA.pendTodos.filter(d => N.precisaConferir(d, agoraConf)) : [];
@@ -1891,9 +1904,10 @@ function desenhaLoja() {
   $("qtPend").textContent = "(" + pend.length + ")";
   $("lojaPend").innerHTML = pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${N.prioridadeNaFrente(pend).map(d => `<tr${d.prioridade ? ' style="background:#fff3e0"' : ""}>
     <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div>
-      <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
+      <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-pret="${d.pedido}" title="Cliente vai buscar na loja">🏬 Retirada</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
     <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
     : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
+  document.querySelectorAll("[data-pret]").forEach(b => b.onclick = () => { const d = (LOJA.pend || []).find(x => x.pedido === Number(b.dataset.pret)) || {}; virouRetirada(Number(b.dataset.pret), d.nome || ""); });
   desenhaConferir();
   desenhaRotas();
   // lista do dia
@@ -3355,7 +3369,8 @@ async function detalhePedido(x) {
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}${d.via === "rua" ? " na rua (confirmado no bipe)" : ""}`, transf_oferta: `⇄ ${v.motoboy} avisou que vai passar para ${d.para || "?"}`, transferido: `⇄ Pego de ${d.de || "?"} por ${v.motoboy}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
       vai_junto: "🔗 Era retirada: vai junto do pedido " + (d.com || "") + " (mesmo cliente, sem frete)",
-      virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)",
+      virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)" + (d.de_rota ? " · tirado da rota de " + d.de_rota : ""),
+      virou_entrega: d.on === false ? "🏬 Voltou a ser retirada" : "🚚 Retirada virou entrega: " + (d.endereco || "") + (d.bairro ? " - " + d.bairro : "") + " · frete " + N.brl(Number(d.frete || 0)),
       nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
       endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
@@ -3394,7 +3409,8 @@ async function detalhePedido(x) {
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dEnd">📍 Mudar endereço</button>` : ""}
       ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue sem bipar / van</button>` : ""}
-      ${!x.e ? `<button class="bt sec" id="dRet">🏬 Virou retirada</button>` : ""}
+      ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dRet">🏬 Virou retirada</button>` : ""}
+      ${!x.e && (i.retirada || !LOJA.pendTodos.some(d => d.pedido === x.n)) ? `<button class="bt sec" id="dViraEnt">🚚 Virou entrega</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
@@ -3405,18 +3421,27 @@ async function detalhePedido(x) {
     on("#dPrio", () => marcaPrioridade(x.n));
     on("#dLink", () => linkRastreio(x.n, fone, i.nome || p.cliente || ""));
     on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
-    on("#dRet", () => virouRetirada(x.n, i.nome || p.cliente || ""));
+    on("#dRet", () => virouRetirada(x.n, i.nome || p.cliente || "", x.e && x.e.status === "rota" ? x.e : null));
+    on("#dViraEnt", () => retViraEntrega(x.n));
     on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
   });
 }
 // Cliente desistiu da entrega e vem buscar na loja (Wellington 08/12): sai de Aguardando rota, das rotas prontas e dos alertas.
-async function virouRetirada(n, nome) {
+async function virouRetirada(n, nome, emRota) {
   const ja = await sql("select (dados->>'on')::boolean as on from entregas.evento where tipo = 'virou_retirada' and pedido = $1 order by em desc limit 1", [n]).catch(() => []);
-  const on = !(ja[0] && (ja[0].on === true || ja[0].on === "t" || ja[0].on === "true"));
-  if (!await pergunta(on ? "Virou retirada" : "Voltar a ser entrega", on ? `O pedido ${n} (${nome}) vai ser RETIRADO na loja: sai da fila de entrega e das rotas.` : `O pedido ${n} (${nome}) volta para Aguardando rota.`, on ? "É retirada" : "Voltar a ser entrega")) return;
+  const on = emRota ? true : !(ja[0] && (ja[0].on === true || ja[0].on === "t" || ja[0].on === "true"));
+  const txt = on ? `O pedido ${n} (${nome}) vai ser RETIRADO na loja: sai da fila de entrega e das rotas e aparece na aba Retiradas para guardar na vaga.` +
+    (emRota ? ` Ele está com ${emRota.motoboy}: sai da rota dele e ele recebe um aviso para devolver o pacote na loja.` : "") + " Se o pedido tinha frete no VR, acerte o valor no caixa." : `O pedido ${n} (${nome}) volta para Aguardando rota.`;
+  if (!await pergunta(on ? "Virou retirada" : "Voltar a ser entrega", txt, on ? "É retirada" : "Voltar a ser entrega")) return;
   try {
-    await sql("insert into entregas.evento(tipo, pedido, dados) values ('virou_retirada', $1, $2::jsonb)", [n, JSON.stringify({ on, por: "loja" })]);
-    toast(on ? "🏬 Pedido " + n + " agora é retirada" : "Pedido " + n + " voltou para Aguardando rota", 4000); atualizaLoja();
+    if (emRota) {
+      const r = await sql("update entregas.entrega set status = 'cancelada', motivo = 'Virou retirada (cliente busca na loja)', atualizado_em = now() where pedido = $1 and status = 'rota' returning motoboy", [n]);
+      if (r[0]) await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1,'recado',$2::jsonb)", [r[0].motoboy, JSON.stringify({ de: "loja", texto: `🏬 O pedido ${n} (${nome}) VIROU RETIRADA: o cliente vai buscar na loja. Não entregue; devolva o pacote na loja.` })]);
+    }
+    await sql("insert into entregas.evento(tipo, pedido, dados) values ('virou_retirada', $1, $2::jsonb)", [n, JSON.stringify({ on, por: "loja", de_rota: emRota ? emRota.motoboy : undefined })]);
+    // Se já tinha passado pela aba Retiradas (virou entrega antes), volta a ficar aberto para guardar
+    if (on) await sql("update entregas.retirada set entregue_em = null, entregue_tipo = null, entregue_a = null, vaga = null, guardado_em = null where pedido = $1 and entregue_tipo = 'virou_entrega'", [n]).catch(() => {});
+    toast(on ? "🏬 Pedido " + n + " agora é retirada: guarde na aba Retiradas" : "Pedido " + n + " voltou para Aguardando rota", 4500); atualizaLoja();
   } catch (e) { toast("Erro: " + e.message); }
 }
 // Não entregue (cliente fechado etc.) e o cliente pediu para entregar agora (Wellington 08/12, pedido 15012).
@@ -3735,9 +3760,9 @@ function retGrupos() {
   RET.lista.filter(retAberta).forEach(d => { const k = retChave(d); (g[k] = g[k] || []).push(d); });
   return g;
 }
-function retLinhaPedido(d) {
+function retLinhaPedido(d, comBotao) {
   const pag = N.PAG_ROTULO[d.pag] || d.pag || "?", trava = N.retiradaTravaPagamento(d.pag, d.ret.pago_em);
-  return `<span class="mini">nº <b>${d.pedido}</b> · ${N.brl(d.total)} · ${esc(pag)}${trava ? ' <b style="color:#c62828">💰 pagar no caixa</b>' : d.ret.pago_em ? " ✔ pago" : ""}${d.vendedor ? " · " + esc(d.vendedor) : ""}</span>`;
+  return `<span class="mini">nº <b>${d.pedido}</b> · ${N.brl(d.total)} · ${esc(pag)}${trava ? ' <b style="color:#c62828">💰 pagar no caixa</b>' : d.ret.pago_em ? " ✔ pago" : ""}${d.vendedor ? " · " + esc(d.vendedor) : ""}</span>${comBotao ? ` <button class="bt sec" style="padding:1px 6px;font-size:11px" data-retvira="${d.pedido}">🚚 Virou entrega</button>` : ""}`;
 }
 function desenhaRetiradas() {
   const el = $("retLista"); if (!el) return;
@@ -3760,7 +3785,7 @@ function desenhaRetiradas() {
       <div class="tit"><span>${g.vaga ? `<b style="font-size:22px;color:${cor}">VAGA ${g.vaga}</b> · ` : ""}<b>${esc(g.d.nome)}</b>${g.ps.length > 1 ? ` <b style="color:#ED2788">· ${g.ps.length} pedidos</b>` : ""}</span>
         <span class="mini">${g.vaga && est.min != null ? (est.diaInteiro ? "⚠️ " : "") + "guardado " + haQuanto(g.ps.find(p => p.ret.vaga).ret.guardado_em) : ""}</span></div>
       ${extra || ""}
-      ${g.ps.map(p => `<div>${retLinhaPedido(p)}${!p.ret.vaga && g.vaga ? ' <b style="color:#e67e00">⚠️ ainda não guardado</b>' : ""}</div>`).join("")}
+      ${g.ps.map(p => `<div>${retLinhaPedido(p, true)}${!p.ret.vaga && g.vaga ? ' <b style="color:#e67e00">⚠️ ainda não guardado</b>' : ""}</div>`).join("")}
       ${semVaga.length && !g.vaga ? `<div class="mini" style="color:#e67e00">⚠️ ainda não guardado na vaga</div>` : ""}
       ${botoes(g)}</div>`;
   };
@@ -3770,16 +3795,17 @@ function desenhaRetiradas() {
     return cartao(g, `<div style="background:#fff4e0;border-radius:8px;padding:4px 8px;margin:4px 0">🚶 <b>${esc(p.ret.vai_passar_quem || "vai passar")}</b> <span class="mini">· avisado ${hora(p.ret.vai_passar_em)}${p.ret.vai_passar_por ? " por " + esc(p.ret.vai_passar_por) : ""}</span></div>`);
   }).join("");
   h += `<h3>📦 Para guardar <small>(${guardar.length})</small></h3>` + (guardar.length ? `<div class="mini" style="margin-bottom:6px">Pedido de retirada finalizado e ainda sem vaga. Bipe o papel (ou toque em Guardar) e coloque na vaga que aparecer.</div>` +
-    guardar.map(d => `<div class="mbcard"><div class="tit"><span><b>${esc(d.nome)}</b></span><span class="mini">${retEmissao(d.emissao) ? "finalizado " + haQuanto(retEmissao(d.emissao)) : ""}</span></div>${retLinhaPedido(d)}
+    guardar.map(d => `<div class="mbcard"><div class="tit"><span><b>${esc(d.nome)}</b></span><span class="mini">${retEmissao(d.emissao) ? "finalizado " + haQuanto(retEmissao(d.emissao)) : ""}</span></div>${retLinhaPedido(d, true)}
       <div class="linha-bt" style="margin-top:6px;justify-content:flex-start;gap:6px;flex-wrap:wrap"><button class="bt pri" style="padding:4px 10px;font-size:13px" data-retguarda="${d.pedido}">📦 Guardar</button>
       <button class="bt sec" style="padding:4px 8px;font-size:12px" data-retbalcao="${d.pedido}">✔ Já levou (balcão)</button></div></div>`).join("") : `<p class="mini">Nada para guardar.</p>`);
   h += `<h3>✅ Nas vagas <small>(${(n => n + (n === 1 ? " cliente" : " clientes"))(naVaga.length)} · ${(n => n + (n === 1 ? " pedido" : " pedidos"))(naVaga.reduce((t, g) => t + g.ps.length, 0))})</small></h3>` + (naVaga.length ? naVaga.map(g => cartao(g)).join("") : `<p class="mini">Nenhuma vaga ocupada.</p>`);
   h += `<h3>🤝 Entregues hoje <small>(${entregues.length})</small></h3>` + (entregues.length ? `<table class="tab"><tr><th>Hora</th><th>Pedido</th><th>Cliente</th><th>Quem levou</th><th></th></tr>${entregues.map(d => `<tr><td>${hora(d.ret.entregue_em)}</td><td>${d.pedido}</td><td>${esc(d.nome)}</td>
-      <td>${esc(d.ret.entregue_a || d.ret.entregue_tipo || "")}</td><td class="mini">${d.ret.entregue_tipo === "balcao" ? "no balcão" : d.ret.com_codigo ? "✔ telefone conferido" : '<b style="color:#e67e00">sem conferir</b>'}${d.ret.guardado_em ? " · esperou " + Math.round((new Date(d.ret.entregue_em) - new Date(d.ret.guardado_em)) / 60000) + " min" : ""}</td></tr>`).join("")}</table>` : `<p class="mini">Nenhuma ainda.</p>`);
+      <td>${esc(d.ret.entregue_a || d.ret.entregue_tipo || "")}</td><td class="mini">${d.ret.entregue_tipo === "virou_entrega" ? "🚚 vai com o motoboy" : d.ret.entregue_tipo === "balcao" ? "no balcão" : d.ret.com_codigo ? "✔ telefone conferido" : '<b style="color:#e67e00">sem conferir</b>'}${d.ret.guardado_em ? " · esperou " + Math.round((new Date(d.ret.entregue_em) - new Date(d.ret.guardado_em)) / 60000) + " min" : ""}</td></tr>`).join("")}</table>` : `<p class="mini">Nenhuma ainda.</p>`);
   el.innerHTML = h;
   el.querySelectorAll("[data-retguarda]").forEach(b => b.onclick = () => retGuardar(Number(b.dataset.retguarda)));
   el.querySelectorAll("[data-retvem]").forEach(b => b.onclick = () => retVaiPassar(b.dataset.retvem));
   el.querySelectorAll("[data-retent]").forEach(b => b.onclick = () => retEntregar(b.dataset.retent, false));
+  el.querySelectorAll("[data-retvira]").forEach(b => b.onclick = () => retViraEntrega(Number(b.dataset.retvira)));
   el.querySelectorAll("[data-retbalcao]").forEach(b => b.onclick = () => retJaLevou(Number(b.dataset.retbalcao)));
 }
 // Vaga que o cliente já ocupa (mesmo cliente = mesma vaga) e os pedidos abertos dele
@@ -3919,8 +3945,9 @@ async function retAvisaCliente(d, pedidos, quem) {
 // Campo do balcão: leitor USB (bipe do papel), código de 4 números, nº do pedido, nome ou telefone
 async function retLido(v) {
   const e = N.entendeBalcao(v);
-  if (e.tipo === "codigo") { // 4 números = final do telefone do cliente (já confere)
+  if (e.tipo === "codigo") { // 4 números = final do telefone do cliente (já confere); se ninguém tiver, tenta como valor
     const ks = [...new Set(RET.lista.filter(d => retAberta(d) && N.confereFoneFinal(d.fones, e.codigo)).map(retChave))];
+    if (!ks.length) { const pv = RET.lista.filter(d => retAberta(d) && retCasa(d, e.codigo)); if (pv.length) { const kv = [...new Set(pv.map(retChave))]; return kv.length === 1 ? retEntregar(kv[0], false) : retEscolhe(kv, pv, false); } }
     if (!ks.length) return toast("Nenhuma retirada aberta com telefone terminado em " + e.codigo, 5000);
     if (ks.length === 1) return retEntregar(ks[0], true);
     return retEscolhe(ks, RET.lista.filter(d => retAberta(d) && ks.includes(retChave(d))), true);
@@ -3935,8 +3962,7 @@ async function retLido(v) {
     }
     return toast("Pedido não encontrado");
   }
-  const q = N.sem(e.texto), dig = e.texto.replace(/\D/g, "");
-  const achou = RET.lista.filter(d => retAberta(d) && (dig.length >= 4 ? (d.fones || []).some(f => (f.ddd + f.numero).includes(dig)) : N.sem(d.nome).includes(q)));
+  const achou = RET.lista.filter(d => retAberta(d) && retCasa(d, e.texto));
   const ks = [...new Set(achou.map(retChave))];
   if (!ks.length) return toast("Ninguém com \"" + e.texto + "\" nas retiradas abertas");
   if (ks.length === 1) return retEntregar(ks[0], false);
@@ -3956,4 +3982,68 @@ if ($("retBip")) {
     const i = c.querySelector("#jN"); setTimeout(() => i.focus(), 50);
     c.querySelector("#jS").onclick = () => { localStorage.setItem("ent_balcao_nome", i.value.trim()); fechaJanela(); desenhaRetiradas(); };
   });
+}
+
+// Retirada que virou ENTREGA (Wellington 16/12: hoje o endereço ia num papel de caneta para o motoboy).
+// A loja preenche endereço e frete; o pedido entra em Aguardando rota e, quando o motoboy bipar, já cai com o endereço e o frete certos.
+async function retViraEntrega(n) {
+  let d;
+  try { d = await retPedido(n); } catch (e) { return toast("Erro: " + e.message); }
+  if (!d) return toast("Pedido " + n + " não encontrado");
+  const ja = (await sql("select endereco, bairro, referencia from entregas.endereco_pedido where pedido = $1", [n]).catch(() => []))[0] || {};
+  const end0 = ja.endereco || d.endereco || "", bai0 = ja.bairro || d.bairro || "";
+  janela(`<h2>🚚 Retirada virou entrega</h2><div class="mini">Pedido ${n} · ${esc(d.nome)} · ${N.brl(d.total)} · ${esc(N.PAG_ROTULO[d.pag] || d.pag || "")}</div>
+    ${d.ret && d.ret.vaga ? `<p class="aviso" style="text-align:left">Tire o pedido da <b>VAGA ${d.ret.vaga}</b> e deixe junto das entregas.</p>` : ""}
+    <label>Endereço da entrega (rua, número, complemento)</label><input id="veEnd" style="width:100%;font-size:16px;padding:8px" value="${esc(end0)}">
+    <label>Bairro</label><input id="veBai" style="width:100%;font-size:16px;padding:8px" value="${esc(bai0)}">
+    <label>Referência / recado (opcional)</label><input id="veRef" style="width:100%;font-size:16px;padding:8px" value="${esc(ja.referencia || "")}" placeholder="ex.: casa azul, falar com Maria">
+    <label>Valor do frete (R$) <span class="mini">combinado com o cliente; 0 se for grátis</span></label><input id="veFrete" inputmode="decimal" style="width:100%;font-size:16px;padding:8px" placeholder="ex.: 8,00">
+    <p class="mini">O frete entra no valor que o motoboy cobra e presta conta.</p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="veOk">Mandar para entrega</button></div>`, c => {
+    setTimeout(() => c.querySelector("#veEnd").focus(), 50);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#veOk").onclick = async () => {
+      const end = c.querySelector("#veEnd").value.trim(), bai = c.querySelector("#veBai").value.trim(), ref = c.querySelector("#veRef").value.trim();
+      const fTxt = c.querySelector("#veFrete").value.trim(), frete = fTxt ? Number(fTxt.replace(/[^\d,.]/g, "").replace(",", ".")) : NaN;
+      if (!end) return toast("Digite o endereço");
+      if (!(frete >= 0 && frete <= 500)) return toast("Informe o valor do frete (0 se for grátis)");
+      try {
+        await sql(`insert into entregas.endereco_pedido(pedido, endereco, bairro, referencia, por) values ($1,$2,$3,$4,'loja')
+          on conflict (pedido) do update set endereco = excluded.endereco, bairro = excluded.bairro, referencia = excluded.referencia, por = 'loja', em = now()`, [n, end, bai || null, ref || null]);
+        await sql("insert into entregas.evento(tipo, pedido, dados) values ('frete_informado', $1, $2::jsonb)", [n, JSON.stringify({ frete, por: "loja" })]);
+        await sql("insert into entregas.evento(tipo, pedido, dados) values ('virou_entrega', $1, $2::jsonb)", [n, JSON.stringify({ on: true, endereco: end, bairro: bai, frete, por: retPor() })]);
+        await sql("insert into entregas.evento(tipo, pedido, dados) values ('virou_retirada', $1, $2::jsonb)", [n, JSON.stringify({ on: false, por: "loja" })]);
+        await sql(`insert into entregas.retirada(pedido, entregue_em, entregue_tipo, entregue_a, entregue_por) values ($1, now(), 'virou_entrega', 'Virou entrega', $2)
+          on conflict (pedido) do update set entregue_em = now(), entregue_tipo = 'virou_entrega', entregue_a = 'Virou entrega', entregue_por = excluded.entregue_por`, [n, retPor()]);
+        fechaJanela(); toast(`🚚 Pedido ${n} foi para Aguardando rota com o endereço e frete ${N.brl(frete)}`, 5000);
+        retRecarrega();
+      } catch (e) { toast("Erro: " + e.message, 5000); }
+    };
+  });
+}
+
+// Busca da expedição: nome, telefone (parte), valor (R$ 150 = 150,00 a 150,99; 150,50 exato), vendedor(a), nº
+function retCasa(d, txt) {
+  const t = String(txt || "").trim(), q = N.sem(t), dig = t.replace(/\D/g, "");
+  const mv = t.match(/^(?:R\$\s*)?(\d{1,6})(?:[.,](\d{1,2}))?$/i);
+  if (mv) {
+    const tot = Number(d.total || 0);
+    const valorOk = mv[2] != null ? Math.abs(tot - Number(mv[1] + "." + mv[2].padEnd(2, "0"))) < 0.005 : Math.floor(tot) === Number(mv[1]);
+    if (valorOk) return true;
+    if (mv[2] == null && dig.length >= 4 && (d.fones || []).some(f => (f.ddd + f.numero).includes(dig))) return true;
+    return String(d.pedido).includes(dig) && dig.length >= 3;
+  }
+  if (dig.length >= 4 && /^[\d\s().+-]+$/.test(t)) return (d.fones || []).some(f => (f.ddd + f.numero).includes(dig));
+  return q.split(/\s+/).filter(Boolean).every(w => N.sem([d.nome, d.contato, d.vendedor, d.ret && d.ret.vai_passar_quem].join(" ")).includes(w));
+}
+function retRecarrega() { if (document.body.classList.contains("so-ret")) carregaRetiradas(); else atualizaLoja(); }
+let retTimer = null;
+function abreRetiradas() {
+  document.body.classList.add("so-ret");
+  mostra("telaLoja");
+  const eu = document.querySelector("#telaLoja .eu"); if (eu) eu.textContent = "🏬 Retiradas · Expedição";
+  abaLoja("ret");
+  $("lojaAtual").textContent = "carregando…";
+  const vai = async () => { await carregaRetiradas(); $("lojaAtual").textContent = "atualizado " + hora(new Date()) + " · a cada 15 s"; };
+  vai(); clearInterval(retTimer); retTimer = setInterval(vai, 15000);
 }
