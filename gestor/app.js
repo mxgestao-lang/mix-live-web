@@ -1809,7 +1809,9 @@ async function escolherMotorista(cands) {
     <div class="mini"><b>${esc(d.nome || p.cliente || "")}</b> · ${esc(d.endereco || d.referencia || "sem endereço")}${d.bairro ? " · " + esc(d.bairro) : ""}</div>
     <div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")} · ${N.brl(d.total)}${p.situacao && p.situacao !== "FINALIZADO" ? ` · <b style="color:#c62828">no VR: ${esc(p.situacao)}</b>` : ""}</div>
     <div class="opcoes" style="grid-template-columns:1fr">${mbs.map(m => `<button class="bt sec" data-mot="${esc(m.nome)}"><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${m.veiculo === "van" ? " 🚐" : ""}</button>`).join("")}</div>
-    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jFora">✔ Dar baixa (Uber, mototáxi, terceirizado ou já entregue)</button></div>`, c => {
+    <div class="mini" style="margin-top:8px">Sem o app (o cliente recebe o aviso "saiu para entrega" quando o WhatsApp estiver ligado; na volta, bipe de novo para dar baixa):</div>
+    <div class="opcoes" style="grid-template-columns:1fr 1fr 1fr">${FORA_DO_APP.map(m => `<button class="bt sec" data-mot="${esc(m)}">🛵 ${esc(m)}</button>`).join("")}</div>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt sec" id="jFora">✔ Já foi entregue (baixa direto)</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#jFora").onclick = () => { fechaJanela(); entreguePorFora(n, d.pag, d.total); };
     c.querySelectorAll("[data-mot]").forEach(b => b.onclick = async () => {
@@ -1835,7 +1837,9 @@ function dialogPrestar(e) {
     : forma === "cartao" ? "Comprovante do cartão" : forma === "boleto" ? "Boleto / canhoto assinado" : (N.PAG_ROTULO[forma] || forma);
   janela(`<h2>Prestação — pedido ${e.pedido}</h2>
     <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
-    ${e.status === "rota" ? `<p class="aviso">Este pedido ainda está na rota. O motoboy precisa finalizar no app antes da prestação.</p><button class="bt sec" id="jTroca" style="width:100%">⇄ Trocar o motorista</button>`
+    ${e.status === "rota" ? `<p class="aviso">${semApp(e.motoboy) ? "Saiu com " + esc(e.motoboy) + " (sem o app). Ele voltou? Dê a baixa aqui." : "Este pedido ainda está na rota. O motoboy finaliza no app; use os botões abaixo só se ele não conseguir."}</p>
+         <div class="opcoes" style="grid-template-columns:1fr 1fr"><button class="bt pri" id="jBxEnt">✔ Entregue</button><button class="bt sec" id="jBxVolta">↩ Voltou sem entregar</button></div>
+         <button class="bt sec" id="jTroca" style="width:100%;margin-top:6px">⇄ Trocar o motorista</button>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
       : e.acerto_em ? `<p class="st entregue">${faltaPagar ? "Recebido até agora" : "✅ Já prestado"} ${hora(e.acerto_em)}${e.acerto_valor != null ? " · " + N.brl(e.acerto_valor) : ""}</p>${faltaPagar ? `<p class="aviso">Falta receber ${N.brl(faltaPagar)} (o certo era ${N.brl(v)}).</p>
          <label>Valor TOTAL recebido do motoboy neste pedido (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
@@ -1846,6 +1850,8 @@ function dialogPrestar(e) {
       ${precisa && (!e.acerto_em || faltaPagar) && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ ${faltaPagar ? "Receber o que falta" : "Recebido"}</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
     const troca = c.querySelector("#jTroca"); if (troca) troca.onclick = () => { fechaJanela(); passarEntregas(e.motoboy, [e.pedido]); };
+    const bxE = c.querySelector("#jBxEnt"); if (bxE) { bxE.onclick = () => baixaPelaLoja(e, true); if (semApp(e.motoboy)) setTimeout(() => bxE.focus(), 50); }
+    const bxV = c.querySelector("#jBxVolta"); if (bxV) bxV.onclick = () => baixaPelaLoja(e, false);
     // Pago junto com outro pedido do mesmo cliente (1.0.73): avisa para a loja conferir os dois
     sql("select dados->>'junto' as j from entregas.evento where tipo = 'entrega_finalizada' and pedido = $1 and dados ? 'junto' order by em desc limit 1", [e.pedido]).then(r => {
       const j = r[0] && JSON.parse(r[0].j || "[]").filter(p => Number(p) !== Number(e.pedido)); const el = c.querySelector("#jJunto");
@@ -1927,7 +1933,7 @@ function desenhaLoja() {
     <td class="st ${esc(e.status)}">${esc({ rota: "Na rota", entregue: "Entregue", nao_entregue: "Não entregue" }[e.status] || e.status)}${e.motivo ? "<div class=mini>" + esc(e.motivo) + "</div>" : ""}
       ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
       ${N.precisaPrestar(e) ? (e.acerto_em ? `<div class="mini" style="color:#0E7C3A">✅ prestado</div>` : `<button class="bt sec" style="padding:2px 6px;font-size:12px;color:#c62828" data-prest="${e.pedido}">⏳ prestar</button>`) : ""}</td>
-    <td>${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status === "nao_entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-denovo="${e.pedido}" title="Cliente pediu para entregar agora">↻ Entregar de novo</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
+    <td>${e.status === "rota" && semApp(e.motoboy) ? `<button class="bt pri" style="padding:4px 6px;font-size:12px" data-bxloja="${e.pedido}" title="Saiu sem o app: dar baixa">✔ Baixa</button>` : ""}${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status === "nao_entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-denovo="${e.pedido}" title="Cliente pediu para entregar agora">↻ Entregar de novo</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
     : `<div class="mini">${vazio}</div>`;
   const naRua = ents.filter(e => e.status !== "entregue"), entregues = ents.filter(e => e.status === "entregue");
   $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
@@ -1938,6 +1944,7 @@ function desenhaLoja() {
   document.querySelectorAll("[data-atr]").forEach(b => b.onclick = () => lojaAtribui(Number(b.dataset.atr), b.dataset.mb));
   document.querySelectorAll("[data-prio]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.prio)));
   document.querySelectorAll("[data-canc]").forEach(b => b.onclick = () => lojaCancela(Number(b.dataset.canc)));
+  document.querySelectorAll("[data-bxloja]").forEach(b => b.onclick = () => { const e = LOJA.ents.find(x => x.pedido === Number(b.dataset.bxloja)); if (e) dialogPrestar(e); });
   document.querySelectorAll("[data-denovo]").forEach(b => b.onclick = () => entregarDeNovo(LOJA.ents.find(x => x.pedido === Number(b.dataset.denovo))));
   document.querySelectorAll("[data-passa]").forEach(b => b.onclick = () => { const e = LOJA.ents.find(x => x.pedido === Number(b.dataset.passa)); passarEntregas(e.motoboy, [e.pedido]); });
   document.querySelectorAll("[data-passarota]").forEach(b => b.onclick = () => passarEntregas(b.dataset.passarota, LOJA.ents.filter(e => e.motoboy === b.dataset.passarota && e.status === "rota").map(e => e.pedido)));
@@ -3561,6 +3568,23 @@ function mudarEndereco(n, i, e) {
 // Entrega feita fora do app (van, outro entregador). Wellington 07/12: 14860 foi na van, pelo Josenildo.
 // 17/12: Uber, mototáxi e motoboy terceirizado (sem o app): a loja bipa na saída e já dá baixa; na volta bipa de novo para a prestação.
 const FORA_DO_APP = ["UBER", "MOTOTÁXI", "TERCEIRIZADO"];
+const semApp = mb => FORA_DO_APP.includes(mb) || !MOTOBOYS.some(m => m.nome === mb);
+// Saiu com Uber/mototáxi/terceirizado (status rota, o cliente recebe "saiu"): na volta a loja bipa e dá a baixa.
+// UPDATE rota -> entregue/nao_entregue dispara o gatilho do aviso "entregue" ao cliente (como no app). Depois segue para a prestação.
+async function baixaPelaLoja(e, entregue) {
+  const forma = e.forma_pag || e.pag || e.pag_previsto || null;
+  try {
+    const r = await sql(`update entregas.entrega set status = $2, finalizado_em = now(), forma_pag = coalesce(forma_pag, $3), motivo = $4, atualizado_em = now()
+      where pedido = $1 and status = 'rota' returning *`, [e.pedido, entregue ? "entregue" : "nao_entregue", forma, entregue ? null : "Voltou com o pedido"]);
+    if (!r.length) { fechaJanela(); return toast("Esse pedido não está mais na rota."); }
+    await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'entrega_finalizada', $2, $3::jsonb)",
+      [e.motoboy, e.pedido, JSON.stringify({ manual: true, por: "gestao", status: r[0].status, sem_app: semApp(e.motoboy) })]);
+    Object.assign(e, { status: r[0].status, finalizado_em: r[0].finalizado_em, forma_pag: r[0].forma_pag, motivo: r[0].motivo });
+    fechaJanela(); toast(entregue ? "✔ Pedido " + e.pedido + " entregue por " + e.motoboy : "↩ Pedido " + e.pedido + " voltou para a loja", 4000);
+    atualizaLoja();
+    if (N.precisaPrestar(e)) dialogPrestar(e); else setTimeout(() => { const b = $("lojaBip"); if (b) b.focus(); }, 100);
+  } catch (err) { toast("Erro: " + err.message); }
+}
 async function entreguePorFora(n, forma, total) {
   janela(`<h2>🚐 Pedido ${n}: dar baixa (quem levou?)</h2>
     <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Serve para Uber, mototáxi ou motoboy terceirizado (sem o app): bipe na saída e dê baixa. Se não for PIX, entra na prestação de quem levou: na volta, bipe o pedido de novo para receber.</p>
