@@ -1809,7 +1809,7 @@ async function escolherMotorista(cands) {
     <div class="mini"><b>${esc(d.nome || p.cliente || "")}</b> · ${esc(d.endereco || d.referencia || "sem endereço")}${d.bairro ? " · " + esc(d.bairro) : ""}</div>
     <div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")} · ${N.brl(d.total)}${p.situacao && p.situacao !== "FINALIZADO" ? ` · <b style="color:#c62828">no VR: ${esc(p.situacao)}</b>` : ""}</div>
     <div class="opcoes" style="grid-template-columns:1fr">${mbs.map(m => `<button class="bt sec" data-mot="${esc(m.nome)}"><span class="bolinha" style="background:${esc(m.cor)}"></span>${esc(m.nome)}${m.veiculo === "van" ? " 🚐" : ""}</button>`).join("")}</div>
-    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt sec" id="jFora">✔ Já foi entregue</button></div>`, c => {
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jFora">✔ Dar baixa (Uber, mototáxi, terceirizado ou já entregue)</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     c.querySelector("#jFora").onclick = () => { fechaJanela(); entreguePorFora(n, d.pag, d.total); };
     c.querySelectorAll("[data-mot]").forEach(b => b.onclick = async () => {
@@ -3559,15 +3559,18 @@ function mudarEndereco(n, i, e) {
   });
 }
 // Entrega feita fora do app (van, outro entregador). Wellington 07/12: 14860 foi na van, pelo Josenildo.
+// 17/12: Uber, mototáxi e motoboy terceirizado (sem o app): a loja bipa na saída e já dá baixa; na volta bipa de novo para a prestação.
+const FORA_DO_APP = ["UBER", "MOTOTÁXI", "TERCEIRIZADO"];
 async function entreguePorFora(n, forma, total) {
-  janela(`<h2>🚐 Pedido ${n} entregue sem bipar no app</h2>
-    <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Se não for PIX, entra na prestação de quem entregou.</p>
-    <label>Quem entregou<br><input id="vfNome" list="vfLista" value="${esc(localStorage.getItem("ent_vf_nome") || "JOSENILDO")}" style="width:100%;padding:8px;font-size:15px"></label>
-    <datalist id="vfLista">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<option value="${esc(m.nome)}">`).join("")}</datalist>
-    <div class="linha" style="gap:6px;flex-wrap:wrap;margin-top:6px">${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m.nome)}">${esc(m.nome)}</button>`).join("")}</div>
+  janela(`<h2>🚐 Pedido ${n}: dar baixa (quem levou?)</h2>
+    <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Serve para Uber, mototáxi ou motoboy terceirizado (sem o app): bipe na saída e dê baixa. Se não for PIX, entra na prestação de quem levou: na volta, bipe o pedido de novo para receber.</p>
+    <label>Quem levou<br><input id="vfNome" list="vfLista" value="${esc(localStorage.getItem("ent_vf_nome") || "UBER")}" style="width:100%;padding:8px;font-size:15px"></label>
+    <datalist id="vfLista">${FORA_DO_APP.concat(MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome)).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+    <div class="linha" style="gap:6px;flex-wrap:wrap;margin-top:6px">${FORA_DO_APP.map(m => `<button class="bt pri" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m)}">${esc(m)}</button>`).join("")}${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m.nome)}">${esc(m.nome)}</button>`).join("")}</div>
     <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="vfOk">Confirmar entregue</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
-    c.querySelectorAll("[data-vfmb]").forEach(b => b.onclick = () => { c.querySelector("#vfNome").value = b.dataset.vfmb; });
+    c.querySelectorAll("[data-vfmb]").forEach(b => b.onclick = () => { c.querySelector("#vfNome").value = b.dataset.vfmb; c.querySelector("#vfOk").onclick(); }); // 1 toque já dá baixa
+    c.querySelector("#vfNome").onkeydown = ev => { if (ev.key === "Enter") c.querySelector("#vfOk").onclick(); };
     c.querySelector("#vfOk").onclick = async () => {
       const nome = c.querySelector("#vfNome").value.trim().toUpperCase();
       if (!nome) return toast("Diga quem entregou.");
@@ -3576,7 +3579,9 @@ async function entreguePorFora(n, forma, total) {
           select $1, $2, 'entregue', now(), $3, $3, $4, 'Entregue fora do app', 'gestao' where not exists (select 1 from entregas.entrega where pedido = $1 and status <> 'cancelada') returning id`, [n, nome, forma || null, total || null]);
         if (!r.length) return toast("Esse pedido já está com um motoboy.");
         await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'baixa_manual', $2, $3::jsonb)", [nome, n, JSON.stringify({ por: "gestao" })]);
-        localStorage.setItem("ent_vf_nome", nome); fechaJanela(); toast("✔ Pedido " + n + " entregue por " + nome); atualizaLoja();
+        localStorage.setItem("ent_vf_nome", nome); fechaJanela();
+        toast("✔ Pedido " + n + " baixado com " + nome + (N.precisaPrestar({ status: "entregue", forma_pag: forma, pag: forma }) ? ". Na volta, bipe de novo para a prestação." : ""), 5000);
+        atualizaLoja(); setTimeout(() => { const b = $("lojaBip"); if (b) b.focus(); }, 100);
       } catch (e) { toast("Erro: " + e.message); }
     };
   });
