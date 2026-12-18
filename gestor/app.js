@@ -124,7 +124,7 @@ async function abreConexaoCifrada() {
   for (;;) {
     const soRet = /[?&]retiradas\b/.test(location.search);
     const senha = await new Promise(res => janela(soRet
-      ? `<h2>🔒 Mix Retiradas — senha da loja</h2><p>Só na primeira vez neste celular: digite a <b>senha da loja</b> (a mesma do gestor, quem tem é o Wellington).</p><p><b>Não é o PIN</b> do Lucas ou do Daniel: o PIN é pedido na tela seguinte.</p>
+      ? `<h2>🔒 Mix Retiradas — senha da loja</h2><p>Só na primeira vez neste celular: digite a <b>senha da loja</b> (a mesma do gestor, quem tem é o Wellington).</p><p>Depois é só tocar no seu nome.</p>
       <input id="jSenha" type="password" autocomplete="off"><div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="jSim">Entrar</button></div>`
       : `<h2>🔒 Mix Entregas — Gestão</h2><p>Digite a senha de acesso da loja (só na primeira vez neste computador).</p>
       <input id="jSenha" type="password" autocomplete="current-password"><div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="jSim">Entrar</button></div>`, cx => {
@@ -137,7 +137,7 @@ async function abreConexaoCifrada() {
       const chave = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b(c.salt), iterations: c.iter || 200000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
       const txt = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b(c.iv) }, chave, b(c.ct)));
       localStorage.setItem("ent_db", txt); return;
-    } catch (e) { toast(soRet && /^\d{4,6}$/.test(senha.trim()) ? "Aqui é a senha da LOJA, não o PIN. Peça ao Wellington para digitar a senha da loja uma vez." : "Senha da loja errada", 6000); }
+    } catch (e) { toast(soRet && /^\d{4,6}$/.test(senha.trim()) ? "Senha da loja errada. Peça ao Wellington para digitar a senha da loja uma vez neste celular." : "Senha da loja errada", 6000); }
   }
 }
 async function inicio() {
@@ -3896,29 +3896,20 @@ async function leitorWeb() {
   });
 }
 
-// Expedição: cada um entra com o seu PIN (tabela entregas.balcao), para o histórico mostrar quem guardou e quem entregou
+// Expedição: cada um toca no seu nome (tabela entregas.balcao), para o histórico mostrar quem guardou e quem entregou
 async function retLogin(trocar) {
+  // Wellington 18/12: sem PIN, só tocar no nome (quem guardou/entregou continua gravado)
   let nomes = [];
   try { nomes = (await sql("select nome from entregas.balcao where ativo order by nome")).map(r => r.nome); } catch (e) { return toast("Erro: " + e.message); }
-  janela(`<h2>🏬 Mix Retiradas</h2><p>Toque no seu nome e digite o seu PIN.</p>
-    <div class="opcoes" style="grid-template-columns:1fr 1fr">${nomes.map(n => `<button class="bt sec" data-bn="${esc(n)}">${esc(n.charAt(0) + n.slice(1).toLowerCase())}</button>`).join("")}</div>
-    <label>PIN</label><input id="jPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
-    <div class="linha-bt">${trocar ? `<button class="bt sec" id="jNao">Cancelar</button>` : ""}<button class="bt pri" id="jSim">Entrar</button></div>`, c => {
-    let nome = "";
-    c.querySelectorAll("[data-bn]").forEach(b => b.onclick = () => { nome = b.dataset.bn; c.querySelectorAll("[data-bn]").forEach(x => x.classList.toggle("pri", x === b)); c.querySelector("#jPin").focus(); });
+  const bonito = n => n.charAt(0) + n.slice(1).toLowerCase();
+  janela(`<h2>🏬 Mix Retiradas</h2><p>Quem está usando? Toque no seu nome.</p>
+    <div class="opcoes" style="grid-template-columns:1fr 1fr">${nomes.map(n => `<button class="bt pri" style="padding:18px" data-bn="${esc(n)}">${esc(bonito(n))}</button>`).join("")}</div>
+    ${trocar ? `<div class="linha-bt" style="grid-template-columns:1fr"><button class="bt sec" id="jNao">Cancelar</button></div>` : ""}`, c => {
+    c.querySelectorAll("[data-bn]").forEach(b => b.onclick = () => {
+      localStorage.setItem("ent_balcao_nome", bonito(b.dataset.bn)); localStorage.setItem("ent_balcao_ok", "1");
+      aoFecharJanela = null; fechaJanela(); desenhaRetiradas(); toast("Olá, " + bonito(b.dataset.bn) + "!");
+    });
     if (trocar) c.querySelector("#jNao").onclick = fechaJanela;
-    const entra = async () => {
-      const pin = c.querySelector("#jPin").value.trim();
-      if (!pin) return toast("Digite o seu PIN");
-      let ok;
-      try { ok = await sql("select nome from entregas.balcao where pin = $1 and ativo and ($2 = '' or nome = $2)", [pin, nome]); }
-      catch (e) { return toast("Erro ao conferir o PIN: " + e.message, 6000); }
-      if (!ok.length) return toast(nome ? "PIN errado para " + nome.charAt(0) + nome.slice(1).toLowerCase() : "PIN errado", 4000);
-      nome = ok[0].nome;
-      localStorage.setItem("ent_balcao_nome", nome.charAt(0) + nome.slice(1).toLowerCase()); localStorage.setItem("ent_balcao_ok", "1");
-      aoFecharJanela = null; fechaJanela(); desenhaRetiradas(); toast("Olá, " + localStorage.getItem("ent_balcao_nome") + "!");
-    };
-    c.querySelector("#jSim").onclick = entra; c.querySelector("#jPin").onkeydown = e => { if (e.key === "Enter") entra(); };
   }, trocar ? null : () => setTimeout(() => { if (!localStorage.getItem("ent_balcao_ok")) retLogin(); }, 300));
 }
 
