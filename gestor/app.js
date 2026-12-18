@@ -3257,6 +3257,7 @@ async function detalhePedido(x) {
     <div class="linha-tempo">${tl.map(t => `<div${t[2] ? ` class="tl-${t[2]}"` : ""}><span class="mini">${quando(t[0])}</span> · ${t[2] ? `<b>${esc(t[1])}</b>` : esc(t[1])}</div>`).join("") || '<div class="mini">Sem histórico</div>'}</div>
     ${p.observacao ? `<details><summary class="mini">Observação do pedido</summary><pre style="white-space:pre-wrap;font-size:13px">${esc(p.observacao)}</pre></details>` : ""}
     <div class="linha-bt" style="flex-wrap:wrap">
+      ${!x.e && (LOJA.pendTodos.some(d => d.pedido === x.n) || (LOJA.conferir || []).some(d => d.pedido === x.n) || !i.retirada) ? `<button class="bt pri" id="dQuem" style="width:100%">🛵 Quem vai levar?</button>` : ""}
       ${x.e && x.e.status === "rota" ? `<button class="bt sec" id="dPassa">⇄ Passar p/ outro</button><button class="bt sec" id="dMapa">Ver no mapa</button>` : ""}
       ${x.e && x.e.status === "nao_entregue" ? `<button class="bt sec" id="dDeNovo">↻ Entregar de novo</button>` : ""}
       ${x.e && N.precisaPrestar(x.e) && x.e.status !== "rota" ? `<button class="bt sec" id="dPrest">💰 Prestação</button>` : ""}
@@ -3269,6 +3270,7 @@ async function detalhePedido(x) {
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
     const on = (id, f) => { const b = c.querySelector(id); if (b) b.onclick = () => { fechaJanela(); f(); }; };
+    on("#dQuem", () => escolherMotorista([x.n])); // 18/12 (Wellington): escolher quem leva direto da pesquisa
     on("#dPassa", () => passarEntregas(x.e.motoboy, [x.n]));
     on("#dMapa", () => { FOCO_MB = null; focaMotoboy(x.e.motoboy); $("mapaLoja").scrollIntoView({ behavior: "smooth" }); });
     on("#dPrest", () => prestarLido(String(x.n)));
