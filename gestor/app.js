@@ -3229,7 +3229,7 @@ async function detalhePedido(x) {
     else if (!a.erro && Date.now() - new Date(a.criado_em) > 10 * 60000) tl.push([a.criado_em, `⏳ 📲 Aviso "${avTxt(a)}" ainda na fila (não saiu)`, "espera"]);
   });
   const saiu = avisos.find(a => a.t === "saiu");
-  links.forEach(l => { tl.push([l.criado_em, "🔗 Link de rastreio criado" + (!saiu ? "" : saiu.enviado_em ? " · ✅ enviado ao cliente (botão Acompanhar no aviso de saída)" : saiu.erro && !N.avisoErroNormal(saiu.erro) ? " · ✖ não enviado" : ""),
+  links.forEach(l => { tl.push([l.criado_em, "🔗 Link de rastreio criado" + (!saiu ? "" : saiu.enviado_em ? " · ✅ enviado ao cliente (botão no aviso de saída)" : saiu.erro && !N.avisoErroNormal(saiu.erro) ? " · ✖ não enviado" : ""),
     saiu && saiu.enviado_em ? "ok" : saiu && saiu.erro && !N.avisoErroNormal(saiu.erro) ? "ruim" : undefined]); if (l.aberto_em) tl.push([l.aberto_em, `👀 Cliente abriu o link de rastreio${l.aberturas > 1 ? " (" + l.aberturas + "x, última vez)" : ""}`]); });
   if (x.e) {
     tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
