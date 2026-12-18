@@ -1635,6 +1635,7 @@ function historicoManut(f, ctx) {
 /* =============== LOJA =============== */
 let FOCO_MIN = localStorage.getItem("ent_focoMin") === "1", TV = false, tvCtl = null, TOQUE_MAPA = 0;
 const MAIS_MB = new Set();
+const ROTA_ESPERA_MIN = 20; // pedido esperando 20+ min fica em vermelho em Aguardando rota
 let COMPARA = null, compCtl = null, FOCO_MB = null, focoCtl = null, PAUSAS = {}, MAPA_DIA = false, modoCtl = null;
 let mapaLoja = null, camLoja = null, lojaTimer = null, LOJA = { ents: [], pend: [], pos: [], trilha: [] }, primeiraVista = true;
 function diaLoja() { return $("lojaDia").value; }
@@ -2716,7 +2717,7 @@ async function analisaSaida(nome, g, proxima) {
     .map(e => Object.assign({ t: e.finalizado_em }, e.e_lat != null ? { lat: e.e_lat, lng: e.e_lng } : localEnt(e)));
   const trechos = N.trechosDaSaida(ini + 2 * 60000, feitasLoc, trilha);
   const minutos = Math.round((ultFim - ini) / 60000);
-  return Object.assign(a, { trechos, minutos, nome, ini, fim, rota: rota ? rota.numero : null, plano, linha: ruas.linha, pelasRuas: ruas.ruas, trilha, real, qtd: g.length, semLocal: g.length - com.length, acabou });
+  return Object.assign(a, { trechos, minutos, nome, ini, fim, rota: null, plano, linha: ruas.linha, pelasRuas: ruas.ruas, trilha, real, qtd: g.length, semLocal: g.length - com.length, acabou });
 }
 const NOTA_SEGUIU = { melhor: ["👍 Outro caminho, rendeu igual ou melhor", "#0E7C3A"], seguiu: ["✅ Seguiu a rota", "#0E7C3A"], parcial: ["⚠️ Seguiu em parte", "#e67e00"], outra: ["❌ Fez outro caminho", "#c62828"], sem_gps: ["— sem GPS", "#5f6b76"], gps_falho: ["📡 GPS incompleto", "#5f6b76"] };
 async function abrirSeguiu(soMb) {
