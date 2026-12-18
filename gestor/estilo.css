@@ -149,6 +149,10 @@ body { padding-top: env(safe-area-inset-top); }
 .res-busca:hover { border-color:var(--marca); }
 .linha-tempo { border-left:3px solid var(--marca); margin:8px 0 8px 6px; padding-left:12px; }
 .linha-tempo div { margin:6px 0; position:relative; } .linha-tempo div::before { content:""; position:absolute; left:-18px; top:5px; width:9px; height:9px; border-radius:50%; background:var(--marca); }
+.linha-tempo .tl-ok { color:#0E7C3A; } .linha-tempo .tl-ok::before { background:#0E7C3A; width:11px; height:11px; left:-19px; }
+.linha-tempo .tl-ruim { color:#c62828; } .linha-tempo .tl-ruim::before { background:#c62828; width:11px; height:11px; left:-19px; }
+.linha-tempo .tl-espera { color:#9a6b00; background:#fff6d6; border-radius:4px; } .linha-tempo .tl-espera::before { background:#e0a800; width:11px; height:11px; left:-19px; }
+.linha-tempo .tl-ok, .linha-tempo .tl-ruim, .linha-tempo .tl-espera { border-radius:4px; padding:2px 6px; margin-left:-6px; } .linha-tempo .tl-ok::before, .linha-tempo .tl-ruim::before, .linha-tempo .tl-espera::before { left:-13px; } .linha-tempo .tl-ok { background:#e5f4ea; } .linha-tempo .tl-ruim { background:#fdecec; }
 .st-pill { display:inline-block; padding:3px 10px; border-radius:12px; font-weight:700; font-size:14px; color:#fff; }
 
 .rotulo-cli { background:#fff; border:1px solid #305186; border-radius:6px; padding:1px 6px; font-weight:700; font-size:12px; color:#0F2F5C; box-shadow:0 1px 3px #0004; }

@@ -122,7 +122,11 @@ async function abreConexaoCifrada() {
   if (!c || conexao()) return;
   const b = t => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
   for (;;) {
-    const senha = await new Promise(res => janela(`<h2>🔒 Mix Entregas — Gestão</h2><p>Digite a senha de acesso da loja (só na primeira vez neste computador).</p>
+    const soRet = /[?&]retiradas\b/.test(location.search);
+    const senha = await new Promise(res => janela(soRet
+      ? `<h2>🔒 Mix Retiradas — senha da loja</h2><p>Só na primeira vez neste celular: digite a <b>senha da loja</b> (a mesma do gestor, quem tem é o Wellington).</p><p><b>Não é o PIN</b> do Lucas ou do Daniel: o PIN é pedido na tela seguinte.</p>
+      <input id="jSenha" type="password" autocomplete="off"><div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="jSim">Entrar</button></div>`
+      : `<h2>🔒 Mix Entregas — Gestão</h2><p>Digite a senha de acesso da loja (só na primeira vez neste computador).</p>
       <input id="jSenha" type="password" autocomplete="current-password"><div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="jSim">Entrar</button></div>`, cx => {
       const i = cx.querySelector("#jSenha"); setTimeout(() => i.focus(), 50);
       const ok = () => { const v = i.value; aoFecharJanela = null; fechaJanela(); res(v); };
@@ -133,7 +137,7 @@ async function abreConexaoCifrada() {
       const chave = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b(c.salt), iterations: c.iter || 200000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
       const txt = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b(c.iv) }, chave, b(c.ct)));
       localStorage.setItem("ent_db", txt); return;
-    } catch (e) { toast("Senha errada"); }
+    } catch (e) { toast(soRet && /^\d{4,6}$/.test(senha.trim()) ? "Aqui é a senha da LOJA, não o PIN. Peça ao Wellington para digitar a senha da loja uma vez." : "Senha da loja errada", 6000); }
   }
 }
 async function inicio() {
@@ -3385,18 +3389,19 @@ async function detalhePedido(x) {
       virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)" + (d.de_rota ? " · tirado da rota de " + d.de_rota : ""),
       virou_entrega: d.on === false ? "🏬 Voltou a ser retirada" : "🚚 Retirada virou entrega: " + (d.endereco || "") + (d.bairro ? " - " + d.bairro : "") + " · frete " + N.brl(Number(d.frete || 0)),
       nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
-      endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "🚐 Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✔ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: "✖ Não entregue: " + (d.motivo || ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
-    if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : "")]); });
+      endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "✅ Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✅ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: (d.motivo === "Voltar depois" ? "⏰ " : "✖ Não entregue: ") + (d.motivo || ""), voltar_depois: "⏰ Voltar depois" + (v.motoboy ? " · " + v.motoboy : "") + (d.obs ? " · " + d.obs : ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
+    const tom = { entrega_finalizada: "ok", baixa_manual: "ok", nao_entregue: d.motivo === "Voltar depois" ? "espera" : "ruim", voltar_depois: "espera", nova_tentativa: "espera" }[v.tipo];
+    if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : ""), tom]); });
   rotasDele.forEach(r => { tl.push([r.criada_em, `🗺️ Entrou na Rota ${r.numero} (pronta)` + (r.status === "cancelada" ? " · rota desfeita/reagrupada" : "")]);
     if (r.pega_em) tl.push([r.pega_em, `🗺️ Rota ${r.numero} pega por ${r.motoboy || "?"}`]); });
-  avisos.forEach(a => { if (a.enviado_em) tl.push([a.enviado_em, a.t === "saiu" ? "📲 Cliente avisado no WhatsApp: saiu para entrega" : "📲 Cliente avisado no WhatsApp: entregue"]); });
+  avisos.forEach(a => { if (a.enviado_em) tl.push([a.enviado_em, a.t === "saiu" ? "📲 Cliente avisado no WhatsApp: saiu para entrega" : "📲 Cliente avisado no WhatsApp: entregue", "ok"]); });
   const avErro = avisos.find(a => a.erro);
   links.forEach(l => { tl.push([l.criado_em, "🔗 Link de rastreio criado"]); if (l.aberto_em) tl.push([l.aberto_em, `👀 Cliente abriu o link de rastreio${l.aberturas > 1 ? " (" + l.aberturas + "x, última vez)" : ""}`]); });
   if (x.e) {
     tl.push([x.e.bipado_em, "🛵 Bipado por " + x.e.motoboy]);
     const tp = temposDe(x.e); if (tp.saida) tl.push([new Date(tp.saida).toISOString(), `🏁 Saiu da loja (GPS) · ficou ${tp.loja} min na loja depois do bipe`]);
-    if (x.e.finalizado_em) tl.push([x.e.finalizado_em, x.e.status === "entregue" ? `Entregue · ${N.PAG_ROTULO[x.e.forma_pag] || x.e.forma_pag || ""} ${x.e.valor_recebido ? N.brl(x.e.valor_recebido) : ""}` : "Não entregue: " + (x.e.motivo || "")]);
-    if (x.e.acerto_em) tl.push([x.e.acerto_em, "💰 Prestação recebida na loja " + N.brl(x.e.acerto_valor)]);
+    if (x.e.finalizado_em) tl.push([x.e.finalizado_em, x.e.status === "entregue" ? `✅ Entregue · ${N.PAG_ROTULO[x.e.forma_pag] || x.e.forma_pag || ""} ${x.e.valor_recebido ? N.brl(x.e.valor_recebido) : ""}` : "✖ Não entregue: " + (x.e.motivo || ""), x.e.status === "entregue" ? "ok" : "ruim"]);
+    if (x.e.acerto_em) tl.push([x.e.acerto_em, "✅ 💰 Prestação recebida na loja " + N.brl(x.e.acerto_valor), "ok"]);
   }
   tl.sort((a, b) => new Date(a[0]) - new Date(b[0]));
   const quando = t => new Date(t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" });
@@ -3406,13 +3411,17 @@ async function detalhePedido(x) {
     ${esc(i.endereco || "Endereço não informado")}${i.bairro ? " · " + esc(i.bairro) : ""}${i.referencia ? `<br><span class="mini">${esc(i.referencia)}</span>` : ""}</p>
     <p class="mini">Valor ${N.brl(Number(p.total || i.total || 0))} · ${esc(N.PAG_ROTULO[(x.e && x.e.forma_pag) || i.pag || N.formaDe(i)] || "")}${i.troco ? " · " + esc(i.troco) : ""}${x.rota ? " · Rota " + x.rota.numero : ""}</p>
     ${(() => { const pv = previsaoDe(x); if (!pv) return "";
-      const cor = { feito: "#0E7C3A", rua: "#305186", loja: "#e67e00", amanha: "#6a1b9a", parado: "#5f6b76" }[pv.tipo] || "#5f6b76";
-      return `<div class="previsao" style="border-left:4px solid ${cor};background:#f4f6fb;padding:8px 10px;border-radius:6px;margin:6px 0">
-        <b>🕒 ${pv.tipo === "feito" || pv.tipo === "parado" ? esc(pv.texto) : "Previsão de entrega: " + esc(pv.texto)}</b>${pv.motivo ? `<div class="mini">${esc(pv.motivo)}</div>` : ""}
+      const naoEnt = x.e && x.e.status === "nao_entregue", depois = x.e && x.e.motivo === "Voltar depois";
+      const cor = depois ? "#b58100" : naoEnt ? "#c62828" : { feito: "#0E7C3A", rua: "#305186", loja: "#e67e00", amanha: "#6a1b9a", parado: "#5f6b76" }[pv.tipo] || "#5f6b76";
+      const fundo = depois ? "#fff6d6" : naoEnt ? "#fdecec" : pv.tipo === "feito" ? "#e5f4ea" : "#f4f6fb";
+      const icone = depois ? "⏰" : naoEnt ? "✖" : pv.tipo === "feito" ? "✅" : "🕒";
+      const forte = depois || naoEnt || pv.tipo === "feito";
+      return `<div class="previsao" style="border-left:4px solid ${cor};background:${fundo};padding:8px 10px;border-radius:6px;margin:6px 0">
+        <b${forte ? ` style="color:${cor}"` : ""}>${icone} ${pv.tipo === "feito" || pv.tipo === "parado" ? esc(pv.texto) : "Previsão de entrega: " + esc(pv.texto)}</b>${pv.motivo ? `<div class="mini">${esc(pv.motivo)}</div>` : ""}
         ${pv.de ? `<div class="mini">Estimativa pelo ritmo dos últimos 7 dias${x.e && x.e.motoboy && RITMO_MB && RITMO_MB[x.e.motoboy] ? " de " + esc(x.e.motoboy) : " dos motoboys"} (≈${Math.round((Object.assign({}, N.RITMO, (RITMO_MB || {})[(x.e || {}).motoboy] || {})).entre)} min por entrega).</div>` : ""}</div>`; })()}
     ${avErro ? `<p class="mini" style="color:#c62828">⚠️ Aviso no WhatsApp não chegou: ${esc(avErro.erro)}${avErro.fone ? " (" + esc(avErro.fone) + ")" : ""}</p>` : ""}
     <div class="mini" style="margin-top:6px"><b>Histórico</b></div>
-    <div class="linha-tempo">${tl.map(t => `<div><span class="mini">${quando(t[0])}</span> · ${esc(t[1])}</div>`).join("") || '<div class="mini">Sem histórico</div>'}</div>
+    <div class="linha-tempo">${tl.map(t => `<div${t[2] ? ` class="tl-${t[2]}"` : ""}><span class="mini">${quando(t[0])}</span> · ${t[2] ? `<b>${esc(t[1])}</b>` : esc(t[1])}</div>`).join("") || '<div class="mini">Sem histórico</div>'}</div>
     ${p.observacao ? `<details><summary class="mini">Observação do pedido</summary><pre style="white-space:pre-wrap;font-size:13px">${esc(p.observacao)}</pre></details>` : ""}
     <div class="linha-bt" style="flex-wrap:wrap">
       ${x.e && x.e.status === "rota" ? `<button class="bt sec" id="dPassa">⇄ Passar p/ outro</button><button class="bt sec" id="dMapa">Ver no mapa</button>` : ""}
@@ -4120,7 +4129,7 @@ async function leitorWeb() {
 async function retLogin(trocar) {
   let nomes = [];
   try { nomes = (await sql("select nome from entregas.balcao where ativo order by nome")).map(r => r.nome); } catch (e) { return toast("Erro: " + e.message); }
-  janela(`<h2>🏬 Mix Retiradas</h2><p>Quem está usando?</p>
+  janela(`<h2>🏬 Mix Retiradas</h2><p>Toque no seu nome e digite o seu PIN.</p>
     <div class="opcoes" style="grid-template-columns:1fr 1fr">${nomes.map(n => `<button class="bt sec" data-bn="${esc(n)}">${esc(n.charAt(0) + n.slice(1).toLowerCase())}</button>`).join("")}</div>
     <label>PIN</label><input id="jPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
     <div class="linha-bt">${trocar ? `<button class="bt sec" id="jNao">Cancelar</button>` : ""}<button class="bt pri" id="jSim">Entrar</button></div>`, c => {
@@ -4129,9 +4138,12 @@ async function retLogin(trocar) {
     if (trocar) c.querySelector("#jNao").onclick = fechaJanela;
     const entra = async () => {
       const pin = c.querySelector("#jPin").value.trim();
-      if (!nome) return toast("Toque no seu nome");
-      const ok = await sql("select nome from entregas.balcao where nome = $1 and pin = $2 and ativo", [nome, pin]).catch(() => []);
-      if (!ok.length) return toast("PIN errado");
+      if (!pin) return toast("Digite o seu PIN");
+      let ok;
+      try { ok = await sql("select nome from entregas.balcao where pin = $1 and ativo and ($2 = '' or nome = $2)", [pin, nome]); }
+      catch (e) { return toast("Erro ao conferir o PIN: " + e.message, 6000); }
+      if (!ok.length) return toast(nome ? "PIN errado para " + nome.charAt(0) + nome.slice(1).toLowerCase() : "PIN errado", 4000);
+      nome = ok[0].nome;
       localStorage.setItem("ent_balcao_nome", nome.charAt(0) + nome.slice(1).toLowerCase()); localStorage.setItem("ent_balcao_ok", "1");
       aoFecharJanela = null; fechaJanela(); desenhaRetiradas(); toast("Olá, " + localStorage.getItem("ent_balcao_nome") + "!");
     };
