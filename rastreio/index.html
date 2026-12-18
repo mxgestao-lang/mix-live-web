@@ -32,8 +32,6 @@
   .moto { font-size:30px; line-height:30px; text-align:center; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
   .loja img { width:54px; height:54px; object-fit:contain; }
   .mini { font-size:12px; color:#7a8295; }
-  .bt-local { display:block; width:100%; border:0; border-radius:12px; padding:14px; font-size:16px; font-weight:700; background:var(--rosa); color:#fff; margin-top:10px; }
-  .bt-local:disabled { opacity:.6; }
   footer { text-align:center; font-size:12px; color:#8a93a6; padding:10px 0 24px; }
 </style>
 </head>
@@ -49,12 +47,6 @@
       <div class="passo" data-p="3"><i>🛵</i>A caminho</div>
       <div class="passo" data-p="4"><i>🏠</i>Entregue</div>
     </div>
-  </div>
-  <div class="card oculto" id="cardLocal">
-    <p class="status" style="font-size:18px">📍 Ajude o motoboy a chegar</p>
-    <p class="sub">Se você <b>está agora no endereço da entrega</b>, toque no botão para mandar a sua localização. Só use se estiver no local.</p>
-    <button class="bt-local" id="btLocal">Estou no local da entrega</button>
-    <p class="mini" id="localInfo" style="margin:8px 0 0"></p>
   </div>
   <div class="card oculto" id="cardMapa"><div id="mapa"></div><p class="mini" id="posInfo" style="margin:8px 0 0"></p></div>
   <footer id="rodape">Atualiza sozinho a cada 20 segundos.</footer>
@@ -105,7 +97,6 @@ async function atualiza() {
     $("passos").classList.add("oculto"); $("cardMapa").classList.add("oculto"); return;
   }
   document.title = "MIX · Pedido " + d.pedido;
-  cardLocal(d);
   if (d.status === "entregue") {
     passos(4, true); $("status").textContent = "✅ Pedido " + d.pedido + " entregue"; $("sub").textContent = "Entregue às " + hora(d.em) + ". Obrigado por comprar na MIX!";
     $("cardMapa").classList.add("oculto"); return;
@@ -128,28 +119,6 @@ async function atualiza() {
   }
   agenda(20000);
 }
-// Cliente manda a localização (13/12): grava só por entregas.rastreio_local(token, lat, lng, precisão)
-async function mandaLocal() {
-  const b = $("btLocal"), info = $("localInfo");
-  if (!navigator.geolocation) { info.textContent = "Este celular não permite mandar a localização."; return; }
-  b.disabled = true; info.textContent = "Pegando a sua localização…";
-  navigator.geolocation.getCurrentPosition(async pos => {
-    const c = pos.coords;
-    if (c.accuracy > 100) { b.disabled = false; info.textContent = "A localização está imprecisa (" + Math.round(c.accuracy) + " m). Vá para perto de uma janela ou para fora e tente de novo."; return; }
-    try {
-      const r = await fetch("https://" + HOST + "/sql", { method: "POST",
-        headers: { "Neon-Connection-String": CONN, "Neon-Raw-Text-Output": "true", "Neon-Array-Mode": "false" },
-        body: JSON.stringify({ query: "select entregas.rastreio_local($1, $2, $3, $4) as r", params: [token, c.latitude, c.longitude, c.accuracy] }) });
-      const j = await r.json(); let v = j.rows && j.rows[0] && j.rows[0].r; if (typeof v === "string") v = JSON.parse(v);
-      if (v && v.ok) { info.textContent = ""; $("cardLocal").innerHTML = '<p class="status" style="font-size:18px">✅ Localização enviada</p><p class="sub">O motoboy vai direto para onde você está. Obrigado!</p>'; return; }
-      b.disabled = false;
-      info.textContent = { impreciso: "A localização está imprecisa. Tente de novo ao ar livre.", longe: "Esta localização está fora da nossa área de entrega.", finalizado: "Esta entrega já foi concluída.", limite: "Você já mandou a localização várias vezes." }[v && v.motivo] || "Não deu para mandar agora. Tente de novo.";
-    } catch (e) { b.disabled = false; info.textContent = "Sem conexão agora. Tente de novo."; }
-  }, () => { b.disabled = false; info.textContent = "Não foi possível pegar a localização. Permita o acesso à localização e tente de novo."; },
-  { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-}
-$("btLocal").onclick = mandaLocal;
-function cardLocal(d) { $("cardLocal").classList.toggle("oculto", !(d && d.ok && d.local === false && ["separando", "rota_pronta", "a_caminho"].includes(d.status))); }
 function agenda(ms) { clearTimeout(timer); timer = setTimeout(atualiza, ms); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) atualiza(); });
 atualiza();

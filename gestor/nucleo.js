@@ -168,7 +168,7 @@
   function chavesLocal(d) {
     const k = [];
     if (!d.generico && d.id_cliente) k.push("cli:" + d.id_cliente);
-    d.fones.forEach(f => { if (f.numero.length >= 8) k.push("tel:" + f.numero.slice(-8)); });
+    d.fones.forEach(f => { if (f.numero.length >= 8 && !FONES_LOJA.has(f.numero.slice(-8))) k.push("tel:" + f.numero.slice(-8)); }); // fixo da loja não é do cliente
     // chave nova (rua|número|bairro, sem complemento) primeiro; a antiga (texto inteiro) continua valendo para leitura
     const kn = chaveEndereco(d.endereco, d.bairro);
     if (kn) k.push(kn);
@@ -608,12 +608,32 @@
   // Pedido de RETIRADA do mesmo cliente que o motoboy bipou: acha o pedido com endereço com que ele vai junto
   // (Wellington 15/12: o 2º pedido sai como retirada para não cobrar o frete duas vezes). Mesmo código de cliente,
   // ou, no consumidor final (1/300/800, vários clientes no mesmo código), só pelo mesmo celular.
+  // Fixo da loja (33225612) vem no cadastro do consumidor final e às vezes na observação: nunca é o fone do cliente
+  // (17/12: junções erradas 15947+15929 e 16106+16094 em clientes diferentes)
+  const FONES_LOJA = new Set(["33225612"]);
+  const foneCliente8 = f => { const n = String((f && f.numero) || "").slice(-8); return n.length >= 8 && !FONES_LOJA.has(n) ? n : null; };
   function parceiroJunto(alvo, lista) {
-    const fs = new Set((alvo.fones || []).map(f => f.numero).filter(n => n.length >= 8).map(n => n.slice(-8)));
+    const fs = new Set((alvo.fones || []).map(foneCliente8).filter(Boolean));
     const ok = x => Number(x.pedido) !== Number(alvo.pedido) && x.endereco && !x.retirada && (
       (!alvo.generico && !x.generico && alvo.id_cliente && Number(x.id_cliente) === Number(alvo.id_cliente)) ||
-      (x.fones || []).some(f => f.numero.length >= 8 && fs.has(f.numero.slice(-8))));
+      (x.fones || []).some(f => { const n = foneCliente8(f); return n && fs.has(n); }));
     return (lista || []).find(ok) || null;
+  }
+  // Primeiro nome do cliente (sem "CONSUMIDOR FINAL"/"FINAL"), para conferir a escolha manual do "vai junto"
+  const PALAVRAS_GEN = new Set(["CONSUMIDOR", "FINAL", "CLIENTE", "SR", "SRA", "DONA", "SEU", "DE", "DA", "DO", "DOS", "DAS"]);
+  function primeiroNome(n) { return sem(n || "").replace(/[^A-Z ]/g, " ").split(/\s+/).find(w => w.length >= 3 && !PALAVRAS_GEN.has(w)) || ""; }
+  function mesmoNome(a, b) { const x = primeiroNome(a && a.nome), y = primeiroNome(b && b.nome); return !!x && x === y; }
+  // Lista para o motoboy escolher de qual pedido a retirada vai junto (quando não achou sozinho). Antes (até 1.0.85) mostrava
+  // TODOS os pedidos da rota e um toque juntava clientes diferentes (16/12 ANA→DAYANE, 17/12 MARIA ELISANGELA→KALINE).
+  // Agora: só os do mesmo nome ou mesmo celular; se a observação diz JUNTO, mostra todos, mas o app confirma quando o nome não bate.
+  function opcoesJunto(alvo, lista) {
+    const fs = new Set((alvo.fones || []).map(foneCliente8).filter(Boolean));
+    const liga = x => mesmoNome(alvo, x) || (x.fones || []).some(f => { const n = foneCliente8(f); return n && fs.has(n); }) ||
+      (!alvo.generico && !x.generico && alvo.id_cliente && Number(x.id_cliente) === Number(alvo.id_cliente));
+    const ok = (lista || []).filter(x => Number(x.pedido) !== Number(alvo.pedido) && x.endereco && !x.juntoDe);
+    const certos = ok.filter(liga);
+    if (vaiJuntoNaObs(alvo.obs)) return ok.slice().sort((a, b) => liga(b) - liga(a));
+    return certos;
   }
   // A vendedora escreveu na observação que vai junto com o outro ("IR JUNTO COM O OUTRO", "VITORIA JUNTO COM O OUTRO")
   const vaiJuntoNaObs = obs => /\bJUNTO\b/.test(sem(obs || ""));
@@ -1008,7 +1028,19 @@
     return { fase: r.vai_passar_em ? "caminho" : "pronto", min, esquecido: min >= RETIRADA.ESQUECIDO_MIN, diaInteiro: min >= 24 * 60 };
   }
 
-  const api = { RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  // 17/12 (Wellington): histórico do pedido mostra ✖ vermelho com o motivo quando o aviso do WhatsApp não saiu.
+  // "Normal" = não é falha (pedido já entregue antes do aviso "saiu", não entregue não avisa).
+  function avisoErroNormal(erro) { return /^(ja finalizado|nao avisa nao entregue|loja não quis avisar)$/i.test(String(erro || "").trim()); }
+  function motivoAviso(erro) {
+    const e = String(erro || "");
+    if (/sem celular/i.test(e)) return "pedido sem celular";
+    if (/sem whatsapp/i.test(e)) return "número sem WhatsApp";
+    if (/expirou|nao reenviado|parado/i.test(e)) return "o WhatsApp da loja estava parado e o aviso perdeu a hora";
+    if (/403|Unauthori/i.test(e)) return "WhatsApp oficial bloqueado (Gupshup)";
+    if (/fetch failed|timeout|aborted/i.test(e)) return "sem internet no PC do caixa";
+    return e.slice(0, 80);
+  }
+  const api = { avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
