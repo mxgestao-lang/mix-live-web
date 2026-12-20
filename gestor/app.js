@@ -1797,7 +1797,7 @@ async function prestarLido(lido) {
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
         where e.status <> 'cancelada' and e.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(cands)]);
-      for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { e = Object.assign(montaItem(r), { motoboy: r.motoboy }); break; } }
+      for (const c of cands) { const r = rows.find(x => Number(x.pedido) === c); if (r) { e = Object.assign(montaItem(r), { motoboy: r.motoboy, bipado_em: r.bipado_em }); break; } }
     } catch (err) { return toast("Erro: " + err.message); }
   }
   if (!e) return escolherMotorista(cands);
@@ -1846,6 +1846,8 @@ function dialogPrestar(e) {
   janela(`<h2>Prestação — pedido ${e.pedido}</h2>
     <div class="mini"><span class="bolinha" style="background:${esc(corMb(e.motoboy))}"></span><b>${esc(e.motoboy)}</b> · ${esc(e.nome)} · ${esc({ rota: "Na rota", entregue: "Entregue " + hora(e.finalizado_em), nao_entregue: "Não entregue: " + (e.motivo || "") }[e.status] || e.status)}</div>
     ${e.status === "rota" ? `<p class="aviso">${semApp(e.motoboy) ? "Saiu com " + esc(e.motoboy) + " (sem o app). Ele voltou? Dê a baixa aqui." : "Este pedido ainda está na rota. O motoboy finaliza no app; use os botões abaixo só se ele não conseguir."}</p>
+         <label>Quando foi entregue / voltou</label><input id="jQuando" type="datetime-local" value="${horaSugeridaBaixa(e)}" style="width:100%;padding:6px;font-size:15px">
+         ${e.bipado_em && paraCampoHora(e.bipado_em).slice(0, 10) !== hojeLocal() ? `<p class="mini" style="color:#b26a00">Saiu em ${esc(paraCampoHora(e.bipado_em).slice(0, 10).split("-").reverse().join("/"))}: confira o dia e a hora antes de dar a baixa.</p>` : ""}
          <div class="opcoes" style="grid-template-columns:1fr 1fr"><button class="bt pri" id="jBxEnt">✔ Entregue</button><button class="bt sec" id="jBxVolta">↩ Voltou sem entregar</button></div>
          <button class="bt sec" id="jTroca" style="width:100%;margin-top:6px">⇄ Trocar o motorista</button>`
       : !precisa ? `<p>${esc(N.PAG_ROTULO[forma] || "Pagamento")}: não precisa de prestação de contas.</p>`
@@ -1853,13 +1855,16 @@ function dialogPrestar(e) {
          <label>Valor TOTAL recebido do motoboy neste pedido (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}"><p class="aviso" id="jDif"></p>` : ""}`
       : `<p><b>${esc(oQue)}</b></p>${devolver && !Number(e.troco_levado) ? "" : `<label>Valor recebido do motoboy (R$)</label><input id="jVal" type="number" step="0.01" inputmode="decimal" value="${v.toFixed(2)}">`}
          <p class="aviso" id="jDif"></p>`}
+    ${e.status === "entregue" || e.status === "nao_entregue" ? `<button class="bt sec" id="jHora" style="width:100%;margin-top:6px;font-size:13px">🕒 Corrigir data/hora da entrega</button>` : ""}
     <p class="mini" id="jJunto"></p>
     <div class="linha-bt">${e.acerto_em ? `<button class="bt sec" id="jDesf">Desfazer</button>` : `<button class="bt sec" id="jNao">Fechar</button>`}
       ${precisa && (!e.acerto_em || faltaPagar) && e.status !== "rota" ? `<button class="bt pri" id="jSim">✔ ${faltaPagar ? "Receber o que falta" : "Recebido"}</button>` : `<button class="bt pri" id="jFecha">OK</button>`}</div>`, c => {
     const fecha = c.querySelector("#jNao") || c.querySelector("#jFecha"); if (fecha) fecha.onclick = fechaJanela;
     const troca = c.querySelector("#jTroca"); if (troca) troca.onclick = () => { fechaJanela(); passarEntregas(e.motoboy, [e.pedido]); };
-    const bxE = c.querySelector("#jBxEnt"); if (bxE) { bxE.onclick = () => baixaPelaLoja(e, true); if (semApp(e.motoboy)) setTimeout(() => bxE.focus(), 50); }
-    const bxV = c.querySelector("#jBxVolta"); if (bxV) bxV.onclick = () => baixaPelaLoja(e, false);
+    const quandoBx = () => doCampoHora((c.querySelector("#jQuando") || {}).value) || new Date();
+    const bxE = c.querySelector("#jBxEnt"); if (bxE) { bxE.onclick = () => baixaPelaLoja(e, true, quandoBx()); if (semApp(e.motoboy)) setTimeout(() => bxE.focus(), 50); }
+    const bxV = c.querySelector("#jBxVolta"); if (bxV) bxV.onclick = () => baixaPelaLoja(e, false, quandoBx());
+    const bxH = c.querySelector("#jHora"); if (bxH) bxH.onclick = () => corrigeHoraEntrega(e);
     // Pago junto com outro pedido do mesmo cliente (1.0.73): avisa para a loja conferir os dois
     sql("select dados->>'junto' as j from entregas.evento where tipo = 'entrega_finalizada' and pedido = $1 and dados ? 'junto' order by em desc limit 1", [e.pedido]).then(r => {
       const j = r[0] && JSON.parse(r[0].j || "[]").filter(p => Number(p) !== Number(e.pedido)); const el = c.querySelector("#jJunto");
@@ -2393,7 +2398,7 @@ async function carregaCustos(c) {
     // despesas lançadas no período
     if (mt.length) html.push(`<h3>🔧 Manutenção e outras despesas (${mt.length})</h3><table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Tipo</th><th>Valor</th><th>KM</th><th></th></tr>${mt.slice().reverse().map(r => `<tr>
       <td>${dataBR(r.dia)}</td><td>${esc(r.motoboy || "—")}</td><td>${N.tipoManut(r.tipo).ic} ${esc(N.tipoManut(r.tipo).rotulo)}${r.descricao ? `<div class="mini">${esc(r.descricao)}</div>` : ""}</td>
-      <td>${N.brl(r.valor || 0)}</td><td>${r.km ? num(r.km, 0) : "—"}</td><td>${r.tem_foto === true || r.tem_foto === "t" || r.tem_foto === "true" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-cfoto="manutencao:${r.id}">📷</button>` : ""}</td></tr>`).join("")}</table>`);
+      <td>${N.brl(r.valor || 0)}</td><td>${r.km ? num(r.km, 0) : "—"}</td><td>${r.tem_foto === true || r.tem_foto === "t" || r.tem_foto === "true" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-cfoto="manutencao:${r.id}">📷</button>` : ""}<button class="bt sec" style="padding:2px 6px;font-size:12px" data-edesp="${r.id}" title="Corrigir motoboy, valor ou data">✏️</button></td></tr>`).join("")}</table>`);
     // galeria dos cupons
     html.push(`<h3>📷 Fotos dos cupons ${fotos.length ? `<small class="mini">(${fotos.length} mais recentes)</small>` : ""}</h3>${fotos.length ? `<div class="galeria">${fotos.map(f => `<button class="gfoto" data-gal="${f.tab}:${f.id}">
       <img loading="lazy" alt="" src="data:image/jpeg;base64,${f.jpeg}"><span>${f.tab === "abastecimento" ? "⛽" : N.tipoManut(f.rotulo).ic} ${esc(f.motoboy || "")} · ${new Date(f.em).toLocaleDateString("pt-BR").slice(0, 5)}${f.valor ? " · " + N.brl(f.valor) : ""}</span></button>`).join("")}</div>` : `<div class="mini">Nenhuma foto no período.</div>`}`);
@@ -2402,7 +2407,44 @@ async function carregaCustos(c) {
     corpo.querySelectorAll("[data-gal]").forEach(b => b.onclick = () => { const f = FOT[b.dataset.gal]; verImagem(f.jpeg, (f.tab === "abastecimento" ? "⛽ Abastecimento" : N.tipoManut(f.rotulo).ic + " " + N.tipoManut(f.rotulo).rotulo) + " · " + f.motoboy + " · " + new Date(f.em).toLocaleDateString("pt-BR")); });
     corpo.querySelectorAll("[data-cfoto]").forEach(b => b.onclick = () => { const [t, id] = b.dataset.cfoto.split(":"); fotoDe(t, id, t === "abastecimento" ? "⛽ Abastecimento" : "🔧 Manutenção"); });
     corpo.querySelectorAll("[data-oleomb]").forEach(b => b.onclick = () => frotaJanela());
+    corpo.querySelectorAll("[data-edesp]").forEach(b => b.onclick = () => { const r = mt.find(x => String(x.id) === b.dataset.edesp); if (r) editaDespesa(r, () => custosJanela()); });
   } catch (e) { corpo.textContent = "Erro: " + e.message; }
+}
+// Corrigir uma despesa/manutenção já lançada (Wellington 20/12: lançou na Loja o pagamento do terceirizado e não conseguia passar para ele)
+function editaDespesa(r, depois) {
+  const mbs = MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome).concat(FORA_DO_APP, ["LOJA"]);
+  if (r.motoboy && !mbs.includes(r.motoboy)) mbs.unshift(r.motoboy);
+  const dia = paraCampoHora(r.em).slice(0, 10);
+  janela(`<h2>✏️ Corrigir despesa</h2>
+    <div class="mini">${N.tipoManut(r.tipo).ic} ${esc(N.tipoManut(r.tipo).rotulo)}${r.placa ? " · " + esc(r.placa) : ""}</div>
+    <label>Motoboy / veículo</label><select id="edMb">${mbs.map(n => `<option value="${esc(n)}"${n === r.motoboy ? " selected" : ""}>${n === "LOJA" ? "Loja (geral)" : esc(n)}${FORA_DO_APP.includes(n) ? " (sem o app)" : ""}</option>`).join("")}</select>
+    <label>Valor (R$)</label><input id="edValor" type="number" step="0.01" inputmode="decimal" value="${Number(r.valor || 0).toFixed(2)}">
+    <label>Data</label><input id="edData" type="date" value="${dia}">
+    <label>Descrição</label><input id="edDesc" maxlength="200" value="${esc(r.descricao || "")}">
+    <p class="aviso" id="edErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="edApaga" style="color:#c62828">🗑 Apagar</button><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    const err = t => c.querySelector("#edErr").textContent = t, volta = () => depois ? depois() : fechaJanela();
+    c.querySelector("#jNao").onclick = volta;
+    c.querySelector("#jSim").onclick = async () => {
+      const mb = c.querySelector("#edMb").value, valor = Number(c.querySelector("#edValor").value.replace(",", ".")), data = c.querySelector("#edData").value || dia;
+      if (!(valor >= 0)) return err("Informe o valor.");
+      const em = data === dia ? r.em : new Date(data + "T12:00:00-03:00").toISOString();
+      const placa = mb === r.motoboy ? r.placa || null : (MOTOBOYS.find(m => m.nome === mb) || {}).placa || null;
+      try {
+        await sql("update entregas.manutencao set motoboy = $2, placa = $3, valor = $4, em = $5, descricao = $6 where id = $1", [r.id, mb, placa, valor, em, c.querySelector("#edDesc").value.trim() || null]);
+        await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1, 'despesa_corrigida', $2::jsonb)", [mb, JSON.stringify({ id: r.id, por: "gestao", antes: { motoboy: r.motoboy, valor: r.valor, em: r.em } })]);
+        toast("✏️ Despesa corrigida"); volta();
+      } catch (e) { err("Erro: " + e.message); }
+    };
+    c.querySelector("#edApaga").onclick = async () => {
+      if (!await pergunta("Apagar despesa", `Apagar ${N.tipoManut(r.tipo).rotulo} de ${N.brl(r.valor || 0)} (${r.motoboy || "—"})?`, "Apagar", "Voltar")) return editaDespesa(r, depois);
+      try {
+        await sql("delete from entregas.manutencao where id = $1", [r.id]);
+        await sql("insert into entregas.evento(motoboy, tipo, dados) values ($1, 'despesa_apagada', $2::jsonb)", [r.motoboy, JSON.stringify({ id: r.id, por: "gestao", tipo: r.tipo, valor: r.valor, em: r.em, descricao: r.descricao })]);
+        toast("🗑 Despesa apagada"); volta();
+      } catch (e) { err("Erro: " + e.message); }
+    };
+  });
 }
 // Barras do óleo de cada moto (topo do painel e tela de custos): quanto rodou desde a troca, até 1.500 (ideal) / 2.000 (máximo).
 function barrasOleo(grande) {
@@ -2419,7 +2461,7 @@ function lancaDespesa(ctx) {
   const mbs = MOTOBOYS.filter(m => !ehTeste(m));
   let tipo = "", foto = null;
   janela(`<h2>＋ Lançar despesa</h2>
-    <label>Motoboy / veículo *</label><select id="dMb"><option value="">— escolha —</option>${mbs.map(m => `<option value="${esc(m.nome)}">${esc(m.nome)}${m.placa ? " · " + esc(m.placa) : ""}</option>`).join("")}<option value="LOJA">Loja (geral)</option></select>
+    <label>Motoboy / veículo *</label><select id="dMb"><option value="">— escolha —</option>${mbs.map(m => `<option value="${esc(m.nome)}">${esc(m.nome)}${m.placa ? " · " + esc(m.placa) : ""}</option>`).join("")}${FORA_DO_APP.map(m => `<option value="${esc(m)}">${esc(m)} (sem o app)</option>`).join("")}<option value="LOJA">Loja (geral)</option></select>
     <label>Tipo *</label><div class="manut-tipos">${N.TIPOS_DESPESA.concat(N.TIPOS_MANUT.filter(t => !t.soKm && t.id !== "oleo")).map(t => `<button class="bt sec" data-dtipo="${t.id}">${t.ic} ${esc(t.rotulo)}</button>`).join("")}</div>
     <div class="mini">Troca de óleo: use 🔧 Manutenção e óleo (ela calcula a próxima troca).</div>
     <label>Valor (R$) *</label><input id="dValor" type="number" step="0.01" inputmode="decimal">
@@ -3415,19 +3457,58 @@ const FORA_DO_APP = ["UBER", "MOTOTÁXI", "TERCEIRIZADO"];
 const semApp = mb => FORA_DO_APP.includes(mb) || !MOTOBOYS.some(m => m.nome === mb);
 // Saiu com Uber/mototáxi/terceirizado (status rota, o cliente recebe "saiu"): na volta a loja bipa e dá a baixa.
 // UPDATE rota -> entregue/nao_entregue dispara o gatilho do aviso "entregue" ao cliente (como no app). Depois segue para a prestação.
-async function baixaPelaLoja(e, entregue) {
+// Data/hora da loja (Fortaleza, -03) <-> campo datetime-local. Wellington 20/12: baixa do terceirizado feita depois da meia-noite caiu no dia errado.
+const paraCampoHora = ts => new Date(new Date(ts).getTime() - 3 * 3600000).toISOString().slice(0, 16);
+const doCampoHora = v => v ? new Date(v + ":00-03:00") : null;
+// Hora sugerida para a baixa: agora; se saiu em outro dia, 1 h depois do bipe (no máx. 18h daquele dia).
+function horaSugeridaBaixa(e) {
+  if (!e.bipado_em || paraCampoHora(e.bipado_em).slice(0, 10) === hojeLocal()) return paraCampoHora(Date.now());
+  const b = paraCampoHora(new Date(e.bipado_em).getTime() + 3600000), limite = paraCampoHora(e.bipado_em).slice(0, 10) + "T18:00";
+  return b < limite ? b : (paraCampoHora(e.bipado_em) > limite ? paraCampoHora(e.bipado_em) : limite);
+}
+function confereHoraBaixa(e, quando) {
+  if (!quando || isNaN(quando)) return "Informe a data e a hora.";
+  if (quando.getTime() > Date.now() + 5 * 60000) return "A hora não pode ser no futuro.";
+  if (e.bipado_em && quando.getTime() < new Date(e.bipado_em).getTime() - 60000) return "A hora não pode ser antes da saída (" + paraCampoHora(e.bipado_em).replace("T", " ") + ").";
+  return "";
+}
+async function baixaPelaLoja(e, entregue, quando) {
   const forma = e.forma_pag || e.pag || e.pag_previsto || null;
+  quando = quando || new Date();
+  const erroHora = confereHoraBaixa(e, quando); if (erroHora) return toast(erroHora, 4000);
   try {
-    const r = await sql(`update entregas.entrega set status = $2, finalizado_em = now(), forma_pag = coalesce(forma_pag, $3), motivo = $4, atualizado_em = now()
-      where pedido = $1 and status = 'rota' returning *`, [e.pedido, entregue ? "entregue" : "nao_entregue", forma, entregue ? null : "Voltou com o pedido"]);
+    const r = await sql(`update entregas.entrega set status = $2, finalizado_em = $5, forma_pag = coalesce(forma_pag, $3), motivo = $4, atualizado_em = now()
+      where pedido = $1 and status = 'rota' returning *`, [e.pedido, entregue ? "entregue" : "nao_entregue", forma, entregue ? null : "Voltou com o pedido", quando.toISOString()]);
     if (!r.length) { fechaJanela(); return toast("Esse pedido não está mais na rota."); }
     await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'entrega_finalizada', $2, $3::jsonb)",
-      [e.motoboy, e.pedido, JSON.stringify({ manual: true, por: "gestao", status: r[0].status, sem_app: semApp(e.motoboy) })]);
+      [e.motoboy, e.pedido, JSON.stringify({ manual: true, por: "gestao", status: r[0].status, sem_app: semApp(e.motoboy), quando: Math.abs(Date.now() - quando.getTime()) > 600000 ? quando.toISOString() : undefined })]);
     Object.assign(e, { status: r[0].status, finalizado_em: r[0].finalizado_em, forma_pag: r[0].forma_pag, motivo: r[0].motivo });
     fechaJanela(); toast(entregue ? "✔ Pedido " + e.pedido + " entregue por " + e.motoboy : "↩ Pedido " + e.pedido + " voltou para a loja", 4000);
     atualizaLoja();
     if (N.precisaPrestar(e)) dialogPrestar(e); else setTimeout(() => { const b = $("lojaBip"); if (b) b.focus(); }, 100);
   } catch (err) { toast("Erro: " + err.message); }
+}
+// Corrigir a data/hora de uma entrega já finalizada (ex.: baixa feita no dia seguinte). Só muda a hora; não reenvia aviso ao cliente.
+function corrigeHoraEntrega(e) {
+  janela(`<h2>🕒 Pedido ${e.pedido}: quando foi entregue?</h2>
+    <p class="mini">${esc(e.motoboy)} · ${esc(e.nome || "")}${e.bipado_em ? " · saiu " + esc(paraCampoHora(e.bipado_em).replace("T", " ")) : ""}</p>
+    <label>Data e hora da entrega</label><input id="chQuando" type="datetime-local" value="${e.finalizado_em ? paraCampoHora(e.finalizado_em) : horaSugeridaBaixa(e)}" style="width:100%;padding:8px;font-size:15px">
+    <p class="aviso" id="chErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Voltar</button><button class="bt pri" id="jSim">Salvar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = () => dialogPrestar(e);
+    c.querySelector("#jSim").onclick = async () => {
+      const quando = doCampoHora(c.querySelector("#chQuando").value), erro = confereHoraBaixa(e, quando);
+      if (erro) return c.querySelector("#chErr").textContent = erro;
+      try {
+        const r = await sql(`update entregas.entrega set finalizado_em = $2, atualizado_em = now() where pedido = $1 and status in ('entregue','nao_entregue') returning finalizado_em`, [e.pedido, quando.toISOString()]);
+        if (!r.length) return c.querySelector("#chErr").textContent = "Esse pedido não está finalizado.";
+        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'data_corrigida', $2, $3::jsonb)", [e.motoboy, e.pedido, JSON.stringify({ por: "gestao", antes: e.finalizado_em, depois: r[0].finalizado_em })]);
+        e.finalizado_em = r[0].finalizado_em; fechaJanela();
+        toast("🕒 Pedido " + e.pedido + ": entregue em " + paraCampoHora(e.finalizado_em).split("T").map((x, i) => i ? x : x.split("-").reverse().join("/")).join(" "), 4000);
+        atualizaLoja();
+      } catch (err) { c.querySelector("#chErr").textContent = "Erro: " + err.message; }
+    };
+  });
 }
 async function entreguePorFora(n, forma, total) {
   janela(`<h2>🚐 Pedido ${n}: dar baixa (quem levou?)</h2>
