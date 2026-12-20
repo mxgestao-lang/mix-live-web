@@ -2662,6 +2662,55 @@ async function relatorio(soAbast) {
   }, () => $("janelaCaixa").classList.remove("larga"));
 }
 let REL_DADOS = null;
+// Detalhe de um motoboy no relatório: cada entrega (clica para abrir o pedido), abastecimentos, manutenções/despesas e almoços
+async function relDetalhe(mb, de, ate, secao, soAbast) {
+  const ini = `($2::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($3::date + 1)::timestamp at time zone 'America/Fortaleza')`, P = [mb, de, ate];
+  const titulo = `${esc(mb)} · ${de === ate ? dataBR(de) : dataBR(de) + " a " + dataBR(ate)}`;
+  janela(`<h2>🛵 ${titulo}</h2><p class="mini">carregando…</p>`, c => $("janelaCaixa").classList.add("larga"), () => $("janelaCaixa").classList.remove("larga"));
+  try {
+    const [ents, abs, mts, pzs] = await Promise.all([
+      sql(`select e.pedido, e.status, e.bipado_em, e.finalizado_em, coalesce(e.forma_pag, e.pag_previsto) as forma, coalesce(e.valor_recebido, e.valor_pedido) as valor, e.motivo, e.acerto_em,
+          p.cliente, p.fantasia, p.id_cliente, p.observacao, p.telefone, p.endereco, p.numero, p.complemento, p.municipio, p.total, coalesce(e.bairro_entrega, p.bairro) as bairro
+        from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
+        where e.motoboy = $1 and e.status <> 'cancelada' and coalesce(e.finalizado_em, e.bipado_em) >= ${ini} and coalesce(e.finalizado_em, e.bipado_em) < ${fim}
+        order by coalesce(e.finalizado_em, e.bipado_em)`, P),
+      sql(`select id, em, placa, cupom, km, litros, valor, jpeg is not null as tem_foto from entregas.abastecimento where motoboy = $1 and em >= ${ini} and em < ${fim} order by em`, P).catch(() => []),
+      sql(`select id, em, placa, tipo, descricao, km, valor, oficina, jpeg is not null as tem_foto from entregas.manutencao where motoboy = $1 and tipo <> 'km' and em >= ${ini} and em < ${fim} order by em`, P).catch(() => []),
+      sql(`select tipo, em from entregas.evento where motoboy = $1 and tipo in ('pausa_inicio','pausa_fim') and em >= ${ini} and em < ${fim} order by em`, P).catch(() => [])]);
+    ents.forEach(e => { try { e.nome = e.cliente ? N.lerPedido(e).nome : ""; } catch (_) { e.nome = e.fantasia || e.cliente || ""; } });
+    const dh = t => t ? dataBR(paraCampoHora(t)) + " " + hora(t) : "—", ok = v => v === true || v === "t" || v === "true";
+    const ent = ents.filter(e => e.status === "entregue"), mins = ent.filter(e => e.finalizado_em && e.bipado_em).map(e => (new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000).filter(m => m > 0 && m < 600);
+    const pausas = []; pzs.forEach(z => { if (z.tipo === "pausa_inicio") pausas.push({ ini: z.em }); else if (pausas.length && !pausas[pausas.length - 1].fim) pausas[pausas.length - 1].fim = z.em; });
+    const stx = e => e.status === "entregue" ? `<span style="color:#0E7C3A">✅ entregue</span>` : e.status === "nao_entregue" ? `<span style="color:#c62828">✖ ${esc(e.motivo || "não entregue")}</span>` : esc(e.status === "rota" ? "na rua" : e.status);
+    const soma = (l, k) => l.reduce((t, x) => t + Number(x[k] || 0), 0);
+    janela(`<h2>🛵 ${titulo}</h2>
+      <div class="rel-filtro">${[["ent", `📦 Entregas (${ents.length})`], ["ab", `⛽ Abastecimentos (${abs.length})`], ["man", `🔧 Manutenção/despesas (${mts.length})`], ["pausa", `🍽️ Almoço (${pausas.length})`]].map(([k, r]) => `<button class="bt ${k === secao ? "pri" : "sec"}" data-ir="${k}">${r}</button>`).join("")}</div>
+      <div class="mini" style="margin:6px 0">${ent.length} entregues · ${ents.length - ent.length} outras · tempo médio ${mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) + " min" : "—"} · valor ${N.brl(soma(ent, "valor"))} · gastos ${N.brl(soma(abs, "valor") + soma(mts, "valor"))}</div>
+      <div id="rdSec"></div>
+      <div class="linha-bt"><button class="bt sec" id="rdVolta">← Voltar ao relatório</button><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+      $("janelaCaixa").classList.add("larga");
+      const secs = {
+        ent: () => ents.length ? `<table class="tab rel"><tr><th>Pedido</th><th>Cliente</th><th>Bairro</th><th>Saiu</th><th>Entregue</th><th>Tempo</th><th>Pagamento</th><th>Valor</th><th>Situação</th></tr>${ents.map(e => { const m = e.finalizado_em && e.bipado_em ? Math.round((new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000) : null;
+            return `<tr class="clicavel" data-rdped="${e.pedido}"><td><b>${e.pedido}</b></td><td style="text-align:left">${esc(e.nome || "")}</td><td style="text-align:left">${esc(e.bairro || "")}</td><td>${dh(e.bipado_em)}</td><td>${e.finalizado_em ? hora(e.finalizado_em) : "—"}</td><td>${m != null && m > 0 ? m + " min" : "—"}</td>
+              <td>${esc(N.PAG_ROTULO[e.forma] || e.forma || "—")}${N.precisaPrestar({ status: e.status, forma_pag: e.forma, pag: e.forma }) ? (e.acerto_em ? ` <span style="color:#0E7C3A">✅</span>` : ` <span style="color:#c62828">⏳</span>`) : ""}</td><td>${e.valor != null ? N.brl(e.valor) : "—"}</td><td>${stx(e)}</td></tr>`; }).join("")}</table>` : `<p>Nenhuma entrega no período.</p>`,
+        ab: () => abs.length ? `<table class="tab rel"><tr><th>Data</th><th>Placa</th><th>Cupom</th><th>KM painel</th><th>Litros</th><th>Valor</th><th></th></tr>${abs.map(a => `<tr><td>${dh(a.em)}</td><td>${esc(a.placa || "")}</td><td>${esc(a.cupom || "")}</td><td>${num(a.km, 0)}</td><td>${a.litros ? num(a.litros, 2) : "—"}</td><td>${N.brl(a.valor || 0)}</td><td>${ok(a.tem_foto) ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-rdfoto="abastecimento:${a.id}">📷</button>` : ""}</td></tr>`).join("")}</table>` : `<p>Nenhum abastecimento no período.</p>`,
+        man: () => mts.length ? `<table class="tab rel"><tr><th>Data</th><th>Serviço</th><th>KM</th><th>Valor</th><th></th></tr>${mts.map(a => `<tr><td>${dh(a.em)}</td><td style="text-align:left">${N.tipoManut(a.tipo).ic} ${esc(N.tipoManut(a.tipo).rotulo)}${a.descricao ? `<div class="mini">${esc(a.descricao)}</div>` : ""}</td><td>${a.km ? num(a.km, 0) : "—"}</td><td>${N.brl(a.valor || 0)}</td><td>${ok(a.tem_foto) ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-rdfoto="manutencao:${a.id}">📷</button>` : ""}<button class="bt sec" style="padding:2px 6px;font-size:12px" data-rdedit="${a.id}" title="Corrigir ou apagar">✏️</button></td></tr>`).join("")}</table>` : `<p>Nenhuma manutenção ou despesa no período.</p>`,
+        pausa: () => pausas.length ? `<table class="tab rel"><tr><th>Dia</th><th>Parou</th><th>Voltou</th><th>Tempo</th></tr>${pausas.map(z => `<tr><td>${dataBR(paraCampoHora(z.ini))}</td><td>${hora(z.ini)}</td><td>${z.fim ? hora(z.fim) : "—"}</td><td>${z.fim ? Math.round((new Date(z.fim) - new Date(z.ini)) / 60000) + " min" : "sem volta"}</td></tr>`).join("")}</table>` : `<p>Nenhum almoço registrado no período.</p>`
+      };
+      const mostra = k => {
+        c.querySelectorAll("[data-ir]").forEach(b => { b.classList.toggle("pri", b.dataset.ir === k); b.classList.toggle("sec", b.dataset.ir !== k); });
+        const box = c.querySelector("#rdSec"); box.innerHTML = secs[k]();
+        box.querySelectorAll("[data-rdped]").forEach(t => t.onclick = () => buscaPedido(t.dataset.rdped));
+        box.querySelectorAll("[data-rdfoto]").forEach(b => b.onclick = () => { const [t, id] = b.dataset.rdfoto.split(":"); fotoDe(t, id, t === "abastecimento" ? "⛽ Abastecimento" : "🔧 Manutenção"); });
+        box.querySelectorAll("[data-rdedit]").forEach(b => b.onclick = () => { const r = mts.find(x => String(x.id) === b.dataset.rdedit); if (r) editaDespesa(Object.assign({ motoboy: mb }, r), () => relDetalhe(mb, de, ate, "man", soAbast)); });
+      };
+      c.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => mostra(b.dataset.ir));
+      c.querySelector("#jNao").onclick = fechaJanela;
+      c.querySelector("#rdVolta").onclick = () => relatorio(soAbast);
+      mostra(secs[secao] ? secao : "ent");
+    }, () => $("janelaCaixa").classList.remove("larga"));
+  } catch (e) { janela(`<h2>🛵 ${titulo}</h2><p class="aviso">Erro: ${esc(e.message)}</p><div class="linha-bt"><button class="bt sec" id="rdVolta">← Voltar</button></div>`, c => c.querySelector("#rdVolta").onclick = () => relatorio(soAbast)); }
+}
 async function carregaRelatorio(c, soAbast) {
   const corpo = c.querySelector("#rCorpo"); corpo.textContent = "carregando…";
   const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($2::date + 1)::timestamp at time zone 'America/Fortaleza')`;
@@ -2716,11 +2765,11 @@ async function carregaRelatorio(c, soAbast) {
     REL_DADOS = { linhas, ent, km, ab, mt };
     const periodo = REL.de === REL.ate ? dataBR(REL.de) : dataBR(REL.de) + " a " + dataBR(REL.ate);
     const tabMb = `<table class="tab rel"><tr><th>Motoboy</th><th>Dias</th><th>Entregues</th><th>Problema</th><th>Aproveit.</th><th>KM (GPS)</th><th>KM por entrega</th><th>Tempo médio</th><th>Almoço</th><th>Combustível</th><th>Manutenção</th><th>Gasto total</th><th title="(combustível + manutenção) ÷ entregues">R$ por entrega</th><th>R$ por km</th><th>KM/L</th></tr>
-      ${linhas.map(x => `<tr><td><span class="bolinha" style="background:${esc(corMb(x.nome))}"></span><b>${esc(x.nome)}</b>${x.placa ? `<div class="mini">${esc(x.placa)}</div>` : ""}</td>
+      ${linhas.map(x => `<tr class="clicavel" data-relmb="${esc(x.nome)}" title="Ver as entregas e gastos de ${esc(x.nome)}"><td><span class="bolinha" style="background:${esc(corMb(x.nome))}"></span><b>${esc(x.nome)}</b>${x.placa ? `<div class="mini">${esc(x.placa)}</div>` : ""}</td>
         <td>${x.dias.size}</td><td><b>${x.entregues}</b>${x.rota ? `<div class="mini">+${x.rota} na rota</div>` : ""}</td><td>${x.problemas}</td>
         <td>${x.aproveit == null ? "—" : num(x.aproveit, 0) + "%"}</td><td>${num(x.km)}${x.kmOdo != null ? `<div class="mini">painel ${num(x.kmOdo)}</div>` : ""}</td>
-        <td>${num(x.kmEnt)}</td><td>${x.minMedio == null ? "—" : num(x.minMedio, 0) + " min"}</td><td>${x.pausa ? num(x.pausa, 0) + " min" : "—"}</td>
-        <td>${x.gasto ? N.brl(x.gasto) : "—"}${x.litros ? `<div class="mini">${num(x.litros, 2)} L</div>` : ""}</td><td>${x.manut ? N.brl(x.manut) + `<div class="mini">${x.manutQtd} serviço(s)</div>` : "—"}</td><td>${x.custo ? "<b>" + N.brl(x.custo) + "</b>" : "—"}</td>
+        <td>${num(x.kmEnt)}</td><td>${x.minMedio == null ? "—" : num(x.minMedio, 0) + " min"}</td><td data-sec="pausa">${x.pausa ? num(x.pausa, 0) + " min" : "—"}</td>
+        <td data-sec="ab">${x.gasto ? N.brl(x.gasto) : "—"}${x.litros ? `<div class="mini">${num(x.litros, 2)} L</div>` : ""}</td><td data-sec="man">${x.manut ? N.brl(x.manut) + `<div class="mini">${x.manutQtd} serviço(s)</div>` : "—"}</td><td>${x.custo ? "<b>" + N.brl(x.custo) + "</b>" : "—"}</td>
         <td><b>${x.rsEnt == null ? "—" : N.brl(x.rsEnt)}</b></td><td>${x.rsKm == null ? "—" : N.brl(x.rsKm)}</td><td>${num(x.kmL)}</td></tr>`).join("")
       || `<tr><td colspan="15">Nada neste período.</td></tr>`}</table>
       ${(t => t.custo ? `<div class="mini" style="margin-top:4px">Total: combustível <b>${N.brl(t.gasto)}</b> + manutenção <b>${N.brl(t.manut)}</b> = <b>${N.brl(t.custo)}</b> · ${t.entregues} entregas · <b>${t.entregues ? N.brl(t.custo / t.entregues) : "—"} por entrega</b></div>` : "")(linhas.reduce((t, x) => ({ gasto: t.gasto + x.gasto, manut: t.manut + x.manut, custo: t.custo + x.custo, entregues: t.entregues + x.entregues }), { gasto: 0, manut: 0, custo: 0, entregues: 0 }))}`;
@@ -2730,8 +2779,8 @@ async function carregaRelatorio(c, soAbast) {
     ab.forEach(r => { const d = new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString().slice(0, 10); const o = (dias[d] = dias[d] || {})[r.motoboy] = (dias[d] || {})[r.motoboy] || {}; o.gasto = (o.gasto || 0) + Number(r.valor || 0); });
     mt.forEach(r => { const d = new Date(new Date(r.em).getTime() - 3 * 3600000).toISOString().slice(0, 10); const o = (dias[d] = dias[d] || {})[r.motoboy] = (dias[d] || {})[r.motoboy] || {}; o.manut = (o.manut || 0) + Number(r.valor || 0); });
     const tabDia = REL.de === REL.ate ? "" : `<h3>Dia a dia</h3><table class="tab rel"><tr><th>Dia</th><th>Motoboy</th><th>Entregues</th><th>Problema</th><th>KM (GPS)</th><th>KM por entrega</th><th>Combustível</th><th>Manutenção</th><th>Almoço</th><th>Horário</th></tr>
-      ${Object.keys(dias).sort().reverse().map(d => Object.entries(dias[d]).filter(([n]) => n !== "BAIXA").map(([n, o]) => `<tr><td>${dataBR(d)}</td><td><span class="bolinha" style="background:${esc(corMb(n))}"></span>${esc(n)}</td>
-        <td>${o.e || 0}</td><td>${o.p || 0}</td><td>${num(o.km)}</td><td>${o.e && o.km ? num(o.km / o.e) : "—"}</td><td>${o.gasto ? N.brl(o.gasto) : "—"}</td><td>${o.manut ? N.brl(o.manut) : "—"}</td><td>${o.pausa ? o.pausa + " min" : "—"}</td><td class="mini">${o.ini ? hora(o.ini) + " → " + (o.fim ? hora(o.fim) : "…") : ""}</td></tr>`).join("")).join("")}</table>`;
+      ${Object.keys(dias).sort().reverse().map(d => Object.entries(dias[d]).filter(([n]) => n !== "BAIXA").map(([n, o]) => `<tr class="clicavel" data-relmb="${esc(n)}" data-reldia="${d}" title="Ver o dia de ${esc(n)}"><td>${dataBR(d)}</td><td><span class="bolinha" style="background:${esc(corMb(n))}"></span>${esc(n)}</td>
+        <td>${o.e || 0}</td><td>${o.p || 0}</td><td>${num(o.km)}</td><td>${o.e && o.km ? num(o.km / o.e) : "—"}</td><td data-sec="ab">${o.gasto ? N.brl(o.gasto) : "—"}</td><td data-sec="man">${o.manut ? N.brl(o.manut) : "—"}</td><td data-sec="pausa">${o.pausa ? o.pausa + " min" : "—"}</td><td class="mini">${o.ini ? hora(o.ini) + " → " + (o.fim ? hora(o.fim) : "…") : ""}</td></tr>`).join("")).join("")}</table>`;
     const tabAb = `<h3>⛽ Abastecimentos (${ab.length})</h3>${ab.length ? `<table class="tab rel"><tr><th>Data</th><th>Motoboy</th><th>Placa</th><th>Cupom</th><th>KM painel</th><th>Litros</th><th>Valor</th><th></th></tr>
       ${ab.map(a => `<tr><td>${dataBR(new Date(new Date(a.em).getTime() - 3 * 3600000).toISOString())} ${hora(a.em)}</td><td>${esc(a.motoboy)}</td><td>${esc(a.placa || "")}</td><td>${esc(a.cupom)}</td><td>${num(a.km)}</td><td>${a.litros ? num(a.litros, 2) : "—"}</td><td>${a.valor ? N.brl(a.valor) : "—"}</td>
         <td>${a.tem_foto === true || a.tem_foto === "true" || a.tem_foto === "t" ? `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-fotoab="${a.id}">📷</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="mini">Nenhum abastecimento informado no período.</div>`}`;
@@ -2742,6 +2791,12 @@ async function carregaRelatorio(c, soAbast) {
     corpo.innerHTML = `<div class="mini" style="margin:6px 0">Período: <b>${periodo}</b> · KM pelo GPS do celular (trechos com erro de GPS descartados). Aproveitamento = entregues ÷ (entregues + problemas).</div>`
       + (soAbast ? tabAb + tabMan + tabMb : tabMb + tabDia + tabAb + tabMan);
     corpo.querySelectorAll("[data-fotoman]").forEach(b => b.onclick = () => verFotoManut(b.dataset.fotoman));
+    // Wellington 20/12: "cada botão dinâmico" — clicar no motoboy (ou num dia dele) abre as entregas, abastecimentos, manutenções e almoços
+    corpo.querySelectorAll("[data-relmb]").forEach(tr => tr.onclick = ev => {
+      if (ev.target.closest("button")) return;
+      const td = ev.target.closest("[data-sec]"), d = tr.dataset.reldia;
+      relDetalhe(tr.dataset.relmb, d || REL.de, d || REL.ate, td ? td.dataset.sec : "ent", soAbast);
+    });
     corpo.querySelectorAll("[data-fotoab]").forEach(b => b.onclick = () => fotoDe("abastecimento", b.dataset.fotoab, "⛽ Abastecimento"));
   } catch (e) { corpo.textContent = "Erro: " + e.message; }
 }
