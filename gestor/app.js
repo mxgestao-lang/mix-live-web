@@ -2502,14 +2502,47 @@ function desenhaTopoLoja() {
   const r = N.resumoPrestacao(reais), F = r.formas;
   const parte = (ic, rot, x) => x.faltaValor > 0.009 ? `<span title="${x.faltaQtd} pedido(s)">${ic} ${rot} <b>${N.brl(x.faltaValor)}</b></span>` : "";
   box.innerHTML = `<div class="topo-kpis">
-      <div class="tk"><b>${ent.length}</b><span>entregues</span></div><div class="tk"><b>${rua.length}</b><span>na rua</span></div>
-      <div class="tk${pend.length >= 5 ? " alerta" : ""}"><b>${pend.length}</b><span>aguardando</span></div><div class="tk"><b>${med != null ? med + "′" : "—"}</b><span>tempo médio</span></div>
-      <div class="tk receber${r.totalFalta > 0.009 ? " alerta" : ""}"><b>${N.brl(r.totalFalta)}</b><span>falta prestar</span></div>
+      <button class="tk" data-tk="dia" title="Ver as entregas do dia"><b>${ent.length}</b><span>entregues</span></button><button class="tk" data-tk="rua" title="Ver quem está na rua"><b>${rua.length}</b><span>na rua</span></button>
+      <button class="tk${pend.length >= 5 ? " alerta" : ""}" data-tk="pend" title="Ver pedidos aguardando motoboy"><b>${pend.length}</b><span>aguardando</span></button><button class="tk" data-tk="tempo" title="Tempo de cada motoboy"><b>${med != null ? med + "′" : "—"}</b><span>tempo médio</span></button>
+      <button class="tk receber${r.totalFalta > 0.009 ? " alerta" : ""}" data-tk="prest" title="Ver o que falta prestar"><b>${N.brl(r.totalFalta)}</b><span>falta prestar</span></button>
       <button class="tk bt-custos" id="topoCustos"><b>💰</b><span>Custos</span></button></div>
-    ${r.totalFalta > 0.009 ? `<div class="topo-receber">${[parte("💵", "dinheiro", F.dinheiro), parte("💳", "cartão", F.cartao), parte("🧾", "boleto", F.boleto), parte("↩️", "devolver", F.devolver)].filter(Boolean).join(" · ")}</div>` : ""}
+    ${r.totalFalta > 0.009 ? `<div class="topo-receber" data-tk="prest" style="cursor:pointer" title="Ver o que falta prestar">${[parte("💵", "dinheiro", F.dinheiro), parte("💳", "cartão", F.cartao), parte("🧾", "boleto", F.boleto), parte("↩️", "devolver", F.devolver)].filter(Boolean).join(" · ")}</div>` : ""}
     ${barrasOleo()}`;
   $("topoCustos").onclick = () => custosJanela();
   box.querySelectorAll("[data-oleomb]").forEach(b => b.onclick = () => frotaJanela());
+  // Wellington 20/12: "todo botão deve ser dinâmico" — cada quadro do topo abre o que ele resume
+  box.querySelectorAll("[data-tk]").forEach(b => b.onclick = () => topoClique(b.dataset.tk));
+}
+function topoClique(o) {
+  if (o === "tempo") return tempoJanela();
+  abaLoja(o);
+  const abas = $("abasLoja"); if (abas) abas.scrollIntoView({ behavior: "smooth", block: "start" });
+  // na rua / entregues: mostra esses pedidos no mapa também
+  const pts = LOJA.ents.filter(e => o === "rua" ? e.status === "rota" : o === "dia" ? e.status === "entregue" : false)
+    .map(e => e.lat != null && e.lng != null ? [Number(e.lat), Number(e.lng)] : null).filter(Boolean);
+  if (mapaLoja && pts.length) mapaLoja.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+}
+// Tempo médio do topo aberto por motoboy (bipe → entregue), com as entregas mais demoradas
+function tempoJanela() {
+  const ehT = n => ehTeste(MOTOBOYS.find(m => m.nome === n));
+  const l = LOJA.ents.filter(e => !ehT(e.motoboy) && e.status === "entregue" && e.finalizado_em && e.bipado_em)
+    .map(e => Object.assign({ min: (new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000 }, { e })).filter(x => x.min > 0 && x.min < 600);
+  const med = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? Math.round(s[Math.floor(s.length / 2)]) : null; };
+  const por = {}; l.forEach(x => (por[x.e.motoboy] = por[x.e.motoboy] || []).push(x));
+  const linhas = Object.entries(por).sort((a, b) => b[1].length - a[1].length);
+  const lentos = l.slice().sort((a, b) => b.min - a.min).slice(0, 8);
+  janela(`<h2>⏱️ Tempo de entrega — ${dataBR(diaLoja())}</h2>
+    <p class="mini">Do bipe na loja até a baixa de entregue (mediana). Geral: <b>${med(l.map(x => x.min)) ?? "—"} min</b> em ${l.length} entregas.</p>
+    ${linhas.length ? `<table class="tab rel"><tr><th>Motoboy</th><th>Entregas</th><th>Tempo médio</th><th>Mais rápida</th><th>Mais demorada</th></tr>${linhas.map(([n, a]) => `<tr>
+      <td><span class="bolinha" style="background:${esc(corMb(n))}"></span><b>${esc(n)}</b></td><td>${a.length}</td><td><b>${med(a.map(x => x.min))} min</b></td>
+      <td>${Math.round(Math.min(...a.map(x => x.min)))} min</td><td>${Math.round(Math.max(...a.map(x => x.min)))} min</td></tr>`).join("")}</table>
+    <h3>Mais demoradas</h3><table class="tab rel"><tr><th>Pedido</th><th>Motoboy</th><th>Cliente</th><th>Saiu</th><th>Entregue</th><th>Tempo</th></tr>${lentos.map(x => `<tr data-tpped="${x.e.pedido}" style="cursor:pointer">
+      <td><b>${x.e.pedido}</b></td><td>${esc(x.e.motoboy)}</td><td>${esc(x.e.nome || "")}${x.e.bairro ? `<div class="mini">${esc(x.e.bairro)}</div>` : ""}</td><td>${hora(x.e.bipado_em)}</td><td>${hora(x.e.finalizado_em)}</td><td><b>${Math.round(x.min)} min</b></td></tr>`).join("")}</table>`
+    : `<p>Nenhuma entrega finalizada neste dia ainda.</p>`}
+    <div class="linha-bt"><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelectorAll("[data-tpped]").forEach(t => t.onclick = () => { const e = LOJA.ents.find(x => x.pedido === Number(t.dataset.tpped)); if (e) dialogPrestar(e); });
+  });
 }
 async function relatorio(soAbast) {
   const hoje = diaLoja();

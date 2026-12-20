@@ -237,6 +237,8 @@ html.leitor-ativo body > *:not(#leitorUI) { visibility:hidden !important; }
 .tk b { font-size:20px; color:var(--marca-esc); line-height:1.2; }
 .tk span { font-size:11px; color:var(--cinza); }
 .tk.alerta b { color:var(--verm); }
+button.tk { font:inherit; cursor:pointer; }
+button.tk:hover { border-color:var(--marca); box-shadow:0 2px 8px #30518633; }
 .tk.receber b { font-size:15px; }
 .bt-custos { cursor:pointer; background:linear-gradient(135deg,var(--marca),var(--marca-esc)); border:0; }
 .bt-custos b, .bt-custos span { color:#fff; }
