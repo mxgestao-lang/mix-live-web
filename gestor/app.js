@@ -212,7 +212,7 @@ async function atualizaMinhas() {
         e.bipado_em, e.finalizado_em, e.pag_previsto, e.valor_pedido, e.lat as e_lat, e.lng as e_lng, e.troco_levado, e.acerto_em, e.acerto_valor, e.endereco_entrega, e.bairro_entrega, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = e.pedido order by ev.em desc limit 1) as prio, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra,
         (select ev.dados->>'para' from entregas.evento ev where ev.tipo = 'transf_oferta' and ev.pedido = e.pedido and ev.motoboy = e.motoboy and ev.em > now() - interval '3 hours' order by ev.em desc limit 1) as oferta_para,
         p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro, p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume,
-        (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de
+        (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = e.pedido order by ev.id desc limit 1) as horario_loja
       from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
       where e.motoboy = $1 and e.status <> 'cancelada' and (e.status in ('rota','nao_entregue') and e.bipado_em > now() - interval '3 days' or e.bipado_em >= ${HOJE_SQL} or e.finalizado_em >= ${HOJE_SQL} or e.status = 'entregue' and e.acerto_em is null and coalesce(e.forma_pag, e.pag_previsto) in ('dinheiro','cartao','boleto') and e.finalizado_em > now() - interval '7 days')
       order by e.ordem nulls last, e.bipado_em`, [EU]);
@@ -447,6 +447,7 @@ function cardEntrega(i, n, naRota) {
     ${i.junto && i.junto.length && i.status === "rota" ? `<div class="st rota">🧾 Mesmo cliente: <b>${membros(i).length} pedidos juntos</b> (${membros(i).map(x => x.pedido + " " + N.brl(x.total)).join(" + ")}) · <b>cobrar ${N.brl(totalGrupo(i))}</b> numa passada só</div>` : ""}
     ${i.endDoPedido ? `<div class="ref">📦 Endereço do pedido ${i.endDoPedido} (mesmo cliente)</div>` : ""}
     ${membros(i).some(x => x.juntoDe) && i.status === "rota" ? `<div class="st rota">🔗 ${membros(i).filter(x => x.juntoDe).map(x => "Pedido " + x.pedido + " (era retirada) vai JUNTO do " + x.juntoDe).join(" · ")}: leve no mesmo pacote</div>` : ""}
+    ${i.status === "rota" ? linhaHorarioMotoboy(i) : ""}
     ${i.prioridade && i.status === "rota" ? `<div class="st nao_entregue">⭐ PRIORIDADE: o cliente pediu urgência, entregue primeiro.</div>` : ""}
     ${i.semDados ? `<div class="ref">Dados do pedido ainda não chegaram do VR (até 10 min).</div>` : ""}
     <div class="end">${esc(i.endereco || "Endereço não informado")}${i.bairro ? " — " + esc(i.bairro) : ""}</div>
@@ -527,7 +528,7 @@ async function organizar(auto) {
   const origem = POS || N.LOJA;
   let ordenada = await rotaOSRM(origem, rota).catch(() => null);
   if (!ordenada) ordenada = N.ordenarRota(origem, rota);
-  ordenada = N.prioridadeNaFrente(ordenada);
+  ordenada = N.ordemHorario(N.prioridadeNaFrente(ordenada)); // "até X" na frente, "após X" que ainda não chegou a hora no fim (20/12)
   await salvaOrdem(ordenada);
   const sem = rota.filter(x => x.lat == null).length;
   toast((auto ? "🧭 Rota montada: " + rota.length + " entregas" : "Rota organizada") + (sem ? ". " + sem + " sem local ficaram no fim." : "."));
@@ -695,6 +696,12 @@ async function atribui(numero, ped) {
     } else {
       // Regra da saída: até 7 pedidos por moto (Wellington 07/12). Passou disso, confirma antes (08/12 saíram 8 a 11).
       const qt = naRota().length;
+      // 20/12: cliente pediu dia/horário mais tarde: avisa antes de levar
+      if (d && ped) {
+        const hl = (await sql("select dados from entregas.evento where tipo = 'horario' and pedido = $1 order by id desc limit 1", [numero]).catch(() => []))[0];
+        const eh = N.estadoHorario(N.horarioPedido(d.obs, ped.emissao, hl ? hl.dados : null));
+        if (eh && eh.fase === "agendado" && !await pergunta("⏰ Cliente pediu horário", "O pedido " + numero + " é para " + eh.rotulo.replace(/^⏰\s*/, "") + ". Levar agora mesmo assim?", "Levar agora", "Deixar na loja")) return;
+      }
       if (qt >= N.VAGAS_ROTA && !await pergunta("Já são " + qt + " pedidos", "A regra é até " + N.VAGAS_ROTA + " pedidos por saída. Levar o pedido " + numero + " também mesmo assim?", "Levar mesmo assim", "Deixar para a próxima")) return;
       await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado)
         values ($1,$2,$3,$4,$5,$6) on conflict (pedido) where status <> 'cancelada' do nothing`,
@@ -1654,13 +1661,13 @@ async function atualizaLoja() {
   try {
     const [mbs, ents, pend, pos, trilha, fotos] = await Promise.all([
       sql("select nome, cor, teste, placa, veiculo, telefone, versao_app from entregas.motoboy where ativo order by teste, nome"),
-      sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+      sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = e.pedido order by ev.id desc limit 1) as horario_loja, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
         where e.status <> 'cancelada' and ((e.bipado_em >= ${ini} and e.bipado_em < ${fim}) or (e.finalizado_em >= ${ini} and e.finalizado_em < ${fim})
           or (e.status = 'rota' and $1::date = (now() at time zone 'America/Fortaleza')::date))
         order by e.bipado_em`, [dia]),
-      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, ep.endereco as end_novo, ep.bairro as bai_novo from (select * from entregas.v_pedidos
+      sql(`select p.*, (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'prioridade' and ev.pedido = p.pedido order by ev.em desc limit 1) as prio, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = p.pedido order by ev.id desc limit 1) as horario_loja, ep.endereco as end_novo, ep.bairro as bai_novo from (select * from entregas.v_pedidos
           union all select t.* from entregas.v_pedidos_todos t where t.pedido not in (select pedido from entregas.v_pedidos)
             and (select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = 'virou_entrega' and ev.pedido = t.pedido order by ev.em desc limit 1) is true) p left join entregas.endereco_pedido ep on ep.pedido = p.pedido where p.emissao >= greatest($1::date - 3, $2::date) and p.emissao < $1::date + 1 and p.situacao = 'FINALIZADO'
         and not exists (select 1 from entregas.entrega e where e.pedido = p.pedido and e.status <> 'cancelada')
@@ -1708,6 +1715,10 @@ async function atualizaLoja() {
     const agoraConf = Date.now();
     LOJA.conferir = dia === hojeLocal() ? LOJA.pendTodos.filter(d => N.precisaConferir(d, agoraConf)) : [];
     if (LOJA.conferir.length) { const fora = new Set(LOJA.conferir.map(d => d.pedido)); LOJA.pendTodos = LOJA.pendTodos.filter(d => !fora.has(d.pedido)); }
+    // 20/12 (Wellington): cliente pediu dia/horário na observação (ou a loja marcou): fica em "Agendados" até ~40 min antes
+    const agoraH = Date.now();
+    LOJA.agendados = dia === hojeLocal() ? LOJA.pendTodos.filter(d => { const e = estHor(d, agoraH); return e && e.fase === "agendado"; }) : [];
+    if (LOJA.agendados.length) { const ag = new Set(LOJA.agendados.map(d => d.pedido)); LOJA.pendTodos = LOJA.pendTodos.filter(d => !ag.has(d.pedido)); }
     LOJA.pend = LOJA.pendTodos;
     LOJA.pos = pos; LOJA.trilha = trilha; indexaTrilha();
     avisaMudancas(dia);
@@ -1793,7 +1804,7 @@ async function prestarLido(lido) {
   for (const c of cands) { e = LOJA.ents.find(x => x.pedido === c); if (e) break; }
   if (!e) {
     try {
-      const rows = await sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+      const rows = await sql(`select e.*, e.lat as e_lat, e.lng as e_lng, (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = e.pedido order by ev.em desc limit 1) as frete_extra, (select (ev.dados->>'com')::int from entregas.evento ev where ev.tipo = 'vai_junto' and ev.pedido = e.pedido order by ev.em desc limit 1) as junto_de, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = e.pedido order by ev.id desc limit 1) as horario_loja, p.emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
           p.municipio, p.cep, p.observacao, p.vendedor, p.total, p.frete, p.volume
         from entregas.entrega e left join entregas.v_pedidos_todos p on p.pedido = e.pedido
         where e.status <> 'cancelada' and e.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(cands)]);
@@ -1927,12 +1938,12 @@ function desenhaLoja() {
       ${a.rota ? `<button class="bt sec" style="padding:4px 8px;font-size:13px" data-passarota="${esc(m.nome)}">⇄ Passar rota (${a.rota})</button>` : ""}</span></div></div>`;
   }).join("");
   // pendentes
-  $("qtPend").textContent = "(" + pend.length + ")";
-  $("lojaPend").innerHTML = pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${N.prioridadeNaFrente(pend).map(d => `<tr${d.prioridade ? ' style="background:#fff3e0"' : ""}>
+  $("qtPend").textContent = "(" + pend.length + ((LOJA.agendados || []).length ? " + ⏰" + LOJA.agendados.length : "") + ")";
+  $("lojaPend").innerHTML = (pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${ordemPendHorario(N.prioridadeNaFrente(pend)).map(d => `<tr${d.prioridade ? ' style="background:#fff3e0"' : ""}>
     <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div>
-      <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-pret="${d.pedido}" title="Cliente vai buscar na loja">🏬 Retirada</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
+      <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-pret="${d.pedido}" title="Cliente vai buscar na loja">🏬 Retirada</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-hor="${d.pedido}" title="Dia ou horário que o cliente pediu">⏰ Horário</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${chipHorario(d) ? "<br>" + chipHorario(d) : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
     <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
-    : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`;
+    : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`) + tabelaAgendados();
   document.querySelectorAll("[data-pret]").forEach(b => b.onclick = () => { const d = (LOJA.pend || []).find(x => x.pedido === Number(b.dataset.pret)) || {}; virouRetirada(Number(b.dataset.pret), d.nome || ""); });
   desenhaConferir();
   // lista do dia
@@ -2151,6 +2162,90 @@ function desenhaConferir() {
   box.querySelectorAll("[data-cfret]").forEach(b => b.onclick = () => { const d = ach(b.dataset.cfret); virouRetirada(d.pedido, d.nome || ""); });
   box.querySelectorAll("[data-cfrota]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.cfrota)));
 }
+// ---- Dia/horário que o cliente pediu (Wellington 20/12) ----
+// Vem da observação ("ATE AS 11H", "APOS 15:00", "AMANHA PRIMEIRA ROTA"...) ou a loja marca no botão ⏰ (evento 'horario').
+function estHor(d, agora) { return d && d.horario ? N.estadoHorario(d.horario, agora || Date.now()) : null; }
+const COR_HOR = { atrasado: "#c62828", urgente: "#e65100", agendado: "#305186", liberado: "#6a1b9a" };
+function chipHorario(d) {
+  const e = estHor(d); if (!e) return "";
+  const pill = (txt, fundo, cor) => `<span style="display:inline-block;background:${fundo};color:${cor || "#fff"};border-radius:10px;padding:1px 8px;font-size:12px;font-weight:700;margin:2px 3px 0 0">${txt}</span>`;
+  return pill(esc(e.rotulo) + (e.fase === "atrasado" ? " · passou" : e.fase === "urgente" ? " · vence logo" : ""), COR_HOR[e.fase] || "#305186") +
+    (e.duvida ? pill("conferir horário", "#ffb300", "#000") : "");
+}
+// Lista da loja: o que tem hora para chegar ("até X") vai para cima, o que vence primeiro antes
+function ordemPendHorario(l) {
+  const agora = Date.now(), v = d => { const e = estHor(d, agora); return e && e.venceEm != null ? e.venceEm : null; };
+  const com = l.filter(d => v(d) != null).sort((a, b) => v(a) - v(b));
+  return com.concat(l.filter(d => v(d) == null));
+}
+function quandoLibera(ms) {
+  const d = new Date(ms - 3 * 3600e3), hoje = hojeLocal(), dia = d.toISOString().slice(0, 10);
+  const hh = String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0");
+  const amanha = new Date(Date.parse(hoje) + 864e5).toISOString().slice(0, 10);
+  return dia === hoje ? "hoje " + hh : dia === amanha ? "amanhã " + hh : dia.slice(8, 10) + "/" + dia.slice(5, 7) + " " + hh;
+}
+function tabelaAgendados() {
+  const ag = (LOJA.agendados || []).slice().sort((a, b) => estHor(a).liberaEm - estHor(b).liberaEm);
+  if (!ag.length) return "";
+  return `<div style="margin-top:12px;padding:8px;border:1px dashed #305186;border-radius:8px;background:#f4f6fb">
+    <b style="color:#305186">⏰ Agendados (${ag.length})</b> <span class="mini">o cliente pediu dia/horário mais tarde. Entram sozinhos em "Aguardando rota" ${N.HORARIO.ANTES} min antes.</span>
+    <table class="tab" style="margin-top:6px"><tr><th>Pedido</th><th>Cliente / horário</th><th></th></tr>${ag.map(d => { const e = estHor(d); return `<tr>
+      <td data-verped="${d.pedido}" style="cursor:pointer"><b style="color:#305186;text-decoration:underline dotted">${d.pedido}</b><div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div></td>
+      <td><b>${esc(d.nome)}</b><br>${chipHorario(d)}<div class="mini">Entra na fila ${esc(quandoLibera(e.liberaEm))} · ${esc(d.endereco || d.referencia || "")}</div></td>
+      <td><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-hor="${d.pedido}">✏️ Ajustar</button><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-horlibera="${d.pedido}" title="Tira o horário: o pedido vai já para Aguardando rota">Sai já</button></td></tr>`; }).join("")}</table></div>`;
+}
+function linhaHorarioMotoboy(i) {
+  const e = estHor(i); if (!e) return "";
+  const forte = e.fase === "urgente" || e.fase === "atrasado";
+  return `<div class="st ${forte ? "nao_entregue" : "rota"}">⏰ Cliente pediu: <b>${esc(e.rotulo.replace(/^⏰\s*/, ""))}</b>${e.fase === "atrasado" ? " · já passou, avise o cliente" : e.fase === "urgente" ? " · entregue primeiro" : e.fase === "agendado" ? " · ainda é cedo, deixe para o fim" : ""}</div>`;
+}
+async function gravaHorario(n, dados) {
+  await sql("insert into entregas.evento(tipo, pedido, dados) values ('horario', $1, $2::jsonb)", [n, JSON.stringify(Object.assign({ de: "loja" }, dados))]);
+}
+async function ajustaHorario(n) {
+  const todos = [].concat(LOJA.pendTodos || [], LOJA.agendados || [], LOJA.conferir || [], LOJA.ents || []);
+  let d = todos.find(x => x.pedido === n);
+  if (!d) { const r = (await sql(`select p.*, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = p.pedido order by ev.id desc limit 1) as horario_loja
+      from entregas.v_pedidos_todos p where p.pedido = $1`, [n]).catch(() => []))[0]; d = r ? N.lerPedido(r) : { pedido: n }; }
+  const h = d.horario || {}, hoje = hojeLocal(), amanha = new Date(Date.parse(hoje) + 864e5).toISOString().slice(0, 10);
+  const hm = m => m == null ? "" : String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  const tipo0 = h.tipo === "periodo" ? (h.fim != null ? "ate" : "apos") : h.tipo || "dia";
+  janela(`<h2>⏰ Dia e horário do pedido ${n}</h2>
+    <p class="mini">${esc(d.nome || "")}${h.fonte === "obs" ? " · lido da observação" : h.fonte === "loja" ? " · marcado pela loja" : ""}</p>
+    ${d.obs ? `<details${h.fonte === "obs" || h.duvida ? " open" : ""}><summary class="mini">Observação do pedido</summary><pre style="white-space:pre-wrap;font-size:13px">${esc(d.obs)}</pre></details>` : ""}
+    <label>Dia</label><div class="opcoes"><button class="bt sec" data-hd="${hoje}">Hoje</button><button class="bt sec" data-hd="${amanha}">Amanhã</button><input type="date" id="hDia" value="${esc(h.dia || hoje)}" style="font-size:16px;padding:6px"></div>
+    <label>Horário</label><select id="hTipo" style="font-size:16px;padding:6px;width:100%">
+      <option value="dia">Qualquer hora do dia</option><option value="ate">Até (chegar até)</option><option value="apos">Depois de</option><option value="as">Às (hora marcada)</option><option value="entre">Entre</option></select>
+    <div id="hHoras" style="margin-top:6px"><input type="time" id="hH1" value="${hm(tipo0 === "ate" ? h.fim : h.ini)}" style="font-size:16px;padding:6px"> <span id="hE">e</span> <input type="time" id="hH2" value="${hm(h.fim)}" style="font-size:16px;padding:6px"></div>
+    <p class="mini">Depois de / às / entre: o pedido fica em ⏰ Agendados e entra em Aguardando rota ${N.HORARIO.ANTES} min antes. Até: vai para o topo da lista e o painel avisa se estiver perto de vencer.</p>
+    <div class="linha-bt" style="flex-wrap:wrap"><button class="bt pri" id="hSalva">Salvar</button><button class="bt sec" id="hLimpa">Sem horário (sai já)</button>${h.fonte === "loja" ? `<button class="bt sec" id="hObs">Usar o da observação</button>` : ""}<button class="bt sec" id="jNao">Cancelar</button></div>`, c => {
+    const tp = c.querySelector("#hTipo"); tp.value = tipo0;
+    const mostra = () => { const t = tp.value; c.querySelector("#hHoras").style.display = t === "dia" ? "none" : "";
+      c.querySelector("#hH2").style.display = c.querySelector("#hE").style.display = t === "entre" ? "" : "none"; };
+    tp.onchange = mostra; mostra();
+    c.querySelectorAll("[data-hd]").forEach(b => b.onclick = () => c.querySelector("#hDia").value = b.dataset.hd);
+    c.querySelector("#jNao").onclick = fechaJanela;
+    const fim = async (dados, msg) => { try { await gravaHorario(n, dados); fechaJanela(); toast(msg, 4500); atualizaLoja(); } catch (e) { toast("Erro: " + e.message); } };
+    c.querySelector("#hLimpa").onclick = () => fim({ limpar: true }, "Pedido " + n + " sem horário: vai para Aguardando rota");
+    if (c.querySelector("#hObs")) c.querySelector("#hObs").onclick = () => fim({ obs: true }, "Pedido " + n + ": voltou a valer o horário da observação");
+    c.querySelector("#hSalva").onclick = () => {
+      const t = tp.value, dia = c.querySelector("#hDia").value, min = v => { const m = /^(\d\d):(\d\d)/.exec(v || ""); return m ? +m[1] * 60 + +m[2] : null; };
+      const a = min(c.querySelector("#hH1").value), b = min(c.querySelector("#hH2").value);
+      if (!/^\d{4}-\d\d-\d\d$/.test(dia)) return toast("Escolha o dia");
+      if (t !== "dia" && a == null) return toast("Preencha o horário");
+      if (t === "entre" && (b == null || b <= a)) return toast("No 'entre', o segundo horário tem que ser depois do primeiro");
+      const dados = { tipo: t, dia, ini: t === "ate" || t === "dia" ? null : a, fim: t === "ate" ? a : t === "as" ? a + 15 : t === "entre" ? b : null };
+      const e = N.estadoHorario(dados);
+      fim(dados, "⏰ Pedido " + n + ": " + e.rotulo.replace(/^⏰\s*/, "") + (e.fase === "agendado" ? " · fica em Agendados até " + quandoLibera(e.liberaEm) : ""));
+    };
+  });
+}
+document.addEventListener("click", ev => {
+  const b = ev.target.closest && ev.target.closest("[data-hor],[data-horlibera]"); if (!b) return;
+  if (b.dataset.hor) return ajustaHorario(Number(b.dataset.hor));
+  const n = Number(b.dataset.horlibera);
+  pergunta("Sair já?", "Tirar o horário do pedido " + n + " e mandar já para Aguardando rota?", "Sair já").then(ok => ok && gravaHorario(n, { limpar: true }).then(() => { toast("Pedido " + n + " foi para Aguardando rota"); atualizaLoja(); }).catch(e => toast("Erro: " + e.message)));
+});
 async function marcaPrioridade(pedido) {
   const d = (LOJA.pendTodos || LOJA.pend).concat(LOJA.conferir || []).find(x => x.pedido === pedido); if (!d) return;
   const on = !d.prioridade;
@@ -2914,7 +3009,12 @@ function desenhaAbasLoja() {
 // 2) pedido aguardando rota há mais de 1 h
 // 3) depois das 18h: quem ainda tem prestação em aberto
 const ALERTA_SOM = {};
-function minutosEspera(d) { const v = esperaMin(d); if (v) return v; const t = new Date(String(d.emissao || "").replace(" ", "T")); return isNaN(t) ? 0 : Math.round((Date.now() - t) / 60000); }
+function minutosEspera(d) {
+  const v = esperaMin(d), t = new Date(String(d.emissao || "").replace(" ", "T")); let m = v || (isNaN(t) ? 0 : Math.round((Date.now() - t) / 60000));
+  // pedido com horário marcado: a espera conta de quando ele pode sair (20/12)
+  const e = estHor(d); if (e) m = Math.min(m, Math.max(0, Math.round((Date.now() - e.liberaEm) / 60000)));
+  return m;
+}
 function desenhaAlertas() {
   const box = $("alertasLoja"); if (!box) return;
   if (diaLoja() !== hojeLocal()) { box.innerHTML = ""; return; }
@@ -2938,6 +3038,17 @@ function desenhaAlertas() {
   if (quase.length) al.push({ k: "quase" + quase.map(x => x.d.pedido).join(","), nivel: "medio",
     txt: `⏳ <b>${quase.length} pedido${quase.length > 1 ? "s" : ""} esperando há mais de ${N.PARADO_ALERTA_MIN} min</b>: ${lista(quase)}.`,
     bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Ver</button>` });
+  // 2a) horário do cliente (20/12): "até X" perto de vencer e ainda na loja; passou do horário com o motoboy; observação confusa
+  const rotH = e => esc(e.rotulo.replace(/^⏰\s*/, ""));
+  (LOJA.pend || []).forEach(d => { const e = estHor(d, agora); if (!e || (e.fase !== "urgente" && e.fase !== "atrasado")) return;
+    al.push({ k: "hor" + d.pedido + e.fase, nivel: "forte", txt: `⏰ Pedido <b>${d.pedido}</b> (${esc((d.nome || "").split(" ")[0])}${d.bairro ? " · " + esc(d.bairro) : ""}) ${e.fase === "atrasado" ? "<b>passou do horário</b>" : "<b>vence logo</b>"}: cliente pediu <b>${rotH(e)}</b> e ainda está na loja.`,
+      bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-albusca="${d.pedido}">Ver pedido</button>` }); });
+  (LOJA.ents || []).filter(x => x.status === "rota").forEach(x => { const e = estHor(x, agora); if (!e || e.fase !== "atrasado") return;
+    al.push({ k: "horr" + x.pedido, nivel: "medio", txt: `⏰ Pedido <b>${x.pedido}</b> com <b>${esc(x.motoboy || "")}</b> passou do horário que o cliente pediu (<b>${rotH(e)}</b>).`,
+      bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-albusca="${x.pedido}">Ver pedido</button>` }); });
+  (LOJA.pend || []).concat(LOJA.agendados || []).forEach(d => { const e = estHor(d, agora); if (!e || !e.duvida) return;
+    al.push({ k: "hordv" + d.pedido, nivel: "medio", txt: `⏰❓ Pedido <b>${d.pedido}</b> (${esc((d.nome || "").split(" ")[0])}): a observação fala de horário, mas não ficou claro. Entendi <b>${rotH(e)}</b>. Confira.`,
+      bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-hor="${d.pedido}">⏰ Conferir horário</button>` }); });
   // 2b) pedido do mesmo cliente de um que já saiu/foi entregue hoje (07–08/12: 14993 ficou o dia todo "aguardando" e tinha ido junto com o 14985)
   const donoHoje = {};
   (LOJA.ents || []).filter(e => e.status === "rota" || e.status === "entregue").forEach(e => N.chavesLocal(Object.assign({ fones: [] }, e)).filter(k => !k.startsWith("end:")).forEach(k => donoHoje[k] = donoHoje[k] || e));
@@ -3192,7 +3303,7 @@ async function buscaPedido(q) {
   try {
     const textoTudo = SQL_SEM_ACENTO(`concat_ws(' ', p.cliente, p.fantasia, p.endereco, p.bairro, p.observacao, ep.endereco, ep.bairro,
       (select string_agg(concat_ws(' ', x.endereco_entrega, x.bairro_entrega), ' ') from entregas.entrega x where x.pedido = p.pedido))`);
-    ps = await sql(`select p.* from entregas.v_pedidos_todos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido
+    ps = await sql(`select p.*, (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = p.pedido order by ev.id desc limit 1) as horario_loja from entregas.v_pedidos_todos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido
       where p.pedido = $1
         or ($2::numeric is not null and p.total between $2 and $3)
         or ($4 <> '' and regexp_replace(coalesce(p.telefone, '') || ' ' || coalesce(p.observacao, ''), '[^0-9]', '', 'g') like '%' || $4 || '%')
@@ -3287,6 +3398,7 @@ async function detalhePedido(x) {
   if (p.emissao) tl.push([p.emissao, "Pedido no VR" + (p.vendedor ? " · vendedor(a) " + p.vendedor : "")]);
   ev.forEach(v => { const d = typeof v.dados === "string" ? JSON.parse(v.dados || "{}") : v.dados || {};
     const t = { prioridade: d.on ? "⭐ Marcado como prioridade" : "Prioridade retirada", transferencia: `⇄ Passado de ${d.de || "?"} para ${d.para || v.motoboy || "?"}${d.via === "rua" ? " na rua (confirmado no bipe)" : ""}`, transf_oferta: `⇄ ${v.motoboy} avisou que vai passar para ${d.para || "?"}`, transferido: `⇄ Pego de ${d.de || "?"} por ${v.motoboy}`, frete_informado: "Frete informado " + N.brl(d.frete || 0),
+      horario: d.limpar ? "⏰ Loja tirou o horário (pode sair já)" : d.obs ? "⏰ Voltou ao horário da observação" : "⏰ Loja marcou o horário: " + ((N.estadoHorario(N.horarioPedido("", null, d), Date.parse(v.em)) || {}).rotulo || "").replace(/^⏰\s*/, ""),
       vai_junto: "🔗 Era retirada: vai junto do pedido " + (d.com || "") + " (mesmo cliente, sem frete)",
       virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)" + (d.de_rota ? " · tirado da rota de " + d.de_rota : ""),
       virou_entrega: d.on === false ? "🏬 Voltou a ser retirada" : "🚚 Retirada virou entrega: " + (d.endereco || "") + (d.bairro ? " - " + d.bairro : "") + " · frete " + N.brl(Number(d.frete || 0)),
@@ -3319,6 +3431,7 @@ async function detalhePedido(x) {
     <p><b>${esc(i.nome || p.cliente || "")}</b>${fone ? ` · <a href="${esc(N.linkWhats(fone))}" target="_blank">WhatsApp ${esc(fone.ddd + " " + fone.numero)}</a>` : ""}<br>
     ${esc(i.endereco || "Endereço não informado")}${i.bairro ? " · " + esc(i.bairro) : ""}${i.referencia ? `<br><span class="mini">${esc(i.referencia)}</span>` : ""}</p>
     <p class="mini">Valor ${N.brl(Number(p.total || i.total || 0))} · ${esc(N.PAG_ROTULO[(x.e && x.e.forma_pag) || i.pag || N.formaDe(i)] || "")}${i.troco ? " · " + esc(i.troco) : ""}${x.rota ? " · Rota " + x.rota.numero : ""}</p>
+    ${chipHorario(i) ? `<p>${chipHorario(i)}${!x.e || x.e.status === "rota" ? ` <button class="bt sec" style="padding:2px 8px;font-size:12px" data-hor="${x.n}">✏️ Ajustar horário</button>` : ""}</p>` : !x.e ? `<p><button class="bt sec" style="padding:2px 8px;font-size:12px" data-hor="${x.n}">⏰ Marcar dia/horário do cliente</button></p>` : ""}
     ${(() => { const pv = previsaoDe(x); if (!pv) return "";
       const naoEnt = x.e && x.e.status === "nao_entregue", depois = x.e && x.e.motivo === "Voltar depois";
       const cor = depois ? "#b58100" : naoEnt ? "#c62828" : { feito: "#0E7C3A", rua: "#305186", loja: "#e67e00", amanha: "#6a1b9a", parado: "#5f6b76" }[pv.tipo] || "#5f6b76";

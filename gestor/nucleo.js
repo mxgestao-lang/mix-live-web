@@ -157,7 +157,7 @@
     const nomeFinal = generico ? (nome || "Consumidor final") : (p.fantasia || p.cliente || nome);
     return {
       pedido: Number(p.pedido), generico, nome: nomeFinal, contato: generico ? "" : nome,
-      fones, endereco: end, bairro, municipio: p.municipio || "CAMPINA GRANDE",
+      fones, endereco: semHorarioNoEndereco(end), bairro, horario: horarioPedido(obs, p.emissao, p.horario_loja), municipio: p.municipio || "CAMPINA GRANDE",
       referencia: referencia.join(" · "), pag: pagamentoPrevisto(obs), obs, retirada, troco, trocoLevar, trocoPara,
       total: Number(p.total || 0), frete: Number(p.frete || 0), situacao: p.situacao || "", vendedor: p.vendedor || "",
       id_cliente: Number(p.id_cliente || 0), cep: soDigitos(p.cep)
@@ -831,7 +831,14 @@
   // (12/12: 11 pedidos de 09–11/12 entravam e saíam das rotas automáticas). Vai para "Conferir" e sai da rota automática.
   // ⭐ Prioridade marcada pela loja traz de volta para a rota.
   const CONFERIR_HORAS = 24;
-  function precisaConferir(d, agora = Date.now()) { return !!d && !d.prioridade && !!d.emissao && horasUteis(d.emissao, agora) > CONFERIR_HORAS; }
+  // Pedido com dia/horário marcado conta a espera a partir de quando pode sair (20/12)
+  function precisaConferir(d, agora = Date.now()) {
+    if (!d || d.prioridade || !d.emissao) return false;
+    const e = d.horario ? estadoHorario(d.horario, agora) : null;
+    if (e && e.fase === "agendado") return false;
+    const desde = e && e.liberaEm > localMs(d.emissao) + 3 * 3600e3 ? e.liberaEm : d.emissao;
+    return horasUteis(desde, agora) > CONFERIR_HORAS;
+  }
   // 4) Última leva (12/12: 18 entregas depois das 18h): das 16h30 às 18h a rota pronta sai com qualquer quantidade de pedidos,
   // para tudo que foi finalizado sair antes de a loja fechar.
   const ULTIMA_LEVA = { de: 16 * 60 + 30, ate: 18 * 60 };
@@ -1040,7 +1047,113 @@
     if (/fetch failed|timeout|aborted/i.test(e)) return "sem internet no PC do caixa";
     return e.slice(0, 80);
   }
-  const api = { avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+
+  // ----- Horário pedido pelo cliente na observação (Wellington 20/12) -----
+  // "ATE AS 11:00H", "APOS AS 17:00", "DEPOIS DE 14H30", "A PARTIR DE 16:30", "ENTRE 13:30 E 15H", "AS 16:30H",
+  // "AMANHA PELA MANHA", "AMANHA PRIMEIRA ROTA", "SO NA SEXTA", "AMANHA - 16/12", "SITE #427421 08/12/2026 16:00-18:00".
+  // Resultado: { tipo: ate|apos|as|entre|periodo|dia, dia: "AAAA-MM-DD", ini, fim (minutos do dia ou null), texto, duvida, fonte }.
+  // Pedido com horário mais tarde fica fora de "Aguardando rota" até HORARIO.ANTES min antes; "até X" vai para a frente.
+  const HORARIO = { ANTES: 40, URGENTE: 60, ABRE: 7 * 60 + 30, MANHA_ATE: 12 * 60, TARDE_DE: 13 * 60, PRIMEIRA_ATE: 10 * 60 };
+  const DIAS_SEM = ["DOMINGO", "SEGUNDA", "TERCA", "QUARTA", "QUINTA", "SEXTA", "SABADO"];
+  const H_RE = "(\\d{1,2})(?:\\s*[:H.,]\\s*(\\d{2})|\\s*(?:HORAS|HRS|HS|H)\\b)?(?:\\s*(?:HORAS|HRS|HS|H)\\b)?";
+  const diaStr = ms => new Date(ms).toISOString().slice(0, 10);
+  const diaMs = s => Date.parse(s + "T00:00:00Z");
+  const fmtMin = m => Math.floor(m / 60) + "h" + (m % 60 ? String(m % 60).padStart(2, "0") : "");
+  function horaDe(h, m, depois) {
+    const H = Number(h), M = Number(m || 0);
+    if (!(H >= 6 && H <= 21) || M > 59) return null;
+    if (/^\s*(DIA|UN|R\$|REAIS|KM|CX|PC|PAC|FARD|KG|%|METRO|ANOS|MIN)/.test(depois || "")) return null;
+    return H * 60 + M;
+  }
+  // Próximo dia de loja (domingo fechado)
+  const semDomingo = ms => new Date(ms).getUTCDay() === 0 ? ms + 864e5 : ms;
+  function horarioObs(obs, emissao) {
+    const T = sem(obs).replace(/\s*\r?\n\s*/g, " | ").replace(/[ \t]+/g, " ");
+    if (!T.trim()) return null;
+    const em = localMs(emissao instanceof Date ? emissao.getTime() : emissao || Date.now()); if (isNaN(em)) return null;
+    const hojeMs = Math.floor(em / 864e5) * 864e5, minEm = Math.round((em - hojeMs) / 60000);
+    let r = null, duvida = false, achados = [];
+    const pega = (re, fn) => { let m; const g = new RegExp(re, "g"); while ((m = g.exec(T))) { const x = fn(m, T.slice(m.index + m[0].length, m.index + m[0].length + 10)); if (x) achados.push(Object.assign(x, { texto: m[0].trim(), pos: m.index })); } };
+    // Janela do site (dia + faixa): vale sozinha
+    const site = T.match(/SITE #\d+ (\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})-(\d{2}):(\d{2})/);
+    if (site) return { tipo: "entre", dia: `${site[3]}-${site[2]}-${site[1]}`, ini: +site[4] * 60 + +site[5], fim: +site[6] * 60 + +site[7], texto: site[0].replace(/SITE #\d+ /, "site "), duvida: false, fonte: "obs" };
+    pega(`\\b(?:ENTRE|A PARTIR D[AEO]S?|DE)\\s*(?:AS\\s*)?${H_RE}\\s*(?:E|ATE|A|-)\\s*(?:AS\\s*)?${H_RE}`, (m, dp) => {
+      const a = horaDe(m[1], m[2]), b = horaDe(m[3], m[4], dp); return a != null && b != null && b > a ? { tipo: "entre", ini: a, fim: b } : null; });
+    pega(`\\b(?:ATE|ATA|ANTES D[AEO]S?)\\s*(?:NO MAXIMO\\s*)?(?:AS?\\s+)?${H_RE}`, (m, dp) => { const a = horaDe(m[1], m[2], dp); return a != null ? { tipo: "ate", ini: null, fim: a } : null; });
+    pega(`\\b(?:APOS|DEPOIS D[AEO]S?|A PARTIR D[AEO]S?)\\s*(?:AS?\\s+)?${H_RE}`, (m, dp) => { const a = horaDe(m[1], m[2], dp); return a != null ? { tipo: "apos", ini: a, fim: null } : null; });
+    pega(`\\b(?:AS|PARA AS|PRA AS)\\s+(\\d{1,2})(?:\\s*[:H]\\s*(\\d{2})|\\s*(?:HORAS|HRS|HS|H)\\b)`, (m, dp) => { const a = horaDe(m[1], m[2], dp); return a != null ? { tipo: "as", ini: a, fim: a + 15 } : null; });
+    // Pedaço dentro de outro maior ("a partir de X até Y" dentro do "entre", "AS 17:00" dentro do "APOS AS 17:00") não conta
+    const fica = [];
+    achados.slice().sort((a, b) => b.texto.length - a.texto.length).forEach(a => { if (!fica.some(k => a.pos < k.pos + k.texto.length + 1 && k.pos < a.pos + a.texto.length + 1)) fica.push(a); });
+    achados = fica.sort((a, b) => a.pos - b.pos);
+    // "SE ... DEPOIS DAS 17:30 FALAR COMIGO", "SE NAO CONSEGUIR ... AS 18:10": condição, não horário certo
+    achados.forEach(a => { if (/\bSE\b/.test(T.slice(Math.max(0, a.pos - 50), a.pos).split("|").pop())) duvida = true; });
+    const tipos = new Set(achados.map(a => a.tipo + (a.ini || "") + "-" + (a.fim || "")));
+    if (tipos.size > 1) duvida = true;
+    r = achados[0] ? Object.assign({}, achados[0]) : null;
+    // Período do dia
+    const temDia = /\bAMANHA\b|\bPRIMEIRA ROTA\b/.test(T);
+    if (!r && /\bPRIMEIRA ROTA\b/.test(T)) r = { tipo: "periodo", ini: null, fim: HORARIO.PRIMEIRA_ATE, texto: "1ª rota" };
+    if (!r && /(PELA|DE|NA PARTE DA) MANHA\b/.test(T) && (temDia || /ENTREGAR|\bIR\b|SAIR|ROTA/.test(T))) r = { tipo: "periodo", ini: null, fim: HORARIO.MANHA_ATE, texto: "manhã" };
+    if (!r && /(\bA|DE|NA PARTE DA|ROTA DA) TARDE\b/.test(T) && (temDia || /ENTREGAR|\bIR\b|SAIR|ROTA/.test(T))) r = { tipo: "periodo", ini: HORARIO.TARDE_DE, fim: null, texto: "tarde" };
+    // Dia
+    let dia = null;
+    const dt = T.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+    if (dt && /AMANHA|\bDIA\b|PARA|PRA|SAIR|ENTREG|ENVIAR|SEGUNDA|TERCA|QUARTA|QUINTA|SEXTA|SABADO|ROTA/.test(T)) {
+      const d = +dt[1], mo = +dt[2], ano = new Date(em).getUTCFullYear();
+      if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
+        let ms = Date.UTC(ano, mo - 1, d); if (ms < hojeMs - 30 * 864e5) ms = Date.UTC(ano + 1, mo - 1, d);
+        if (ms >= hojeMs - 864e5 && ms <= hojeMs + 14 * 864e5) dia = ms;
+      }
+    }
+    if (dia == null && /\bAMANHA\b/.test(T) && !/SE NAO CONSEGUIR|SENAO|SE NAO DER/.test(T)) dia = semDomingo(hojeMs + 864e5);
+    else if (dia == null && /\bAMANHA\b/.test(T)) duvida = true;
+    if (dia == null) {
+      let ds = T.match(/\b(?:NA|NO|SO|SOMENTE|PARA|PRA|ATE|DIA|ENVIAR|ENTREGAR|SAIR)\s+(?:NA\s+|NO\s+)?(SEGUNDA|TERCA|QUARTA|QUINTA|SEXTA|SABADO)(?!\s*(?:RUA|CASA|ANDAR|PORTA|DOS?|DAS?)\b)|\b(SEGUNDA|TERCA|QUARTA|QUINTA|SEXTA|SABADO)(?:\s*-?\s*FEIRA|\s+(?=APOS|DEPOIS|ATE|A TARDE|PELA MANHA|NA PRIMEIRA))/);
+      if (ds && /PEDIDO|\bFEZ|COMPROU|DESDE|\bDE\s*$/.test(T.slice(Math.max(0, ds.index - 20), ds.index + (ds[0].indexOf(ds[1] || ds[2]))))) ds = null;
+      if (ds) { const alvo = DIAS_SEM.indexOf(ds[1] || ds[2]); let ms = hojeMs + 864e5; while (new Date(ms).getUTCDay() !== alvo) ms += 864e5; dia = ms; }
+    }
+    if (!r && dia == null) return duvida ? { tipo: "dia", dia: null, ini: null, fim: null, texto: "", duvida: true, fonte: "obs" } : null;
+    if (!r) r = { tipo: "dia", ini: null, fim: null, texto: "" };
+    // Sem dia escrito e o pedido saiu do caixa depois do horário: é para o dia seguinte
+    if (dia == null) { dia = hojeMs; const lim = r.fim != null ? r.fim : r.ini; if (lim != null && minEm > lim) dia = semDomingo(hojeMs + 864e5); }
+    return { tipo: r.tipo, dia: diaStr(dia), ini: r.ini == null ? null : r.ini, fim: r.fim == null ? null : r.fim, texto: r.texto || "", duvida, fonte: "obs" };
+  }
+  // O que a loja ajustou à mão (evento 'horario') vale mais que a observação; { limpar: true } = sem horário
+  function horarioPedido(obs, emissao, loja) {
+    const l = typeof loja === "string" ? (() => { try { return JSON.parse(loja); } catch (e) { return null; } })() : loja;
+    if (l && l.obs) return horarioObs(obs, emissao);
+    if (l) return l.limpar ? null : { tipo: l.tipo || "dia", dia: l.dia, ini: l.ini == null ? null : Number(l.ini), fim: l.fim == null ? null : Number(l.fim), texto: "", duvida: false, fonte: "loja" };
+    return horarioObs(obs, emissao);
+  }
+  // Em que pé está: agendado (ainda cedo), liberado, urgente (vence em até 1 h) ou atrasado
+  function estadoHorario(h, agora = Date.now()) {
+    if (!h || !h.dia) return null;
+    const a = localMs(agora), d0 = diaMs(h.dia), hoje = Math.floor(a / 864e5) * 864e5;
+    const liberaEm = d0 + (h.ini != null ? Math.max(HORARIO.ABRE, h.ini - HORARIO.ANTES) : HORARIO.ABRE) * 60000;
+    const venceEm = h.fim != null ? d0 + h.fim * 60000 : null;
+    const fase = a < liberaEm ? "agendado" : venceEm != null && a > venceEm ? "atrasado" : venceEm != null && venceEm - a <= HORARIO.URGENTE * 60000 ? "urgente" : "liberado";
+    const nd = Math.round((d0 - hoje) / 864e5);
+    const quando = nd === 0 ? "" : nd === 1 ? "amanhã " : nd === -1 ? "ontem " : ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d0).getUTCDay()] + " " + h.dia.slice(8, 10) + "/" + h.dia.slice(5, 7) + " ";
+    const hora = h.tipo === "ate" ? "até " + fmtMin(h.fim) : h.tipo === "apos" ? "após " + fmtMin(h.ini) : h.tipo === "as" ? "às " + fmtMin(h.ini)
+      : h.tipo === "entre" ? fmtMin(h.ini) + "–" + fmtMin(h.fim) : h.tipo === "periodo" ? (h.texto || (h.ini != null ? "tarde" : "manhã")) + (h.fim != null ? " (até " + fmtMin(h.fim) + ")" : " (após " + fmtMin(h.ini) + ")") : "";
+    const rotulo = "⏰ " + (quando + hora).trim() || "⏰";
+    // utc: horários reais (para comparar com Date.now())
+    return { fase, liberaEm: liberaEm + 3 * 3600e3, venceEm: venceEm == null ? null : venceEm + 3 * 3600e3, rotulo: rotulo.replace(/\s+$/, ""), duvida: !!h.duvida };
+  }
+  // Ordem da rota do motoboy: "até X" vai para a frente (o que vence primeiro antes); "após X" que ainda não chegou a hora vai para o fim.
+  function ordemHorario(lista, agora = Date.now()) {
+    const est = x => x.horario ? estadoHorario(x.horario, agora) : null;
+    const ate = [], meio = [], fim = [];
+    lista.forEach(x => { const e = est(x); if (e && e.venceEm != null && e.fase !== "agendado") ate.push([x, e.venceEm]); else if (e && e.fase === "agendado") fim.push([x, e.liberaEm]); else meio.push(x); });
+    ate.sort((a, b) => a[1] - b[1]); fim.sort((a, b) => a[1] - b[1]);
+    return ate.map(a => a[0]).concat(meio, fim.map(a => a[0]));
+  }
+  // Tira o horário do fim do endereço ("RUA SANTA LUZIA - 203 - PEDREGAL - ATE AS 11:00H")
+  function semHorarioNoEndereco(end) {
+    return String(end || "").replace(/[\s\-–(]*\b(ATE|ATÉ|APOS|APÓS|DEPOIS D[AEO]S?|A PARTIR D[AEO]S?|ANTES D[AEO]S?)\s*(AS|ÀS)?\s*\d{1,2}(\s*[:Hh]\s*\d{2})?\s*(HORAS|HRS|HS|H)?\)?\s*$/i, "").trim();
+  }
+  const api = { HORARIO, horarioObs, horarioPedido, estadoHorario, ordemHorario, semHorarioNoEndereco, avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
