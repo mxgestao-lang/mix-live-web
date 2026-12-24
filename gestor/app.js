@@ -294,7 +294,7 @@ function montaItem0(r) {
     motivo: r.motivo, obs_entrega: r.obs_entrega, bipado_em: r.bipado_em, finalizado_em: r.finalizado_em, motoboy: r.motoboy,
     pag: d.pag || r.pag_previsto || "", volume: Number(r.volume || 0), total: d.total || Number(r.valor_pedido || 0), semDados: !r.situacao,
     troco_levado: r.troco_levado != null ? Number(r.troco_levado) : d.trocoLevar, acerto_em: r.acerto_em || null, acerto_valor: r.acerto_valor != null ? Number(r.acerto_valor) : null,
-    acerto_por: r.acerto_por || "", prioridade: r.prio === true || r.prio === "t" || r.prio === "true",
+    acerto_por: r.acerto_por || "", pelaLoja: r.dispositivo === "loja" || r.dispositivo === "gestao", foraDoApp: r.obs === OBS_FORA, prioridade: r.prio === true || r.prio === "t" || r.prio === "true",
     freteExtra: Number(r.frete_extra || 0),
     e_lat: r.e_lat != null ? Number(r.e_lat) : null, e_lng: r.e_lng != null ? Number(r.e_lng) : null });
 }
@@ -1980,12 +1980,15 @@ function desenhaLoja() {
   }).join("");
   // pendentes
   $("qtPend").textContent = "(" + pend.length + ((LOJA.agendados || []).length ? " + ⏰" + LOJA.agendados.length : "") + ")";
-  $("lojaPend").innerHTML = (pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${ordemPendHorario(N.prioridadeNaFrente(pend)).map(d => `<tr${d.prioridade ? ' style="background:#fff3e0"' : ""}>
-    <td>${d.pedido}<div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div>
+  $("lojaPend").innerHTML = (pend.length > 1 ? `<button class="bt sec" id="btVariosEnt" style="padding:5px 10px;font-size:13px;margin:4px 0;color:#0E7C3A;border-color:#0E7C3A">✔ Vários já foram entregues</button>` : "") + (pend.length ? `<table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th></th></tr>${ordemPendHorario(N.prioridadeNaFrente(pend)).map(d => `<tr${d.prioridade ? ' style="background:#fff3e0"' : ""}>
+    <td><b data-verped="${d.pedido}" style="cursor:pointer;color:#305186;text-decoration:underline dotted" title="Tocar para ver o pedido completo">${d.pedido}</b><div class="mini">${esc(N.PAG_ROTULO[d.pag] || "")}</div>
       <button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px${d.prioridade ? ";background:#ffb300;color:#000" : ""}" data-prio="${d.pedido}">${d.prioridade ? "⭐ Prioridade" : "☆ Prioridade"}</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-pret="${d.pedido}" title="Cliente vai buscar na loja">🏬 Retirada</button><button class="bt sec" style="padding:2px 6px;font-size:12px;margin-top:3px" data-hor="${d.pedido}" title="Dia ou horário que o cliente pediu">⏰ Horário</button>${esperaMin(d) >= ROTA_ESPERA_MIN ? `<div class="mini" style="color:#c62828;font-weight:700">⏰ ${esperaMin(d)} min</div>` : ""}</td><td><b>${esc(d.nome)}</b>${d.retirada ? ' <span class="mini" style="color:#c62828">(retirada?)</span>' : ""}${chipHorario(d) ? "<br>" + chipHorario(d) : ""}${N.vagasPedido(d.volume) > 1 ? ' <span class="mini" style="color:#e65100">📦 grande (' + N.vagasPedido(d.volume) + " vagas)</span>" : ""}<div class="mini">${esc(d.endereco || d.referencia)}</div></td>
-    <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}</td></tr>`).join("")}</table>`
+    <td>${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 6px;font-size:12px;margin:1px" data-atr="${d.pedido}" data-mb="${esc(m.nome)}">${esc(m.nome.slice(0, 7))}</button>`).join("")}
+      <div><button class="bt sec" style="padding:4px 8px;font-size:12px;margin:3px 1px 1px;color:#0E7C3A;border-color:#0E7C3A" data-jaent="${d.pedido}" title="Entregue sem bipar: escolha quem levou e a hora">✔ Já foi entregue</button></div></td></tr>`).join("")}</table>`
     : `<div class="mini">Nenhum pedido de entrega esperando (pedidos FINALIZADOS com frete ou ENTREGA na observação).</div>`) + tabelaAgendados();
   document.querySelectorAll("[data-pret]").forEach(b => b.onclick = () => { const d = (LOJA.pend || []).find(x => x.pedido === Number(b.dataset.pret)) || {}; virouRetirada(Number(b.dataset.pret), d.nome || ""); });
+  document.querySelectorAll("[data-jaent]").forEach(b => b.onclick = () => jaEntregues([Number(b.dataset.jaent)]));
+  if ($("btVariosEnt")) $("btVariosEnt").onclick = () => jaEntregues((LOJA.pend || []).map(d => d.pedido));
   desenhaConferir();
   // lista do dia
   $("qtDia").textContent = "(" + ents.filter(e => e.status === "entregue").length + ")";
@@ -1998,7 +2001,7 @@ function desenhaLoja() {
     <td class="st ${esc(e.status)}">${esc({ rota: "Na rota", entregue: "Entregue", nao_entregue: "Não entregue" }[e.status] || e.status)}${e.motivo ? "<div class=mini>" + esc(e.motivo) + "</div>" : ""}
       ${(LOJA.fotos || []).filter(f => Number(f.pedido) === e.pedido).map(f => `<button class="bt sec" style="padding:2px 6px;font-size:12px" data-foto="${f.id}">📷 foto</button>`).join("")}
       ${N.precisaPrestar(e) ? (e.acerto_em ? `<div class="mini" style="color:#0E7C3A">✅ prestado</div>` : `<button class="bt sec" style="padding:2px 6px;font-size:12px;color:#c62828" data-prest="${e.pedido}">⏳ prestar</button>`) : ""}</td>
-    <td>${e.status === "rota" && semApp(e.motoboy) ? `<button class="bt pri" style="padding:4px 6px;font-size:12px" data-bxloja="${e.pedido}" title="Saiu sem o app: dar baixa">✔ Baixa</button>` : ""}${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status === "nao_entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-denovo="${e.pedido}" title="Cliente pediu para entregar agora">↻ Entregar de novo</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
+    <td>${e.status === "rota" ? `<button class="bt ${semApp(e.motoboy) ? "pri" : "sec"}" style="padding:4px 6px;font-size:12px" data-bxloja="${e.pedido}" title="Já foi entregue e não foi finalizado no app: dar baixa pela loja">✔ Baixa</button>` : ""}${e.status === "rota" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-passa="${e.pedido}" title="Passar para outro motoboy">⇄</button>` : ""}${e.status === "nao_entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-denovo="${e.pedido}" title="Cliente pediu para entregar agora">↻ Entregar de novo</button>` : ""}${e.status !== "entregue" ? `<button class="bt sec" style="padding:4px 6px;font-size:12px" data-canc="${e.pedido}">✖</button>` : ""}</td></tr>`).join("")}</table>`
     : `<div class="mini">${vazio}</div>`;
   const naRua = ents.filter(e => e.status !== "entregue"), entregues = ents.filter(e => e.status === "entregue");
   $("lojaRua").innerHTML = tabEnts(naRua, "Nenhum pedido na rua agora.");
@@ -2194,11 +2197,13 @@ function desenhaConferir() {
   const l = LOJA.conferir || [];
   box.innerHTML = !l.length ? "" : `<details class="mbcard" style="border-left:4px solid #e65100"><summary style="cursor:pointer"><b>🔎 Conferir: ${l.length} pedido${l.length > 1 ? "s" : ""} antigo${l.length > 1 ? "s" : ""} sem motoboy</b>
     <span class="mini">(finalizado${l.length > 1 ? "s" : ""} há mais de ${N.CONFERIR_HORAS} h, fora das rotas automáticas)</span></summary>
+    ${l.length > 1 ? `<button class="bt sec" id="btConfEnt" style="padding:5px 10px;font-size:13px;margin:6px 0;color:#0E7C3A;border-color:#0E7C3A">✔ Vários já foram entregues</button>` : ""}
     <table class="tab"><tr><th>Pedido</th><th>Cliente / endereço</th><th>O que aconteceu?</th></tr>${l.map(d => `<tr>
       <td>${d.pedido}<div class="mini">${esc(String(d.emissao || "").slice(8, 10) + "/" + String(d.emissao || "").slice(5, 7))} · ${esc(N.PAG_ROTULO[d.pag] || "")}</div></td>
       <td><b>${esc(d.nome)}</b><div class="mini">${esc(d.endereco || d.referencia || "")}</div></td>
       <td><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-cfent="${d.pedido}">✔ Já foi entregue</button><button class="bt sec" style="padding:3px 6px;font-size:12px;margin:1px" data-cfret="${d.pedido}">🏬 Retirada</button><button class="bt pri" style="padding:3px 6px;font-size:12px;margin:1px" data-cfrota="${d.pedido}">⭐ Mandar na rota</button></td></tr>`).join("")}</table></details>`;
   const ach = n => l.find(d => d.pedido === Number(n));
+  if ($("btConfEnt")) $("btConfEnt").onclick = () => jaEntregues(l.map(d => d.pedido));
   box.querySelectorAll("[data-cfent]").forEach(b => b.onclick = () => { const d = ach(b.dataset.cfent); entreguePorFora(d.pedido, d.pag, d.total); });
   box.querySelectorAll("[data-cfret]").forEach(b => b.onclick = () => { const d = ach(b.dataset.cfret); virouRetirada(d.pedido, d.nome || ""); });
   box.querySelectorAll("[data-cfrota]").forEach(b => b.onclick = () => marcaPrioridade(Number(b.dataset.cfrota)));
@@ -2298,7 +2303,7 @@ async function marcaPrioridade(pedido) {
 }
 async function lojaAtribui(pedido, mb) {
   const d = LOJA.pend.find(x => x.pedido === pedido);
-  if (!await pergunta("Passar para " + mb, "Colocar o pedido " + pedido + (d ? " (" + d.nome + ")" : "") + " na rota de " + mb + "?", "Colocar")) return;
+  if (!await pergunta("Passar para " + mb, "Colocar o pedido " + pedido + (d ? " (" + d.nome + ")" : "") + " na rota de " + mb + "? O cliente recebe o aviso de que saiu para entrega. Se já foi entregue, volte e use o botão verde \"Já foi entregue\".", "Colocar")) return;
   try {
     await sql(`insert into entregas.entrega(pedido, motoboy, pag_previsto, valor_pedido, dispositivo, troco_levado) values ($1,$2,$3,$4,'loja',$5)
       on conflict (pedido) where status <> 'cancelada' do nothing`, [pedido, mb, d ? d.pag : null, d ? d.total : null, d && d.trocoLevar ? d.trocoLevar : null]);
@@ -3462,7 +3467,7 @@ function desenhaPainelDia() {
   const ok = (LOJA.ents || []).filter(e => e.status === "entregue" && e.finalizado_em);
   const hr = t => Number(new Date(t).toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" })) % 24;
   const hm = t => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" });
-  const min = e => e.bipado_em ? Math.max(0, Math.round((new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000)) : null;
+  const min = e => e.bipado_em && +new Date(e.finalizado_em) > +new Date(e.bipado_em) ? Math.max(0, Math.round((new Date(e.finalizado_em) - new Date(e.bipado_em)) / 60000)) : null;
   const tempos = ok.map(min).filter(v => v != null && v <= 600);
   const media = l => l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null;
   const naRua = (LOJA.ents || []).filter(e => e.status === "rota").length;
@@ -3692,7 +3697,7 @@ async function detalhePedido(x) {
       virou_retirada: d.on === false ? "🚚 Voltou a ser entrega" : "🏬 Virou retirada (cliente busca na loja)" + (d.de_rota ? " · tirado da rota de " + d.de_rota : ""),
       virou_entrega: d.on === false ? "🏬 Voltou a ser retirada" : "🚚 Retirada virou entrega: " + (d.endereco || "") + (d.bairro ? " - " + d.bairro : "") + " · frete " + N.brl(Number(d.frete || 0)),
       nova_tentativa: "↻ Entregar de novo" + (d.para ? " · com " + d.para : "") + (Number(d.taxa) ? " · taxa " + N.brl(Number(d.taxa)) : ""),
-      endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "✅ Baixa manual: entregue por " + (v.motoboy || "fora do app"), entrega_finalizada: "✅ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: (d.motivo === "Voltar depois" ? "⏰ " : "✖ Não entregue: ") + (d.motivo || ""), voltar_depois: "⏰ Voltar depois" + (v.motoboy ? " · " + v.motoboy : "") + (d.obs ? " · " + d.obs : ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
+      endereco_mudado: "📍 Endereço mudado para " + (d.para || "") + (d.bairro ? " - " + d.bairro : ""), baixa_manual: "✅ Baixa manual: entregue por " + (v.motoboy || "fora do app"), baixa_desfeita: "↩ Baixa manual desfeita pela loja", entrega_finalizada: "✅ Entrega confirmada no app" + (d.dist_m != null ? ` (GPS a ${Math.round(d.dist_m)} m do endereço)` : ""), nao_entregue: (d.motivo === "Voltar depois" ? "⏰ " : "✖ Não entregue: ") + (d.motivo || ""), voltar_depois: "⏰ Voltar depois" + (v.motoboy ? " · " + v.motoboy : "") + (d.obs ? " · " + d.obs : ""), recado: null, pausa_inicio: null, pausa_fim: null }[v.tipo];
     const tom = { entrega_finalizada: "ok", baixa_manual: "ok", nao_entregue: d.motivo === "Voltar depois" ? "espera" : "ruim", voltar_depois: "espera", nova_tentativa: "espera" }[v.tipo];
     if (t !== null) tl.push([v.em, t || v.tipo + (v.motoboy ? " · " + v.motoboy : ""), tom]); });
   rotasDele.forEach(r => { tl.push([r.criada_em, `🗺️ Entrou na Rota ${r.numero} (pronta)` + (r.status === "cancelada" ? " · rota desfeita/reagrupada" : "")]);
@@ -3741,7 +3746,8 @@ async function detalhePedido(x) {
       ${!x.e && !x.rota && LOJA.pend.some(d => d.pedido === x.n) ? `<button class="bt sec" id="dPrio">⭐ Prioridade</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dLink">🔗 Link de rastreio</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dEnd">📍 Mudar endereço</button>` : ""}
-      ${!x.e ? `<button class="bt sec" id="dVan">🚐 Entregue sem bipar / van</button>` : ""}
+      ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dVan" style="color:#0E7C3A;border-color:#0E7C3A">✔ Já foi entregue (sem bipar)</button>` : ""}
+      ${x.e && x.e.status === "entregue" && x.e.foraDoApp ? `<button class="bt sec" id="dDesfaz">↩ Desfazer a baixa</button>` : ""}
       ${!x.e || x.e.status === "rota" ? `<button class="bt sec" id="dRet">🏬 Virou retirada</button>` : ""}
       ${!x.e && (i.retirada || !LOJA.pendTodos.some(d => d.pedido === x.n)) ? `<button class="bt sec" id="dViraEnt">🚚 Virou entrega</button>` : ""}
       <button class="bt pri" id="jNao">Fechar</button></div>`, c => {
@@ -3757,7 +3763,8 @@ async function detalhePedido(x) {
     on("#dEnd", () => mudarEndereco(x.n, Object.assign({}, i, { nome: i.nome || p.cliente || "" }), x.e));
     on("#dRet", () => virouRetirada(x.n, i.nome || p.cliente || "", x.e && x.e.status === "rota" ? x.e : null));
     on("#dViraEnt", () => retViraEntrega(x.n));
-    on("#dVan", () => entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
+    on("#dDesfaz", () => desfazBaixa(x.n));
+    on("#dVan", () => x.e ? dialogPrestar(x.e) : entreguePorFora(x.n, (x.e && x.e.forma_pag) || i.pag || N.formaDe(i), Number(p.total || i.total || 0)));
   });
 }
 // Cliente desistiu da entrega e vem buscar na loja (Wellington 08/12): sai de Aguardando rota, das rotas prontas e dos alertas.
@@ -3904,7 +3911,7 @@ function horaSugeridaBaixa(e) {
 function confereHoraBaixa(e, quando) {
   if (!quando || isNaN(quando)) return "Informe a data e a hora.";
   if (quando.getTime() > Date.now() + 5 * 60000) return "A hora não pode ser no futuro.";
-  if (e.bipado_em && quando.getTime() < new Date(e.bipado_em).getTime() - 60000) return "A hora não pode ser antes da saída (" + paraCampoHora(e.bipado_em).replace("T", " ") + ").";
+  if (e.bipado_em && !e.pelaLoja && quando.getTime() < new Date(e.bipado_em).getTime() - 60000) return "A hora não pode ser antes da saída (" + paraCampoHora(e.bipado_em).replace("T", " ") + ").";
   return "";
 }
 async function baixaPelaLoja(e, entregue, quando) {
@@ -3912,12 +3919,18 @@ async function baixaPelaLoja(e, entregue, quando) {
   quando = quando || new Date();
   const erroHora = confereHoraBaixa(e, quando); if (erroHora) return toast(erroHora, 4000);
   try {
-    const r = await sql(`update entregas.entrega set status = $2, finalizado_em = $5, forma_pag = coalesce(forma_pag, $3), motivo = $4, atualizado_em = now()
+    // Baixa atrasada (mais de 2 h): o cliente não recebe "entregue" fora de hora. Gravar antes, já como tratado, faz o gatilho pular.
+    const tarde = entregue && Date.now() - quando.getTime() > BAIXA_SEM_AVISO_MS;
+    if (tarde) await sql(`insert into entregas.aviso_entregue(pedido, motoboy, status, criado_em, enviado_em, erro) values ($1, $2, 'entregue', now(), now(), 'loja não quis avisar')
+      on conflict (pedido) do update set status = 'entregue', enviado_em = now(), erro = 'loja não quis avisar' where entregas.aviso_entregue.enviado_em is null`, [e.pedido, e.motoboy]);
+    const r = await sql(`update entregas.entrega set status = $2, finalizado_em = $5, bipado_em = least(bipado_em, $5), forma_pag = coalesce(forma_pag, $3), motivo = $4, atualizado_em = now(),
+        troco = case when $2 = 'entregue' and coalesce(forma_pag, $3) = 'dinheiro' then coalesce(troco, troco_levado) else troco end
       where pedido = $1 and status = 'rota' returning *`, [e.pedido, entregue ? "entregue" : "nao_entregue", forma, entregue ? null : "Voltou com o pedido", quando.toISOString()]);
+    if (tarde) await sql("update entregas.aviso_entregue set enviado_em = null where pedido = $1 and erro = 'loja não quis avisar'", [e.pedido]);
     if (!r.length) { fechaJanela(); return toast("Esse pedido não está mais na rota."); }
     await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'entrega_finalizada', $2, $3::jsonb)",
       [e.motoboy, e.pedido, JSON.stringify({ manual: true, por: "gestao", status: r[0].status, sem_app: semApp(e.motoboy), quando: Math.abs(Date.now() - quando.getTime()) > 600000 ? quando.toISOString() : undefined })]);
-    Object.assign(e, { status: r[0].status, finalizado_em: r[0].finalizado_em, forma_pag: r[0].forma_pag, motivo: r[0].motivo });
+    Object.assign(e, { status: r[0].status, finalizado_em: r[0].finalizado_em, forma_pag: r[0].forma_pag, motivo: r[0].motivo, troco: r[0].troco });
     fechaJanela(); toast(entregue ? "✔ Pedido " + e.pedido + " entregue por " + e.motoboy : "↩ Pedido " + e.pedido + " voltou para a loja", 4000);
     atualizaLoja();
     if (N.precisaPrestar(e)) dialogPrestar(e); else setTimeout(() => { const b = $("lojaBip"); if (b) b.focus(); }, 100);
@@ -3945,30 +3958,128 @@ function corrigeHoraEntrega(e) {
     };
   });
 }
-async function entreguePorFora(n, forma, total) {
-  janela(`<h2>🚐 Pedido ${n}: dar baixa (quem levou?)</h2>
-    <p class="mini">Dá baixa como entregue para sair de "Aguardando rota". Serve para Uber, mototáxi ou motoboy terceirizado (sem o app): bipe na saída e dê baixa. Se não for PIX, entra na prestação de quem levou: na volta, bipe o pedido de novo para receber.</p>
-    <label>Quem levou<br><input id="vfNome" list="vfLista" value="${esc(localStorage.getItem("ent_vf_nome") || "UBER")}" style="width:100%;padding:8px;font-size:15px"></label>
-    <datalist id="vfLista">${FORA_DO_APP.concat(MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome)).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
-    <div class="linha" style="gap:6px;flex-wrap:wrap;margin-top:6px">${FORA_DO_APP.map(m => `<button class="bt pri" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m)}">${esc(m)}</button>`).join("")}${MOTOBOYS.filter(m => !ehTeste(m)).map(m => `<button class="bt sec" style="padding:4px 10px;font-size:13px" data-vfmb="${esc(m.nome)}">${esc(m.nome)}</button>`).join("")}</div>
-    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="vfOk">Confirmar entregue</button></div>`, c => {
-    c.querySelector("#jNao").onclick = fechaJanela;
-    c.querySelectorAll("[data-vfmb]").forEach(b => b.onclick = () => { c.querySelector("#vfNome").value = b.dataset.vfmb; c.querySelector("#vfOk").onclick(); }); // 1 toque já dá baixa
-    c.querySelector("#vfNome").onkeydown = ev => { if (ev.key === "Enter") c.querySelector("#vfOk").onclick(); };
-    c.querySelector("#vfOk").onclick = async () => {
-      const nome = c.querySelector("#vfNome").value.trim().toUpperCase();
-      if (!nome) return toast("Diga quem entregou.");
-      try {
-        const r = await sql(`insert into entregas.entrega(pedido, motoboy, status, finalizado_em, pag_previsto, forma_pag, valor_pedido, obs, dispositivo)
-          select $1, $2, 'entregue', now(), $3, $3, $4, 'Entregue fora do app', 'gestao' where not exists (select 1 from entregas.entrega where pedido = $1 and status <> 'cancelada') returning id`, [n, nome, forma || null, total || null]);
-        if (!r.length) return toast("Esse pedido já está com um motoboy.");
-        await sql("insert into entregas.evento(motoboy, tipo, pedido, dados) values ($1, 'baixa_manual', $2, $3::jsonb)", [nome, n, JSON.stringify({ por: "gestao" })]);
-        localStorage.setItem("ent_vf_nome", nome); fechaJanela();
-        toast("✔ Pedido " + n + " baixado com " + nome + (N.precisaPrestar({ status: "entregue", forma_pag: forma, pag: forma }) ? ". Na volta, bipe de novo para a prestação." : ""), 5000);
-        atualizaLoja(); setTimeout(() => { const b = $("lojaBip"); if (b) b.focus(); }, 100);
-      } catch (e) { toast("Erro: " + e.message); }
-    };
+const OBS_FORA = "Entregue fora do app";
+const BAIXA_SEM_AVISO_MS = 2 * 3600000; // mesma regra do programa do WhatsApp: aviso de entregue vale por 2 h
+function entreguePorFora(n) { return jaEntregues([n]); }
+// Quem passou mais perto do endereço, pelo GPS do dia: da emissão do pedido até o fim do dia que está na tela.
+async function gpsPertoDe(itens) {
+  const l = itens.filter(i => i.lat != null && i.emissao).map(i => ({ n: i.pedido, lat: i.lat, lng: i.lng, de: String(i.emissao).replace("T", " ").slice(0, 19) }));
+  if (!l.length) return {};
+  const rows = await sql(`select distinct on (n, motoboy) n, motoboy, em, dist from (
+      select x.n, p.motoboy, p.em, 111195 * sqrt(power(p.lat - x.lat, 2) + power((p.lng - x.lng) * cos(radians(x.lat)), 2)) as dist
+      from jsonb_to_recordset($1::jsonb) as x(n int, lat float8, lng float8, de timestamp)
+      join entregas.posicao p on p.em >= x.de at time zone 'America/Fortaleza' and p.em < ($2::date + 1)::timestamp at time zone 'America/Fortaleza'
+        and p.lat between x.lat - 0.02 and x.lat + 0.02 and p.lng between x.lng - 0.02 and x.lng + 0.02) q
+    order by n, motoboy, dist`, [JSON.stringify(l), diaLoja()]);
+  const r = {};
+  rows.filter(x => MOTOBOYS.some(m => m.nome === x.motoboy && !ehTeste(m))).forEach(x => (r[x.n] = r[x.n] || []).push({ motoboy: x.motoboy, em: x.em, dist: Math.round(Number(x.dist)) }));
+  Object.values(r).forEach(v => v.sort((a, b) => a.dist - b.dist));
+  return r;
+}
+// Hora sugerida quando o GPS não ajuda: hoje = agora; outro dia na tela = 17h30 daquele dia, nunca antes do pedido.
+function horaSemGps(i) {
+  const dia = diaLoja(); if (dia === hojeLocal()) return paraCampoHora(Date.now());
+  const em = String(i.emissao || "").replace(" ", "T").slice(0, 16), h = dia + "T17:30";
+  return em > h ? em : h;
+}
+// Pedidos já entregues que ninguém bipou (Wellington 24/12): a loja finaliza um ou vários de uma vez, dizendo quem levou, quando e se já acertou.
+const GPS_PERTO_M = 300;
+async function jaEntregues(ns) {
+  janela(`<h2>✔ Já foi entregue</h2><p class="mini">Vendo quem passou perto…</p>`);
+  let itens, gps = {};
+  try {
+    const rows = await sql(`select p.*, ep.endereco as endereco_entrega, ep.bairro as bairro_entrega,
+        (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = p.pedido order by ev.em desc limit 1) as frete_extra
+      from entregas.v_pedidos_todos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido
+      where p.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(ns)]);
+    itens = ns.map(n => rows.find(r => Number(r.pedido) === n)).filter(Boolean).map(r => Object.assign(montaItem(Object.assign({}, r, { status: "entregue" })), { emissao: r.emissao }));
+  } catch (e) { fechaJanela(); return toast("Erro: " + e.message, 4000); }
+  if (!itens.length) { fechaJanela(); return toast("Pedido não encontrado (últimos 10 dias).", 4000); }
+  try { await carregaLocais(itens); gps = await gpsPertoDe(itens); } catch (e) { log("gps perto", e.message); } // sem GPS a loja escolhe na mão
+  // Saiu com troco: o cliente recebeu esse troco, então presta pedido + troco (ex.: 50 com troco p/ 100 = 100)
+  itens.forEach(i => { if (N.formaDe(i) === "dinheiro" && Number(i.troco_levado)) i.troco = Number(i.troco_levado); });
+  const varios = itens.length > 1, nomes = MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome).concat(FORA_DO_APP);
+  const esc1 = itens.map(i => {
+    const g = gps[i.pedido] || [], p = g[0] && g[0].dist <= GPS_PERTO_M && i.fonteLocal !== "bairro" ? g[0] : null;
+    return { i, g, sug: p, mb: p ? p.motoboy : "", quando: p ? paraCampoHora(p.em) : horaSemGps(i), inclui: !varios, mexeuHora: false };
   });
+  const dist = m => m >= 1000 ? (m / 1000).toFixed(1).replace(".", ",") + " km" : m + " m";
+  janela(`<h2>✔ ${varios ? "Quais já foram entregues?" : "Pedido " + itens[0].pedido + ": já foi entregue"}</h2>
+    <p class="mini">${varios ? "Marque os pedidos e confira quem levou. " : "Confira quem levou e a hora. "}O cliente não recebe aviso.</p>
+    ${varios ? `<button class="bt sec" id="jeTodos" style="padding:5px 10px;font-size:13px">Marcar todos</button>` : ""}
+    ${esc1.map((o, k) => { const v = N.valorPrestar(o.i), pre = N.precisaPrestar(o.i);
+      return `<div class="mbcard" data-je="${k}" style="margin:8px 0;padding:8px">
+      <label style="display:flex;gap:8px;align-items:flex-start">${varios ? `<input type="checkbox" data-jeinc="${k}" style="width:22px;height:22px;flex:none">` : ""}<span><b>${o.i.pedido} · ${esc(o.i.nome || "")}</b><br><span class="mini">${esc(o.i.endereco || o.i.referencia || "sem endereço")}${o.i.bairro ? " · " + esc(o.i.bairro) : ""} · ${esc(N.PAG_ROTULO[N.formaDe(o.i)] || "pagamento não informado")} ${N.brl(o.i.total)}</span></span></label>
+      <div class="mini" style="margin:4px 0">${o.g.length ? "📍 Passou perto: " + o.g.slice(0, 3).map(x => `<b>${esc(x.motoboy)}</b> a ${dist(x.dist)} (${paraCampoHora(x.em).slice(8, 10)}/${paraCampoHora(x.em).slice(5, 7)} ${hora(x.em)})`).join(", ") + (o.sug ? "" : ". Longe ou local aproximado: escolha quem levou.") : "📍 Sem GPS perto deste endereço: escolha quem levou."}</div>
+      <div>${nomes.map(m => `<button class="bt sec" style="padding:5px 8px;font-size:12px;margin:2px" data-jemb="${k}" data-nome="${esc(m)}">${esc(m)}</button>`).join("")}</div>
+      <label class="mini" style="display:block;margin-top:4px">Entregue em <input type="datetime-local" data-jeq="${k}" value="${o.quando}" style="padding:6px;font-size:15px"></label>
+      ${N.formaDe(o.i) ? "" : `<label class="mini" style="display:block;margin-top:4px">Pagamento <select data-jepg="${k}" style="padding:6px;font-size:15px"><option value="">Escolha…</option>${["pix", "dinheiro", "cartao", "boleto"].map(f => `<option value="${f}">${esc(N.PAG_ROTULO[f] || f)}</option>`).join("")}</select></label>`}
+      ${pre ? `<label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-jeac="${k}" style="width:20px;height:20px;flex:none"> <span>💰 Já acertou na loja (${N.brl(v)})</span></label>` : ""}</div>`; }).join("")}
+    <p class="aviso" id="jeErr"></p>
+    <div class="linha-bt"><button class="bt sec" id="jNao">Cancelar</button><button class="bt pri" id="jeOk">Finalizar entrega</button></div>`, c => {
+    const q = (s, k) => c.querySelector(`[${s}="${k}"]`);
+    const pinta = () => {
+      esc1.forEach((o, k) => { q("data-je", k).style.opacity = o.inclui ? 1 : .6;
+        if (varios) q("data-jeinc", k).checked = o.inclui;
+        c.querySelectorAll(`[data-jemb="${k}"]`).forEach(b => { const on = b.dataset.nome === o.mb; b.classList.toggle("pri", on); b.classList.toggle("sec", !on); }); });
+      const n = esc1.filter(o => o.inclui).length;
+      c.querySelector("#jeOk").textContent = varios ? `Finalizar ${n} entrega${n === 1 ? "" : "s"}` : "Finalizar entrega"; c.querySelector("#jeOk").disabled = !n;
+      if (varios) c.querySelector("#jeTodos").textContent = n === esc1.length ? "Desmarcar todos" : "Marcar todos";
+    };
+    esc1.forEach((o, k) => {
+      if (varios) q("data-jeinc", k).onchange = ev => { o.inclui = ev.target.checked; pinta(); };
+      const pg = q("data-jepg", k); if (pg) pg.onchange = () => o.i.forma_pag = pg.value; // se não for PIX, fica em "falta prestar"
+      q("data-jeq", k).onchange = ev => { o.quando = ev.target.value; o.mexeuHora = true; };
+      c.querySelectorAll(`[data-jemb="${k}"]`).forEach(b => b.onclick = () => { o.mb = b.dataset.nome; o.inclui = true;
+        const g = o.g.find(x => x.motoboy === o.mb && x.dist <= GPS_PERTO_M); // a hora acompanha a passagem de quem foi escolhido
+        if (!o.mexeuHora) { o.quando = g ? paraCampoHora(g.em) : horaSemGps(o.i); q("data-jeq", k).value = o.quando; }
+        pinta(); });
+    });
+    if (varios) c.querySelector("#jeTodos").onclick = () => { const on = !esc1.every(o => o.inclui); esc1.forEach(o => o.inclui = on); pinta(); };
+    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jeOk").onclick = async () => {
+      const err = t => c.querySelector("#jeErr").textContent = t, l = esc1.map((o, k) => ({ o, k })).filter(x => x.o.inclui);
+      for (const { o, k } of l) {
+        const quando = doCampoHora(o.quando), emis = o.i.emissao ? doCampoHora(String(o.i.emissao).replace(" ", "T").slice(0, 16)) : null;
+        const e = !o.mb ? "escolha quem levou." : !N.formaDe(o.i) ? "escolha a forma de pagamento." : confereHoraBaixa({}, quando) || (emis && quando < emis ? "a hora não pode ser antes do pedido (" + paraCampoHora(emis).replace("T", " ") + ")." : "");
+        if (e) { q("data-je", k).scrollIntoView({ block: "center" }); return err("Pedido " + o.i.pedido + ": " + e); }
+      }
+      const bt = c.querySelector("#jeOk"); bt.disabled = true; bt.textContent = "Gravando…"; err("");
+      const ok = [], ja = [];
+      try {
+        for (const { o, k } of l) {
+          const ac = q("data-jeac", k), r = await gravaBaixa(o.i, o.mb, doCampoHora(o.quando), !!(ac && ac.checked), o.sug && o.sug.motoboy === o.mb ? o.sug.dist : null);
+          (r ? ok : ja).push(o.i.pedido); o.inclui = false;
+        }
+      } catch (e) { pinta(); atualizaLoja(); return err((ok.length ? ok.length + " finalizada(s). " : "") + "Erro no que falta: " + e.message); }
+      fechaJanela(); atualizaLoja();
+      toast((ok.length ? "✔ " + (ok.length === 1 ? "Pedido " + ok[0] + " finalizado" : ok.length + " entregas finalizadas") : "") + (ja.length ? " ⚠️ Já estava com motoboy: " + ja.join(", ") : ""), 5000);
+    };
+    pinta();
+  });
+}
+// Um comando só (entrega + histórico + acerto): ou grava tudo, ou nada. INSERT já como 'entregue' não dispara aviso ao cliente.
+async function gravaBaixa(i, mb, quando, acertado, distGps) {
+  const forma = N.formaDe(i) || null, valor = acertado ? N.valorPrestar(i) : null, total = Math.round((Number(i.total || 0) - Number(i.freteExtra || 0)) * 100) / 100;
+  const r = await sql(`with n as (
+      insert into entregas.entrega(pedido, motoboy, status, bipado_em, finalizado_em, pag_previsto, forma_pag, valor_pedido, troco_levado, troco, obs, dispositivo, acerto_em, acerto_valor, acerto_por)
+      values ($1::int, $2::text, 'entregue', $3::timestamptz, $3::timestamptz, $4::text, $4::text, $5::numeric, $6::numeric, $10::numeric, $7::text, 'gestao',
+        case when $8::numeric is not null then now() end, $8::numeric, case when $8::numeric is not null then 'loja' end)
+      on conflict (pedido) where status <> 'cancelada' do nothing returning pedido, motoboy),
+    b as (insert into entregas.evento(motoboy, tipo, pedido, dados) select motoboy, 'baixa_manual', pedido, $9::jsonb from n),
+    p as (insert into entregas.evento(motoboy, tipo, pedido, dados) select motoboy, 'prestacao', pedido, jsonb_build_object('valor', $8::numeric, 'recebido_agora', $8::numeric, 'ja_tinha', 0, 'esperado', $8::numeric) from n where $8::numeric is not null)
+    select pedido from n`,
+    [i.pedido, mb, quando.toISOString(), forma, total || null, i.trocoLevar || null, OBS_FORA, valor, JSON.stringify({ por: "gestao", quando: quando.toISOString(), gps_m: distGps == null ? undefined : distGps }), i.troco || null]);
+  return r.length > 0;
+}
+async function desfazBaixa(n) {
+  if (!await pergunta("Desfazer a baixa", "O pedido " + n + " deixa de estar entregue e volta para a lista de espera. O acerto dele, se tiver, também é desfeito.", "Desfazer", "Voltar")) return;
+  try {
+    const r = await sql(`with n as (update entregas.entrega set status = 'cancelada', motivo = 'baixa desfeita pela loja', atualizado_em = now()
+        where pedido = $1::int and status = 'entregue' and obs = $2::text returning pedido, motoboy),
+      v as (insert into entregas.evento(motoboy, tipo, pedido, dados) select motoboy, 'baixa_desfeita', pedido, '{"por":"gestao"}'::jsonb from n) select pedido from n`, [n, OBS_FORA]);
+    toast(r.length ? "↩ Baixa do pedido " + n + " desfeita" : "Essa baixa não pode ser desfeita aqui."); atualizaLoja();
+  } catch (e) { toast("Erro: " + e.message); }
 }
 // Faixa vermelha no topo quando o WhatsApp da loja parou (sem sinal 5+ min, desconectado ou avisos presos 10+ min)
 let WHATS_FALHA_ANTES = false;
@@ -4477,7 +4588,7 @@ window.addEventListener("pagehide", gravaUso);
 [["abaLoja", a => "aba_" + a], ["buscaPedido", () => "pesquisa_pedido"], ["custosJanela", () => "custos"], ["relatorio", s => s === true ? "abastecimentos" : "relatorio"],
  ["frotaJanela", () => "manutencao_oleo"], ["lancaDespesa", () => "lancar_despesa"], ["conferenciaEnderecos", () => "conferencia_enderecos"], ["telaCheia", on => on ? "tela_cheia" : null],
  ["abrirSeguiu", () => "seguiu_a_rota"], ["detalhePrestacao", () => "prestacao_motoboy"], ["mudarEndereco", () => "mudar_endereco"], ["moverPinoGestor", () => "mover_pino"],
- ["virouRetirada", () => "virou_retirada"], ["entreguePorFora", () => "entregue_por_fora"], ["verFoto", () => "ver_foto"], ["focaMotoboy", () => "foco_motoboy"],
+ ["virouRetirada", () => "virou_retirada"], ["jaEntregues", ns => ns.length > 1 ? "baixa_varios" : "entregue_por_fora"], ["verFoto", () => "ver_foto"], ["focaMotoboy", () => "foco_motoboy"],
  ["mudaModoMapa", d => d ? "mapa_entregas_dia" : "mapa_rota_atual"], ["mandaRecado", () => "recado"], ["passarEntregas", () => "passar_entregas"], ["marcaPrioridade", () => "prioridade"],
  ["zapMotoboy", () => "whatsapp_motoboy"], ["prestarLido", () => "prestacao_bipe"], ["verRespostas", () => "respostas_clientes"]
 ].forEach(([nome, rot]) => {
