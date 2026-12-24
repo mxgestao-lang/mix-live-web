@@ -3379,6 +3379,11 @@ function desenhaAlertas() {
   // 2e) pedidos antigos para conferir
   if ((LOJA.conferir || []).length) al.push({ k: "cf" + LOJA.conferir.length, nivel: "medio", txt: `🔎 <b>${LOJA.conferir.length} pedido${LOJA.conferir.length > 1 ? "s" : ""} antigo${LOJA.conferir.length > 1 ? "s" : ""} para conferir</b> (finalizado${LOJA.conferir.length > 1 ? "s" : ""} há mais de ${N.CONFERIR_HORAS} h e sem motoboy): já foi entregue, virou retirada ou manda na rota?`,
     bt: `<button class="bt sec" style="padding:4px 8px;font-size:12px" data-alaba="pend">Conferir</button>` });
+  // 2e-2) pedido de dia anterior sem baixa que já saiu da lista Aguardando (ela só guarda 4 dias)
+  atualizaFalta();
+  const vistos = new Set((LOJA.conferir || []).concat(LOJA.pendTodos || [], LOJA.agendados || []).map(d => d.pedido)), esq = faltaAntigos().filter(i => !vistos.has(i.pedido));
+  if (esq.length) al.push({ k: "esq" + esq.length, nivel: "medio", txt: `📦 <b>${esq.length} pedido${esq.length > 1 ? "s" : ""} sem baixa de dias anteriores</b> (${esq.slice(0, 5).map(i => i.pedido).join(", ")}): entregue ou retirado?`,
+    bt: `<button class="bt pri" style="padding:4px 8px;font-size:12px" data-alfech="1">Resolver</button>` });
   // 2f) baixa longe do cliente
   const lg = LOJA.longe || [];
   if (lg.length) {
@@ -3415,6 +3420,7 @@ function desenhaAlertas() {
   al.forEach(a => { if (!ALERTA_SOM[a.k]) { ALERTA_SOM[a.k] = agora; bip(); } else if (a.nivel === "forte" && agora - ALERTA_SOM[a.k] > 10 * 60000) { ALERTA_SOM[a.k] = agora; bip(); } });
   box.querySelectorAll("[data-alaba]").forEach(b => b.onclick = () => abaLoja(b.dataset.alaba));
   box.querySelectorAll("[data-albusca]").forEach(b => b.onclick = () => buscaPedido(b.dataset.albusca));
+  box.querySelectorAll("[data-alfech]").forEach(b => b.onclick = fechamentoDia);
   box.querySelectorAll("[data-alresp]").forEach(b => b.onclick = () => verRespostas());
   box.querySelectorAll("[data-alconf]").forEach(b => b.onclick = () => conferenciaEnderecos());
   box.querySelectorAll("[data-alpassa]").forEach(b => b.onclick = async () => {
@@ -3428,6 +3434,94 @@ function kmDoDia(nome) {
   let m = 0; for (let k = 1; k < t.length; k++) { const d = N.distM(t[k - 1], t[k]), s = (t[k].em - t[k - 1].em) / 1000; if (d < 3000 && (!s || d / s < 40)) m += d; }
   return Math.round(m / 100) / 10;
 }
+// ---- Fechamento do dia: o que falta resolver (24/12, proposta aceita pelo Wellington) ----
+// Lê o VR direto, desde o início do app: v_pedidos só guarda 4 dias e o pedido sem bipe sumia do painel (16111, de 17/12).
+const FALTA = { em: 0, baixa: [], prestar: [], rota: [] };
+const PED_COLS = `p.id as pedido, p.datahoraemissao as emissao, p.situacao, p.id_cliente, p.cliente, p.fantasia, p.telefone, p.endereco, p.numero, p.complemento, p.bairro,
+  p.municipio, p.cep, p.observacao, p.vendedor, (select sum(i.valortotal) from vr.ped_atac_item i where i.id_venda = p.id) as total,
+  (select sum(i.valortotal) from vr.ped_atac_item i where i.id_venda = p.id and i.descricao ilike 'FRETE%') as frete`;
+const ultimoOn = tipo => `(select (ev.dados->>'on')::boolean from entregas.evento ev where ev.tipo = '${tipo}' and ev.pedido = p.id order by ev.em desc limit 1) is true`;
+const FRETE_INF = ped => `(select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = ${ped} order by ev.em desc limit 1) as frete_extra`;
+async function carregaFalta() {
+  const [ped, ent] = await Promise.all([
+    sql(`select ${PED_COLS}, ep.endereco as endereco_entrega, ep.bairro as bairro_entrega, ${FRETE_INF("p.id")},
+        (select ev.dados from entregas.evento ev where ev.tipo = 'horario' and ev.pedido = p.id order by ev.id desc limit 1) as horario_loja
+      from vr.ped_atac p left join entregas.endereco_pedido ep on ep.pedido = p.id
+      where p.datahoraemissao >= $1::date and p.situacao = 'FINALIZADO'
+        and not exists (select 1 from entregas.entrega e where e.pedido = p.id and e.status <> 'cancelada')
+        and (p.observacao ~* 'ENTREGA|ENTERGA' or exists (select 1 from vr.ped_atac_item i where i.id_venda = p.id and i.descricao ilike 'FRETE%') or ${ultimoOn("virou_entrega")})
+        and not coalesce(${ultimoOn("virou_retirada")}, false)
+      order by p.datahoraemissao`, [INICIO_APP]),
+    sql(`select e.*, ${PED_COLS.replace("p.id as pedido, ", "")}, ${FRETE_INF("e.pedido")}
+      from entregas.entrega e left join vr.ped_atac p on p.id = e.pedido
+      where e.status in ('rota','entregue','nao_entregue') and e.acerto_em is null and e.bipado_em >= $1::date
+        and (e.status <> 'entregue' or coalesce(e.forma_pag, e.pag_previsto) in ('dinheiro','cartao','boleto'))
+      order by coalesce(e.finalizado_em, e.bipado_em)`, [INICIO_APP])
+  ]);
+  FALTA.baixa = ped.map(r => Object.assign(montaItem(Object.assign({}, r, { status: "entregue" })), { emissao: r.emissao, linha: r }))
+    .filter(i => { const h = estHor(i); return !i.retirada && !(h && h.fase === "agendado"); });
+  FALTA.prestar = ent.map(r => montaItem(r)).filter(e => N.precisaPrestar(e));
+  FALTA.rota = ent.filter(r => r.status === "rota").map(r => montaItem(r));
+  FALTA.em = Date.now();
+}
+// A cada 10 min, para o alerta do painel; quem abre o fechamento lê na hora.
+function atualizaFalta() {
+  if (Date.now() - FALTA.em < 10 * 60000) return;
+  FALTA.em = Date.now();
+  carregaFalta().catch(e => log("falta", e.message));
+}
+const diaEmissao = i => String(i.emissao || "").slice(0, 10);
+const faltaAntigos = () => FALTA.baixa.filter(i => diaEmissao(i) < hojeLocal());
+const ddmm = d => String(d || "").slice(8, 10) + "/" + String(d || "").slice(5, 7);
+// Sugestão que dá para confirmar num toque: endereço confirmado, passou a até 100 m e ficou 1 min ou mais por ali.
+function sugereBaixa(i, g) {
+  const p = (g || [])[0];
+  return p && p.dist <= 100 && p.parado >= 60 && N.localConfirmado(i.fonteLocal) && N.formaDe(i) ? p : null;
+}
+async function desenhaFalta(box) {
+  const reabre = () => fechamentoDia();
+  try { await carregaFalta(); } catch (e) { box.innerHTML = `<div class="alerta forte"><span>Não deu para conferir o que falta: ${esc(e.message)}</span></div>`; return; }
+  let gps = {};
+  try { await carregaLocais(FALTA.baixa); gps = await gpsPertoDe(FALTA.baixa); } catch (e) { log("falta gps", e.message); } // sem GPS a loja escolhe na mão
+  if (!box.isConnected) return; // fechou a janela enquanto carregava
+  const hoje = hojeLocal(), rota = FALTA.rota;
+  const linhas = FALTA.baixa.map(i => ({ i, s: sugereBaixa(i, gps[i.pedido]), g: gps[i.pedido] || [], antigo: diaEmissao(i) < hoje }));
+  const resolver = linhas.filter(x => x.antigo || x.s), espera = linhas.filter(x => !x.antigo && !x.s);
+  const prazo = e => N.prazoPrestacao(e.finalizado_em || e.bipado_em), agora = FALTA.prestar.filter(e => prazo(e) !== "amanha"), amanha = FALTA.prestar.filter(e => prazo(e) === "amanha");
+  const m = d => d >= 1000 ? (d / 1000).toFixed(1).replace(".", ",") + " km" : d + " m";
+  const quando = em => (paraCampoHora(em).slice(0, 10) === hoje ? "" : ddmm(paraCampoHora(em)) + " às ") + hora(em);
+  const ped = n => `<b data-fcped="${n}" style="cursor:pointer;color:#305186;text-decoration:underline dotted">${n}</b>`;
+  const lin = x => `<div class="mbcard" style="margin:6px 0;padding:8px;border-left:4px solid ${x.antigo ? "#c62828" : "#ffb300"}">
+      ${ped(x.i.pedido)} · <b>${esc(x.i.nome || "")}</b> · ${ddmm(x.i.emissao)} · ${esc(N.PAG_ROTULO[N.formaDe(x.i)] || "pagamento não informado")} ${N.brl(x.i.total)}
+      <div class="mini">${esc(x.i.endereco || x.i.referencia || "sem endereço")}${x.i.bairro ? " · " + esc(x.i.bairro) : ""}</div>
+      <div class="mini">${x.g.length && x.g[0].dist <= GPS_PERTO_M ? `📍 <b>${esc(x.g[0].motoboy)}</b> passou a ${m(x.g[0].dist)}, ${quando(x.g[0].em)}${x.g[0].parado >= 60 ? `, e ficou ${Math.round(x.g[0].parado / 60)} min` : ""}${N.localConfirmado(x.i.fonteLocal) ? "" : " (local aproximado)"}` : "📍 Ninguém com GPS passou perto deste endereço"}</div>
+      <div style="margin-top:4px">${x.s ? `<button class="bt pri" style="padding:6px 10px;font-size:13px;margin:2px;background:#0E7C3A" data-fcsim="${x.i.pedido}">✔ ${esc(x.s.motoboy)} entregou ${quando(x.s.em)}</button>` : ""}<button class="bt sec" style="padding:6px 10px;font-size:13px;margin:2px;color:#0E7C3A;border-color:#0E7C3A" data-fcja="${x.i.pedido}">✔ ${x.s ? "Foi outro / mudar a hora" : "Já foi entregue"}</button><button class="bt sec" style="padding:6px 10px;font-size:13px;margin:2px" data-fcret="${x.i.pedido}">🏬 Retirada</button></div></div>`;
+  const linEnt = e => `<tr data-fcent="${e.pedido}" style="cursor:pointer"><td><b>${e.pedido}</b></td><td>${esc(e.motoboy)}<div class="mini">${esc(e.nome || "")}</div></td>
+      <td>${e.status === "rota" ? "Saiu " + quando(e.bipado_em) : e.status === "nao_entregue" ? "Devolver a mercadoria" : esc(N.PAG_ROTULO[N.formaDe(e)] || "") + " " + N.brl(N.valorPrestar(e))}</td></tr>`;
+  const bloco = (cor, tit, html, fechado) => `<details class="mbcard" style="border-left:4px solid ${cor};margin:8px 0"${fechado ? "" : " open"}><summary style="cursor:pointer"><b>${tit}</b></summary>${html}</details>`;
+  const n = resolver.length + rota.length + agora.length;
+  box.innerHTML = (n ? `<p style="font-size:16px;font-weight:700;color:#c62828;margin:6px 0">⚠️ Falta resolver ${n} ${n === 1 ? "item" : "itens"}</p>`
+      : `<p style="font-size:16px;font-weight:700;color:#0E7C3A;margin:6px 0">✅ Dia fechado: nada para resolver</p>`) +
+    (resolver.length ? bloco("#c62828", `📦 Sem baixa (${resolver.length})`, resolver.map(lin).join("")) : "") +
+    (rota.length ? bloco("#ffb300", `🛵 Ainda em rota (${rota.length})`, `<table class="tab">${rota.map(linEnt).join("")}</table>`) : "") +
+    (agora.length ? bloco("#c62828", `💰 Falta prestar contas (${agora.length})`, `<table class="tab">${agora.map(linEnt).join("")}</table>`) : "") +
+    (amanha.length ? bloco("#305186", `🌙 Acertar amanhã cedo (${amanha.length})`, `<table class="tab">${amanha.map(linEnt).join("")}</table>`, true) : "") +
+    (espera.length ? bloco("#305186", `⏳ Pedidos de hoje esperando sair (${espera.length})`, espera.map(lin).join(""), true) : "");
+  const acha = k => linhas.find(x => x.i.pedido === Number(k)), liga = (a, f) => box.querySelectorAll(`[data-${a}]`).forEach(b => b.onclick = () => f(b.dataset[a], b));
+  liga("fcped", k => { fechaJanela(); buscaPedido(k); });
+  liga("fcja", k => jaEntregues([Number(k)], [acha(k).i.linha], reabre));
+  liga("fcret", async k => { await virouRetirada(Number(k), acha(k).i.nome || ""); reabre(); });
+  liga("fcent", k => { const e = rota.concat(FALTA.prestar).find(x => x.pedido === Number(k)); fechaJanela(); dialogPrestar(e); });
+  liga("fcsim", async (k, b) => {
+    const { i, s } = acha(k); b.disabled = true; b.textContent = "Gravando…";
+    if (N.formaDe(i) === "dinheiro" && Number(i.troco_levado)) i.troco = Number(i.troco_levado); // o cliente recebeu esse troco
+    try {
+      const ok = await gravaBaixa(i, s.motoboy, new Date(s.em), false, s.dist);
+      toast(ok ? `✔ Pedido ${k} finalizado: ${s.motoboy}. Para desfazer, toque no número dele na busca.` : `Pedido ${k} já estava com um motoboy.`, 5000);
+      atualizaLoja(); if (box.isConnected) desenhaFalta(box);
+    } catch (e) { b.disabled = false; b.textContent = "Tentar de novo"; toast("Erro: " + e.message, 4000); }
+  });
+}
 function fechamentoDia() {
   const nomes = [...new Set(MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome).concat(LOJA.ents.map(e => e.motoboy)))].filter(n => LOJA.ents.some(e => e.motoboy === n));
   const lin = nomes.map(n => { const es = LOJA.ents.filter(e => e.motoboy === n), r = N.resumoPrestacao(es);
@@ -3440,12 +3534,14 @@ function fechamentoDia() {
   const tot = k => lin.reduce((a, x) => a + (typeof x[k] === "number" ? x[k] : 0), 0);
   const txt = `*Fechamento ${new Date().toLocaleDateString("pt-BR")}*\n` + lin.map(x => `${x.n}: ${x.ent} entregue(s)${x.prob ? ", " + x.prob + " problema(s)" : ""}${x.rua ? ", " + x.rua + " na rua" : ""} · tempo médio ${x.tm != null ? x.tm + " min" : "—"}${x.tl != null ? ` (loja ${x.tl} + rua ${x.tr})` : ""} · ${x.km} km\n  Dinheiro ${N.brl(x.din.valor)} · Cartão ${N.brl(x.car.valor)} · Boleto ${N.brl(x.bol.valor)} · PIX ${N.brl(x.pix.valor)}\n  ${x.falta ? "FALTA PRESTAR " + N.brl(x.falta) : "prestação ok"}`).join("\n") + `\nTotal: ${tot("ent")} entregas · falta prestar ${N.brl(tot("falta"))}`;
   janela(`<h2>📋 Fechamento do dia</h2>
+    <div id="fcFalta"><p class="mini">Conferindo o que falta resolver…</p></div>
     <div style="overflow:auto"><table class="tab"><tr><th>Entregador</th><th>Entregas</th><th>Prob.</th><th>Na rua</th><th>Tempo médio</th><th>Parado na loja</th><th>Na rua</th><th>Km (GPS)</th><th>Dinheiro</th><th>Cartão</th><th>Boleto</th><th>PIX</th><th>Falta prestar</th></tr>
     ${lin.map(x => `<tr><td><b>${esc(x.n)}</b></td><td>${x.ent}</td><td>${x.prob}</td><td>${x.rua}</td><td>${x.tm != null ? x.tm + " min" : "—"}</td><td>${x.tl != null ? x.tl + " min" : "—"}</td><td>${x.tr != null ? x.tr + " min" : "—"}</td><td>${x.km}</td><td>${N.brl(x.din.valor)}</td><td>${N.brl(x.car.valor)}</td><td>${N.brl(x.bol.valor)}</td><td>${N.brl(x.pix.valor)}</td>
       <td>${x.falta ? `<b style="color:#c62828">${N.brl(x.falta)}</b>` : "✔"}</td></tr>`).join("")}
     <tr><td><b>Total</b></td><td><b>${tot("ent")}</b></td><td>${tot("prob")}</td><td>${tot("rua")}</td><td></td><td></td><td></td><td>${Math.round(tot("km") * 10) / 10}</td><td colspan="4"></td><td>${tot("falta") ? `<b style="color:#c62828">${N.brl(tot("falta"))}</b>` : "✔"}</td></tr></table></div>
     <div class="linha-bt"><button class="bt sec" id="fcCopia">📋 Copiar para o WhatsApp</button><button class="bt pri" id="jNao">Fechar</button></div>`, c => {
     c.querySelector("#jNao").onclick = fechaJanela;
+    desenhaFalta(c.querySelector("#fcFalta"));
     c.querySelector("#fcCopia").onclick = async () => { try { await navigator.clipboard.writeText(txt); toast("Copiado. Cole no WhatsApp."); } catch (e) { toast("Não deu para copiar aqui."); } };
   });
 }
@@ -3961,34 +4057,43 @@ function corrigeHoraEntrega(e) {
 const OBS_FORA = "Entregue fora do app";
 const BAIXA_SEM_AVISO_MS = 2 * 3600000; // mesma regra do programa do WhatsApp: aviso de entregue vale por 2 h
 function entreguePorFora(n) { return jaEntregues([n]); }
-// Quem passou mais perto do endereço, pelo GPS do dia: da emissão do pedido até o fim do dia que está na tela.
+// Quem passou mais perto do endereço, pelo GPS: da emissão do pedido até o fim do dia que está na tela, no máximo 3 dias depois
+// (pedido antigo não pode casar com uma passagem de outra semana). parado = segundos a até 120 m do endereço em volta dessa hora.
 async function gpsPertoDe(itens) {
   const l = itens.filter(i => i.lat != null && i.emissao).map(i => ({ n: i.pedido, lat: i.lat, lng: i.lng, de: String(i.emissao).replace("T", " ").slice(0, 19) }));
   if (!l.length) return {};
-  const rows = await sql(`select distinct on (n, motoboy) n, motoboy, em, dist from (
-      select x.n, p.motoboy, p.em, 111195 * sqrt(power(p.lat - x.lat, 2) + power((p.lng - x.lng) * cos(radians(x.lat)), 2)) as dist
+  const rows = await sql(`select t.n, t.motoboy, t.em, t.dist, (select extract(epoch from max(z.em) - min(z.em))::int from entregas.posicao z
+      where z.motoboy = t.motoboy and z.em between t.em - interval '20 minutes' and t.em + interval '20 minutes'
+        and 111195 * sqrt(power(z.lat - t.lat, 2) + power((z.lng - t.lng) * cos(radians(t.lat)), 2)) <= 120) as parado
+    from (select distinct on (n, motoboy) n, motoboy, em, dist, lat, lng from (
+      select x.n, x.lat, x.lng, p.motoboy, p.em, 111195 * sqrt(power(p.lat - x.lat, 2) + power((p.lng - x.lng) * cos(radians(x.lat)), 2)) as dist
       from jsonb_to_recordset($1::jsonb) as x(n int, lat float8, lng float8, de timestamp)
-      join entregas.posicao p on p.em >= x.de at time zone 'America/Fortaleza' and p.em < ($2::date + 1)::timestamp at time zone 'America/Fortaleza'
+      join entregas.posicao p on p.em >= x.de at time zone 'America/Fortaleza' and p.em < least($2::date + 1, x.de::date + 4)::timestamp at time zone 'America/Fortaleza'
         and p.lat between x.lat - 0.02 and x.lat + 0.02 and p.lng between x.lng - 0.02 and x.lng + 0.02) q
-    order by n, motoboy, dist`, [JSON.stringify(l), diaLoja()]);
+    order by n, motoboy, dist) t`, [JSON.stringify(l), diaLoja()]);
   const r = {};
-  rows.filter(x => MOTOBOYS.some(m => m.nome === x.motoboy && !ehTeste(m))).forEach(x => (r[x.n] = r[x.n] || []).push({ motoboy: x.motoboy, em: x.em, dist: Math.round(Number(x.dist)) }));
+  rows.filter(x => MOTOBOYS.some(m => m.nome === x.motoboy && !ehTeste(m))).forEach(x => (r[x.n] = r[x.n] || []).push({ motoboy: x.motoboy, em: x.em, dist: Math.round(Number(x.dist)), parado: Number(x.parado || 0) }));
   Object.values(r).forEach(v => v.sort((a, b) => a.dist - b.dist));
   return r;
 }
-// Hora sugerida quando o GPS não ajuda: hoje = agora; outro dia na tela = 17h30 daquele dia, nunca antes do pedido.
+// Hora sugerida quando o GPS não ajuda: hoje = agora; pedido de mais de 36 h = 17h30 do dia dele; outro dia na tela = 17h30 daquele dia, nunca antes do pedido.
 function horaSemGps(i) {
-  const dia = diaLoja(); if (dia === hojeLocal()) return paraCampoHora(Date.now());
-  const em = String(i.emissao || "").replace(" ", "T").slice(0, 16), h = dia + "T17:30";
+  const em = String(i.emissao || "").replace(" ", "T").slice(0, 16);
+  let dia = diaLoja();
+  if (em && Date.now() - doCampoHora(em) > 36 * 3600000) { // pedido antigo: sugere o dia dele (ou o seguinte, se saiu no fim da tarde), para não contar como entrega de hoje
+    dia = em.slice(11) < "17:30" ? em.slice(0, 10) : paraCampoHora(+doCampoHora(em) + 86400000).slice(0, 10);
+  } else if (dia === hojeLocal()) return paraCampoHora(Date.now());
+  const h = dia + "T17:30";
   return em > h ? em : h;
 }
 // Pedidos já entregues que ninguém bipou (Wellington 24/12): a loja finaliza um ou vários de uma vez, dizendo quem levou, quando e se já acertou.
 const GPS_PERTO_M = 300;
-async function jaEntregues(ns) {
+// linhas = pedidos já lidos do VR (o fechamento do dia passa os de mais de 10 dias, que v_pedidos_todos não tem); volta = o que abrir ao terminar.
+async function jaEntregues(ns, linhas, volta) {
   janela(`<h2>✔ Já foi entregue</h2><p class="mini">Vendo quem passou perto…</p>`);
   let itens, gps = {};
   try {
-    const rows = await sql(`select p.*, ep.endereco as endereco_entrega, ep.bairro as bairro_entrega,
+    const rows = linhas || await sql(`select p.*, ep.endereco as endereco_entrega, ep.bairro as bairro_entrega,
         (select (ev.dados->>'frete')::numeric from entregas.evento ev where ev.tipo = 'frete_informado' and ev.pedido = p.pedido order by ev.em desc limit 1) as frete_extra
       from entregas.v_pedidos_todos p left join entregas.endereco_pedido ep on ep.pedido = p.pedido
       where p.pedido in (select (jsonb_array_elements_text($1::jsonb))::int)`, [JSON.stringify(ns)]);
@@ -4036,7 +4141,7 @@ async function jaEntregues(ns) {
         pinta(); });
     });
     if (varios) c.querySelector("#jeTodos").onclick = () => { const on = !esc1.every(o => o.inclui); esc1.forEach(o => o.inclui = on); pinta(); };
-    c.querySelector("#jNao").onclick = fechaJanela;
+    c.querySelector("#jNao").onclick = () => { fechaJanela(); if (volta) volta(); };
     c.querySelector("#jeOk").onclick = async () => {
       const err = t => c.querySelector("#jeErr").textContent = t, l = esc1.map((o, k) => ({ o, k })).filter(x => x.o.inclui);
       for (const { o, k } of l) {
@@ -4054,6 +4159,7 @@ async function jaEntregues(ns) {
       } catch (e) { pinta(); atualizaLoja(); return err((ok.length ? ok.length + " finalizada(s). " : "") + "Erro no que falta: " + e.message); }
       fechaJanela(); atualizaLoja();
       toast((ok.length ? "✔ " + (ok.length === 1 ? "Pedido " + ok[0] + " finalizado" : ok.length + " entregas finalizadas") : "") + (ja.length ? " ⚠️ Já estava com motoboy: " + ja.join(", ") : ""), 5000);
+      if (volta) volta();
     };
     pinta();
   });
