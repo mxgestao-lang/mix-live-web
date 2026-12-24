@@ -954,6 +954,36 @@
     const g = (gastos || []).reduce((t, x) => t + (regra.moto(x.motoboy) && !regra.gasto(x) ? Number(x.valor) || 0 : 0), 0);
     return n > 0 && g > 0 ? Math.round(g / n * 100) / 100 : null;
   }
+  // ----- Custo real (Wellington 24/12): gastos + salário. Os salários chegam aqui já abertos pela senha dele; nunca ficam no código nem no banco. -----
+  // hist: [{ desde: "AAAA-MM", encargos: %, salarios: { NOME: valor por mês } }] · salário do período = soma, dia a dia, de salário ÷ dias do mês
+  function salarioPeriodo(hist, nome, de, ate) {
+    const h = (hist || []).slice().sort((a, b) => a.desde < b.desde ? -1 : 1);
+    if (!h.length || !de || !ate || de > ate) return 0;
+    let t = 0;
+    for (const d = new Date(de + "T12:00:00Z"), fim = new Date(ate + "T12:00:00Z"); d <= fim; d.setUTCDate(d.getUTCDate() + 1)) {
+      const mes = d.toISOString().slice(0, 7), v = h.filter(x => x.desde <= mes).pop() || h[0];
+      t += (Number((v.salarios || {})[nome]) || 0) * (1 + (Number(v.encargos) || 0) / 100) / new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    }
+    return Math.round(t * 100) / 100;
+  }
+  // o: { regra (regraVan), mediaGastos (média das motos sem salário), entregas [{motoboy, entregues, frete}], gastos [{motoboy, placa, valor}], salarios {nome: valor no período} }
+  // Cada entrega da van entra no custo das entregas pela média real das motos (gastos + salário); o resto da van e do motorista dela é da loja 2.
+  function custoReal(o) {
+    const R = o.regra, cent = v => Math.round(v * 100) / 100, p = {};
+    const P = n => p[n] = p[n] || { nome: n, van: R.motorista(n), entregues: 0, frete: 0, gastos: 0, salario: 0 };
+    let gVan = 0;
+    (o.entregas || []).forEach(e => { const x = P(e.motoboy); x.entregues += Number(e.entregues) || 0; x.frete += Number(e.frete) || 0; });
+    (o.gastos || []).forEach(g => { if (R.gasto(g)) gVan += Number(g.valor) || 0; else P(g.motoboy || "—").gastos += Number(g.valor) || 0; });
+    Object.entries(o.salarios || {}).forEach(([n, v]) => { if (v > 0) P(n).salario += v; });
+    const l = Object.values(p), soma = (f, k) => l.filter(f).reduce((t, x) => t + x[k], 0);
+    const entMotos = soma(x => R.moto(x.nome), "entregues"), salEntregas = soma(x => !x.van, "salario"), salVan = soma(x => x.van, "salario");
+    const mediaReal = cent((Number(o.mediaGastos) || 0) + (entMotos ? soma(x => R.moto(x.nome), "salario") / entMotos : 0));
+    l.forEach(x => { x.total = x.van ? x.entregues * mediaReal + x.gastos : x.gastos + x.salario; x.porEntrega = x.entregues ? x.total / x.entregues : null; });
+    const entregues = soma(() => true, "entregues"), frete = soma(() => true, "frete"), gastos = soma(() => true, "gastos"), entVan = soma(x => x.van, "entregues"), fixo = entVan * mediaReal;
+    const total = gastos + salEntregas + fixo;
+    return { pessoas: l.sort((a, b) => b.entregues - a.entregues), entregues, frete, gastos, salarios: salEntregas, fixo, entVan, mediaReal, total, porEntrega: entregues ? total / entregues : null, saldo: frete - total,
+      loja2: { gastos: gVan, salario: salVan, fixo, total: gVan + salVan - fixo } };
+  }
   // ----- Pesquisa de pedido e previsão de entrega (Wellington 13/12) -----
   // O que a pessoa digitou na busca: nº do pedido, valor (R$ 150 / 150,50), telefone ou texto (cliente, bairro, rua).
   function entendeBusca(q) {
@@ -1197,7 +1227,7 @@
   function semHorarioNoEndereco(end) {
     return String(end || "").replace(/[\s\-–(]*\b(ATE|ATÉ|APOS|APÓS|DEPOIS D[AEO]S?|A PARTIR D[AEO]S?|ANTES D[AEO]S?)\s*(AS|ÀS)?\s*\d{1,2}(\s*[:Hh]\s*\d{2})?\s*(HORAS|HRS|HS|H)?\)?\s*$/i, "").trim();
   }
-  const api = { regraVan, mediaMotos, respostaParaMotoboy, HORARIO, horarioObs, horarioPedido, estadoHorario, ordemHorario, semHorarioNoEndereco, avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { salarioPeriodo, custoReal, regraVan, mediaMotos, respostaParaMotoboy, HORARIO, horarioObs, horarioPedido, estadoHorario, ordemHorario, semHorarioNoEndereco, avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -301,3 +301,8 @@ tr.clicavel:hover td { background:#eef3fb; }
 /* 20/12: resposta do cliente no WhatsApp, no cartão do pedido */
 .resp-cli { background:#FDE7F2; border-left:4px solid var(--rosa, #ED2788); border-radius:8px; padding:8px 10px; margin:6px 0; font-size:14px; color:#1A3263; }
 .resp-cli .resp-txt { font-size:17px; font-weight:700; margin-top:2px; white-space:pre-wrap; }
+
+/* 🔒 Custo real: senha mascarada sem o navegador oferecer para guardar */
+input.segredo { -webkit-text-security:disc; }
+.tab.rel.conta td:nth-child(2) { text-align:right; }
+@media (max-width: 800px) { #rConta .tab { font-size:12px; } #rConta .tab td, #rConta .tab th { white-space:normal; padding:6px 4px; } }

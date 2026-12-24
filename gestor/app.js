@@ -2429,7 +2429,7 @@ async function custosJanela() {
   if (!CUSTO.de) [CUSTO.de, CUSTO.ate] = periodo("mes");
   // 17/12 (Wellington): Custos, Relatório, Abastecimentos e Manutenção/óleo juntos numa tela só (antes eram 4 botões no menu ⋮)
   janela(`<h2>💰 Custos e frota</h2>
-    <div class="linha" style="margin-bottom:8px"><button class="bt sec" id="cRel2">📊 Relatório por motoboy</button><button class="bt sec" id="cAbast">⛽ Abastecimentos</button><button class="bt sec" id="cManut">🔧 Manutenção e óleo</button></div>
+    <div class="linha" style="margin-bottom:8px"><button class="bt sec" id="cRel2">📊 Relatório por motoboy</button><button class="bt sec" id="cAbast">⛽ Abastecimentos</button><button class="bt sec" id="cManut">🔧 Manutenção e óleo</button><button class="bt sec" id="cReal">🔒 Custo real</button></div>
     <div class="rel-filtro"><button class="bt sec" data-cper="0">Hoje</button><button class="bt sec" data-cper="6">7 dias</button><button class="bt sec" data-cper="mes">Mês</button><button class="bt sec" data-cper="29">30 dias</button>
       <label>De</label><input type="date" id="cDe" value="${CUSTO.de}"><label>Até</label><input type="date" id="cAte" value="${CUSTO.ate}"><button class="bt sec" id="cVer">Ver</button>
       <button class="bt pri" id="cLanca">＋ Lançar despesa</button></div>
@@ -2440,6 +2440,7 @@ async function custosJanela() {
     c.querySelector("#cRel2").onclick = () => { REL.de = CUSTO.de; REL.ate = CUSTO.ate; relatorio(); };
     c.querySelector("#cAbast").onclick = () => relatorio(true);
     c.querySelector("#cManut").onclick = () => frotaJanela();
+    c.querySelector("#cReal").onclick = () => custoRealJanela();
     c.querySelector("#cLanca").onclick = () => lancaDespesa({ depois: custosJanela });
     const marca = () => c.querySelectorAll("[data-cper]").forEach(b => b.classList.toggle("pri", b.dataset.cper === CUSTO.per));
     const ver = () => { CUSTO.de = c.querySelector("#cDe").value; CUSTO.ate = c.querySelector("#cAte").value; marca(); carregaCustos(c); };
@@ -2447,6 +2448,169 @@ async function custosJanela() {
     c.querySelectorAll("[data-cper]").forEach(b => b.onclick = () => { CUSTO.per = b.dataset.cper; const [d, a] = periodo(b.dataset.cper); c.querySelector("#cDe").value = d; c.querySelector("#cAte").value = a; ver(); });
     ver();
   }, () => $("janelaCaixa").classList.remove("larga"));
+}
+// ======== 🔒 Custo real (Wellington 24/12): custo por entrega COM salário, só para ele ========
+// A senha da loja abre a conexão do banco, então esconder na tela não basta: salários e encargos são cifrados aqui no navegador com a
+// senha dele e o banco (entregas.cofre) só guarda o texto cifrado. A senha e os valores abertos ficam só na memória, enquanto a janela está aberta.
+const COFRE = { iter: 600000, minimo: 10, ocioso: 5 * 60000 };
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), deB64 = t => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
+async function chaveCofre(senha, salt, iter) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(senha), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+const novaChaveCofre = async senha => { const salt = crypto.getRandomValues(new Uint8Array(16)); return { salt: b64(salt), iter: COFRE.iter, k: await chaveCofre(senha, salt, COFRE.iter) }; };
+async function abreCofre(l, senha) {
+  const k = await chaveCofre(senha, deB64(l.salt), Number(l.iter));
+  const t = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(l.iv) }, k, deB64(l.ct)));
+  return { dados: JSON.parse(t), chave: { salt: l.salt, iter: Number(l.iter), k } };
+}
+// Texto sempre com tamanho fixo (completa com espaços), para o tamanho do cifrado não dar pista dos valores
+async function salvaCofre(chave, dados, saltAntigo) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), t = JSON.stringify(dados);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, chave.k, new TextEncoder().encode(t.padEnd(Math.ceil((t.length + 1) / 4096) * 4096)));
+  await sql("insert into entregas.cofre (salt, iter, iv, ct) values ($1, $2, $3, $4)", [chave.salt, chave.iter, b64(iv), b64(ct)]);
+  if (saltAntigo) await sql("delete from entregas.cofre where salt = $1", [saltAntigo]); // as versões antigas abririam com a senha antiga
+}
+async function senhaFraca(s) {
+  if (s.length < COFRE.minimo) return `Use pelo menos ${COFRE.minimo} letras e números.`;
+  if (!/\d/.test(s) || !/\p{L}/u.test(s)) return "Misture letras e números.";
+  if (/mix.?embal|mix.?entreg|wellington|senha|123456/i.test(s) || new Set(s).size < 5) return "Essa é fácil de adivinhar. Escolha outra.";
+  if (CFG.dbCifrado) { try { const c = CFG.dbCifrado, k = await chaveCofre(s, deB64(c.salt), c.iter || 200000); await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(c.iv) }, k, deB64(c.ct)); return "Essa é a senha da loja. Escolha uma diferente, que só você saiba."; } catch (e) {} }
+  return "";
+}
+// Campo de texto mascarado (não type=password): o navegador do PC da loja não oferece guardar a senha
+const campoSenha = (id, rot) => `<label for="${id}">${rot}</label><input id="${id}" class="segredo" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`;
+async function custoRealJanela() {
+  if (!(window.crypto && crypto.subtle)) return toast("Este navegador não consegue abrir a tela protegida.");
+  let linhas; // a versão mais nova de cada senha: se alguém "começar de novo" com outra senha, a do Wellington continua abrindo a dele
+  try { linhas = await sql("select * from (select distinct on (salt) id, salt, iter, iv, ct from entregas.cofre order by salt, id desc) x order by id desc limit 6"); } catch (e) { return toast("Erro: " + e.message, 5000); }
+  const S = { chave: null, dados: null, vivo: true, t: 0 }; // tudo o que é secreto mora aqui e some ao fechar
+  const apaga = () => { S.vivo = false; S.chave = S.dados = null; clearTimeout(S.t); ["pointerdown", "keydown", "wheel", "touchmove"].forEach(ev => document.removeEventListener(ev, mexeu, true)); $("janelaCaixa").classList.remove("larga"); };
+  const mexeu = () => { clearTimeout(S.t); S.t = setTimeout(() => { if (S.vivo) { fechaJanela(); toast("🔒 Custo real fechado por falta de uso"); } }, COFRE.ocioso); };
+  ["pointerdown", "keydown", "wheel", "touchmove"].forEach(ev => document.addEventListener(ev, mexeu, true)); mexeu();
+  const enter = (el, f) => el.querySelectorAll("input.segredo").forEach(i => i.onkeydown = e => { if (e.key === "Enter") f(); });
+  const erro = (el, t) => { const m = el.querySelector("#rMsg"); if (m) m.textContent = t; };
+  janela(`<div id="rCorpo"></div>`, c => linhas.length ? pedeSenha(c.querySelector("#rCorpo")) : criaSenha(c.querySelector("#rCorpo")), apaga);
+
+  function pedeSenha(el) {
+    el.innerHTML = `<h2>🔒 Custo real</h2><p>Digite a <b>sua</b> senha (não é a senha da loja).</p>${campoSenha("rS", "Senha")}<div id="rMsg" class="aviso"></div>
+      <div class="linha-bt"><button class="bt sec" id="rN">Fechar</button><button class="bt pri" id="rOk">Abrir</button></div><button class="bt sec" id="rEsq" style="margin-top:10px;font-size:13px">Esqueci a senha</button>`;
+    const bt = el.querySelector("#rOk");
+    const abre = async () => {
+      if (bt.disabled) return; bt.disabled = true; erro(el, "Abrindo…");
+      try { let r = null; const s = el.querySelector("#rS").value; for (const l of linhas) { try { r = await abreCofre(l, s); break; } catch (e) {} } if (!r) throw new Error("senha"); if (!S.vivo) return; S.chave = r.chave; S.dados = r.dados; tela(el); }
+      catch (e) { bt.disabled = false; erro(el, "Senha errada."); }
+    };
+    bt.onclick = abre; enter(el, abre); el.querySelector("#rN").onclick = fechaJanela; setTimeout(() => { const i = el.querySelector("#rS"); if (i) i.focus(); }, 50);
+    el.querySelector("#rEsq").onclick = () => { el.innerHTML = `<h2>Esqueceu a senha?</h2><p>Ninguém consegue recuperar, nem o programa: é isso que protege os salários. Dá para começar de novo com outra senha e digitar os salários outra vez.</p>
+        <div class="linha-bt"><button class="bt sec" id="rN">Voltar</button><button class="bt pri" id="rOk">Começar de novo</button></div>`;
+      el.querySelector("#rN").onclick = () => pedeSenha(el); el.querySelector("#rOk").onclick = () => criaSenha(el); };
+  }
+  function criaSenha(el, troca) {
+    el.innerHTML = `<h2>🔒 ${troca ? "Trocar a senha" : "Criar a sua senha"}</h2><p>Só quem tem esta senha vê os salários e o custo real. Use pelo menos ${COFRE.minimo} letras e números, diferente da senha da loja.</p>
+      ${campoSenha("rS", "Senha nova")}${campoSenha("rS2", "Repita a senha")}<div class="mini" style="margin-top:6px">⚠️ Anote num lugar seguro. Se esquecer, não dá para recuperar: tem que digitar os salários de novo.</div><div id="rMsg" class="aviso"></div>
+      <div class="linha-bt"><button class="bt sec" id="rN">${troca ? "Voltar" : "Fechar"}</button><button class="bt pri" id="rOk">Continuar</button></div>`;
+    const bt = el.querySelector("#rOk");
+    const vai = async () => {
+      if (bt.disabled) return; const s = el.querySelector("#rS").value;
+      if (s !== el.querySelector("#rS2").value) return erro(el, "As duas senhas estão diferentes.");
+      bt.disabled = true; erro(el, "Conferindo…");
+      try {
+        const f = await senhaFraca(s); if (f) { bt.disabled = false; return erro(el, f); }
+        const ch = await novaChaveCofre(s); if (!S.vivo) return;
+        if (troca) { await salvaCofre(ch, S.dados, S.chave.salt); S.chave = ch; toast("Senha trocada"); return tela(el); }
+        S.chave = ch; S.dados = { v: 1, hist: [] }; ajusta(el);
+      } catch (e) { bt.disabled = false; erro(el, "Erro: " + e.message); }
+    };
+    bt.onclick = vai; enter(el, vai); el.querySelector("#rN").onclick = () => troca ? tela(el) : fechaJanela(); setTimeout(() => { const i = el.querySelector("#rS"); if (i) i.focus(); }, 50);
+  }
+  function ajusta(el) {
+    const h = S.dados.hist, ult = h[h.length - 1] || { salarios: {}, encargos: 0 }, mesHoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
+    const nomes = [...new Set(MOTOBOYS.filter(m => !ehTeste(m)).map(m => m.nome).concat(Object.keys(ult.salarios)))];
+    const val = v => v ? Number(v).toFixed(2).replace(".", ",") : "";
+    el.innerHTML = `<h2>🔒 Salários e encargos</h2>${nomes.map((n, i) => `<label for="rSal${i}">${esc(n)} — salário por mês (R$)</label><input id="rSal${i}" inputmode="decimal" autocomplete="off" value="${val(ult.salarios[n])}">`).join("")}
+      <label for="rEnc">Encargos a somar (%)</label><input id="rEnc" inputmode="decimal" autocomplete="off" value="${String(ult.encargos || 0).replace(".", ",")}">
+      <div class="mini">Deixe 0 se o valor já inclui os encargos. <button class="bt sec" id="r29" style="padding:2px 8px;font-size:12px">Usar 29%</button> cobre FGTS, 13º e férias com 1/3 (estimativa para empresa do Simples; confirme com o contador).</div>
+      <label for="rDesde">Vale a partir do mês</label><input id="rDesde" type="month" value="${h.length ? mesHoje : INICIO_APP.slice(0, 7)}">
+      <div class="mini">Quando o salário mudar, escolha o mês da mudança: os meses antigos continuam com o valor antigo.</div><div id="rMsg" class="aviso"></div>
+      <div class="linha-bt"><button class="bt sec" id="rN">${h.length ? "Voltar" : "Fechar"}</button><button class="bt pri" id="rOk">Salvar</button></div>`;
+    el.querySelector("#r29").onclick = () => { el.querySelector("#rEnc").value = "29"; };
+    el.querySelector("#rN").onclick = () => h.length ? tela(el) : fechaJanela();
+    const leNum = t => { t = String(t).trim().replace(/^R\$\s*/, ""); if (!t) return 0; if (/,/.test(t)) t = t.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ""); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
+    el.querySelector("#rOk").onclick = async ev => {
+      const sal = {}, enc = leNum(el.querySelector("#rEnc").value), desde = el.querySelector("#rDesde").value;
+      for (let i = 0; i < nomes.length; i++) { const v = leNum(el.querySelector("#rSal" + i).value); if (isNaN(v)) return erro(el, "Confira o valor de " + nomes[i] + "."); sal[nomes[i]] = v; }
+      if (!Object.values(sal).some(v => v > 0)) return erro(el, "Digite pelo menos um salário.");
+      if (isNaN(enc) || enc > 200) return erro(el, "Confira os encargos.");
+      if (!/^\d{4}-\d{2}$/.test(desde)) return erro(el, "Escolha o mês.");
+      const bt = ev.target, novo = { v: 1, hist: h.filter(x => x.desde !== desde).concat({ desde, encargos: enc, salarios: sal }).sort((a, b) => a.desde < b.desde ? -1 : 1) };
+      bt.disabled = true; erro(el, "Salvando…");
+      try { await salvaCofre(S.chave, novo); if (!S.vivo) return; S.dados = novo; toast("Salvo e protegido 🔒"); tela(el); } catch (e) { bt.disabled = false; erro(el, "Não salvou: " + e.message); }
+    };
+  }
+  function tela(el) {
+    if (!S.dados.hist.length) return ajusta(el);
+    $("janelaCaixa").classList.add("larga");
+    const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10), menos = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
+    const per = { mes: [hoje.slice(0, 8) + "01", hoje], d30: [menos(hoje, 29), hoje], ant: (() => { const f = menos(hoje.slice(0, 8) + "01", 1); return [f.slice(0, 8) + "01", f]; })() };
+    S.de = S.de || per.mes[0]; S.ate = S.ate || per.mes[1];
+    el.innerHTML = `<h2>🔒 Custo real por entrega</h2><div class="rel-filtro"><button class="bt sec" data-rper="mes">Mês</button><button class="bt sec" data-rper="ant">Mês passado</button><button class="bt sec" data-rper="d30">30 dias</button>
+        <label>De</label><input type="date" id="rDe"><label>Até</label><input type="date" id="rAte"><button class="bt sec" id="rVer">Ver</button></div>
+      <div id="rConta" class="mini">carregando…</div>
+      <div class="linha" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px"><button class="bt sec" id="rAj">✏️ Salários e encargos</button><button class="bt sec" id="rTs">🔑 Trocar a senha</button></div>
+      <div class="linha-bt" style="grid-template-columns:1fr"><button class="bt pri" id="rN">🔒 Fechar</button></div>`;
+    const de = el.querySelector("#rDe"), ate = el.querySelector("#rAte"); de.value = S.de; ate.value = S.ate;
+    const ver = () => { S.de = de.value; S.ate = ate.value; el.querySelectorAll("[data-rper]").forEach(b => { const on = per[b.dataset.rper][0] === S.de && per[b.dataset.rper][1] === S.ate; b.classList.toggle("pri", on); b.classList.toggle("sec", !on); }); conta(el.querySelector("#rConta"), hoje); };
+    el.querySelectorAll("[data-rper]").forEach(b => b.onclick = () => { [de.value, ate.value] = per[b.dataset.rper]; ver(); });
+    el.querySelector("#rVer").onclick = ver; el.querySelector("#rN").onclick = fechaJanela;
+    el.querySelector("#rAj").onclick = () => { $("janelaCaixa").classList.remove("larga"); ajusta(el); };
+    el.querySelector("#rTs").onclick = () => { $("janelaCaixa").classList.remove("larga"); criaSenha(el, true); };
+    ver();
+  }
+  async function conta(corpo, hoje) {
+    // antes do app não há entregas registradas e depois de hoje elas ainda não aconteceram: o salário conta só os dias do meio
+    const de = S.de < INICIO_APP ? INICIO_APP : S.de, ate = S.ate > hoje ? hoje : S.ate, vez = S.vez = (S.vez || 0) + 1;
+    if (!de || !ate || de > ate) { corpo.textContent = "Escolha um período a partir de " + dataBR(INICIO_APP) + " (início do app) até hoje."; return; }
+    corpo.textContent = "carregando…";
+    const ini = `($1::date::timestamp at time zone 'America/Fortaleza')`, fim = `(($2::date + 1)::timestamp at time zone 'America/Fortaleza')`, P = [de, ate];
+    try {
+      const [van, ent0, gas0] = await Promise.all([contaVan(ate),
+        sql(`select e.motoboy, (e.finalizado_em at time zone 'America/Fortaleza')::date::text as dia, count(*) as entregues,
+            coalesce(sum((select sum(i.valortotal) from vr.ped_atac_item i where i.id_venda = e.pedido and i.descricao ilike 'FRETE%')), 0) as frete
+          from entregas.entrega e where e.status = 'entregue' and e.motoboy <> 'BAIXA' and e.finalizado_em >= ${ini} and e.finalizado_em < ${fim} group by 1, 2 order by 2 desc, 1`, P),
+        sql(`select motoboy, placa, em, 'abastecimento' as tipo, null as descricao, valor from entregas.abastecimento where em >= ${ini} and em < ${fim}
+          union all select motoboy, placa, em, tipo, descricao, valor from entregas.manutencao where tipo <> 'km' and em >= ${ini} and em < ${fim} order by em desc`, P)]);
+      if (!S.vivo || vez !== S.vez) return;
+      const ehT = n => ehTeste(MOTOBOYS.find(m => m.nome === n)) || van.teste(n), ent = ent0.filter(r => !ehT(r.motoboy)), gas = gas0.filter(r => !ehT(r.motoboy));
+      const nomes = [...new Set(S.dados.hist.flatMap(h => Object.keys(h.salarios)))], sal = Object.fromEntries(nomes.map(n => [n, N.salarioPeriodo(S.dados.hist, n, de, ate)]));
+      const r = N.custoReal({ regra: van, mediaGastos: van.media, entregas: ent, gastos: gas, salarios: sal }), L = r.loja2;
+      const dias = Math.round((new Date(ate) - new Date(de)) / 86400000) + 1, por = v => r.entregues ? N.brl(v / r.entregues) : "—", cor = v => v >= 0 ? "#0E7C3A" : "#c62828";
+      const vig = S.dados.hist.filter(h => h.desde <= ate.slice(0, 7)).pop() || S.dados.hist[0];
+      const kpi = (id, v, rot, cr, sub) => `<button class="kpi clicavel" data-rdet="${id}" style="border-top-color:${cr}"><b>${v}</b><span>${rot}</span><small>${sub}</small></button>`;
+      const lin = (id, rot, v, forte) => `<tr class="clicavel" data-rdet="${id}"><td>${forte ? `<b>${rot}</b>` : rot}</td><td>${N.brl(v)}</td><td>${forte ? `<b>${por(v)}</b>` : por(v)}</td></tr>`;
+      const tab = (cab, ls) => ls.length ? `<table class="tab rel"><tr>${cab.map(x => `<th>${x}</th>`).join("")}</tr>${ls.map(l => `<tr>${l.map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</table>` : `<div class="mini">Nada no período.</div>`;
+      const tGas = f => tab(["Data", "Quem", "Gasto", "Valor"], gas.filter(f).map(g => [new Date(g.em).toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" }), esc(g.motoboy || "—"), (g.tipo === "abastecimento" ? "⛽ Abastecimento" : N.tipoManut(g.tipo).ic + " " + esc(N.tipoManut(g.tipo).rotulo)) + (g.descricao ? `<div class="mini">${esc(g.descricao)}</div>` : ""), N.brl(g.valor || 0)]));
+      const tEnt = f => tab(["Dia", "Quem", "Entregas", "Frete cobrado"], ent.filter(f).map(e => [dataBR(e.dia), esc(e.motoboy), e.entregues, N.brl(e.frete)]));
+      const tSal = f => tab(["Motoboy", "Conta", "No período"], Object.entries(sal).filter(([n, v]) => v > 0 && f(n)).map(([n, v]) => [esc(n), van.motorista(n) ? "Loja 2" : "Entregas", N.brl(v)])) + `<div class="mini">${dias} dia${dias > 1 ? "s" : ""} do salário mensal${Number(vig.encargos) ? ` + ${num(vig.encargos, 1)}% de encargos` : ", sem somar encargos"}.</div>`;
+      const det = { sal: ["Salários das entregas", () => tSal(n => !van.motorista(n))], gas: ["Combustível, manutenção e outras despesas", () => tGas(g => !van.gasto(g))], ent: ["Entregas por dia", () => tEnt(() => true)], frete: ["Frete cobrado por dia", () => tEnt(() => true)],
+        van: ["Entregas feitas pela van", () => `<p class="mini">Cada uma vale a média real das motos: ${N.brl(r.mediaReal)}.</p>` + tEnt(e => van.motorista(e.motoboy))], l2: ["Transferência loja 2", () => tSal(n => van.motorista(n)) + tGas(g => van.gasto(g))] };
+      corpo.innerHTML = `${S.de < INICIO_APP ? `<div class="mini">Conta desde ${dataBR(INICIO_APP)}, quando o app começou a registrar as entregas.</div>` : ""}
+        <div class="kpis">${kpi("conta", r.porEntrega == null ? "—" : N.brl(r.porEntrega), "custo real por entrega", "#ED2788", `${r.entregues} entregas em ${dias} dia${dias > 1 ? "s" : ""}`)}
+          ${kpi("frete", por(r.frete), "frete médio cobrado", "#0E7C3A", N.brl(r.frete) + " no período")}
+          ${kpi("conta", r.entregues ? N.brl(Math.abs(r.saldo / r.entregues)) : "—", r.saldo >= 0 ? "sobra por entrega" : "falta por entrega", cor(r.saldo), N.brl(Math.abs(r.saldo)) + " no período")}</div>
+        <h3 id="rTab">A conta</h3><table class="tab rel conta"><tr><th>Item</th><th>No período</th><th>Por entrega</th></tr>
+          ${lin("sal", "👤 Salários" + (Number(vig.encargos) ? " e encargos" : ""), r.salarios)}${lin("gas", "⛽ Combustível, manutenção e outras", r.gastos)}${r.entVan ? lin("van", `🚐 ${r.entVan} entrega${r.entVan > 1 ? "s" : ""} da van`, r.fixo) : ""}${lin("ent", "Custo real", r.total, true)}</table>
+        ${Number(vig.encargos) ? "" : `<div class="mini">Encargos (FGTS, 13º, férias) não estão somados. Se o salário não os inclui, coloque em "Salários e encargos".</div>`}
+        <div id="rDet"></div>
+        <h3>Por motoboy</h3><table class="tab rel"><tr><th>Motoboy</th><th>Entregas</th><th>Salário</th><th>Gastos</th><th>Por entrega</th><th>Frete médio</th></tr>
+          ${r.pessoas.filter(p => p.entregues || p.gastos || p.salario).map((p, i) => `<tr class="clicavel" data-rmb="${esc(p.nome)}"><td><b>${esc(p.nome)}</b>${p.van ? ` <span class="mini">van</span>` : ""}</td><td style="text-align:right">${p.entregues}</td><td>${p.van ? "loja 2" : p.salario ? N.brl(p.salario) : "—"}</td><td>${p.van && !p.gastos ? "loja 2" : N.brl(p.gastos)}</td><td><b>${p.porEntrega == null ? "—" : N.brl(p.porEntrega)}</b></td><td>${p.entregues ? N.brl(p.frete / p.entregues) : "—"}</td></tr>`).join("")}</table>
+        ${L.gastos || L.salario || r.entVan ? `<h3>🚐 Transferência loja 2 <small class="mini">(fora do custo das entregas)</small></h3><div class="kpis">${kpi("l2", N.brl(L.gastos), "gastos da van", "#305186", "combustível, manutenção e outras")}${kpi("l2", N.brl(L.salario), "salário do motorista", "#305186", "no período")}
+          ${kpi("van", "− " + N.brl(L.fixo), "entregas feitas pela van", "#305186", `${r.entVan} × ${N.brl(r.mediaReal)}`)}${kpi("l2", N.brl(L.total), "custo da transferência", "#1A3263", "trazer mercadoria da loja 2")}</div>` : ""}`;
+      const abre = (t, h) => { const d = corpo.querySelector("#rDet"); d.innerHTML = `<h3>🔎 ${t} <button class="bt sec" id="rDx" style="padding:2px 8px;font-size:12px">✕ fechar</button></h3>${h}`; d.querySelector("#rDx").onclick = () => { d.innerHTML = ""; }; d.scrollIntoView({ block: "start", behavior: "smooth" }); };
+      corpo.querySelectorAll("[data-rdet]").forEach(b => b.onclick = () => { const x = det[b.dataset.rdet]; if (x) abre(x[0], x[1]()); else corpo.querySelector("#rTab").scrollIntoView({ block: "start", behavior: "smooth" }); });
+      corpo.querySelectorAll("[data-rmb]").forEach(b => b.onclick = () => { const n = b.dataset.rmb; abre(esc(n), (sal[n] ? tSal(x => x === n) : "") + tGas(g => (g.motoboy || "—") === n) + tEnt(e => e.motoboy === n)); });
+    } catch (e) { if (S.vivo && vez === S.vez) corpo.textContent = "Erro: " + e.message; }
+  }
 }
 // Conta "Transferência loja 2" (Wellington 24/12): quem é van e quanto vale cada entrega dela (média das motos nos 30 dias até a data final)
 async function contaVan(ate) {
@@ -2457,7 +2621,7 @@ async function contaVan(ate) {
     sql(`select motoboy, placa, valor from entregas.abastecimento where em >= ${ini} and em < ${fim}
       union all select motoboy, placa, valor from entregas.manutencao where tipo <> 'km' and em >= ${ini} and em < ${fim}`, [ate])]);
   const regra = N.regraVan(veics);
-  return Object.assign(regra, { media: N.mediaMotos(regra, ent, gas) || 0 });
+  return Object.assign(regra, { media: N.mediaMotos(regra, ent, gas) || 0, teste: n => ehTeste(veics.find(v => v.nome === n)) });
 }
 async function carregaCustos(c) {
   const corpo = c.querySelector("#cCorpo"); corpo.innerHTML = `<div class="mini">carregando…</div>`;
