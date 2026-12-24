@@ -295,4 +295,9 @@ body.so-ret .painel { max-width:760px; margin:0 auto; width:100%; }
 #leitorWeb p { margin:8px 0; font-weight:600; }
 
 tr.clicavel { cursor:pointer; }
+button.kpi { text-align:left; font:inherit; cursor:pointer; }
+button.kpi:hover { background:#eef3fb; }
 tr.clicavel:hover td { background:#eef3fb; }
+/* 20/12: resposta do cliente no WhatsApp, no cartão do pedido */
+.resp-cli { background:#FDE7F2; border-left:4px solid var(--rosa, #ED2788); border-radius:8px; padding:8px 10px; margin:6px 0; font-size:14px; color:#1A3263; }
+.resp-cli .resp-txt { font-size:17px; font-weight:700; margin-top:2px; white-space:pre-wrap; }

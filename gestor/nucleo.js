@@ -933,6 +933,27 @@
     const total = (Number(combustivel) || 0) + (Number(manutencao) || 0);
     return { total, porEntrega: entregas > 0 && total ? total / entregas : null, porKm: km > 0 && total ? total / km : null };
   }
+  // ----- Conta "Transferência loja 2" (Wellington 24/12) -----
+  // A van traz a mercadoria da loja 2 para a loja; as entregas dela são o mínimo. Os gastos da van ficam numa conta própria e
+  // cada entrega da van entra no custo das entregas pela média das motos (valor que sai da conta da van, para não contar 2 vezes).
+  // veics: linhas de entregas.motoboy { nome, placa, veiculo, teste }
+  function regraVan(veics) {
+    const limpa = p => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const porNome = {}, porPlaca = {};
+    (veics || []).forEach(v => { porNome[v.nome] = v; if (limpa(v.placa)) porPlaca[limpa(v.placa)] = v; });
+    const teste = v => v.teste === true || v.teste === "t" || v.teste === "true";
+    const motorista = nome => (porNome[nome] || {}).veiculo === "van";
+    // gasto: vale a placa do lançamento; sem placa (ou placa desconhecida), vale o veículo do motoboy
+    const gasto = r => { const v = porPlaca[limpa(r.placa)]; return v ? v.veiculo === "van" : motorista(r.motoboy); };
+    const moto = nome => !!porNome[nome] && !motorista(nome) && !teste(porNome[nome]);
+    return { motorista, gasto, moto };
+  }
+  // Média das motos = gastos das motos ÷ entregas das motos (sem van, loja, Uber, mototáxi e terceirizado). null = sem dados
+  function mediaMotos(regra, entregas, gastos) {
+    const n = (entregas || []).reduce((t, e) => t + (regra.moto(e.motoboy) ? Number(e.entregues) || 0 : 0), 0);
+    const g = (gastos || []).reduce((t, x) => t + (regra.moto(x.motoboy) && !regra.gasto(x) ? Number(x.valor) || 0 : 0), 0);
+    return n > 0 && g > 0 ? Math.round(g / n * 100) / 100 : null;
+  }
   // ----- Pesquisa de pedido e previsão de entrega (Wellington 13/12) -----
   // O que a pessoa digitou na busca: nº do pedido, valor (R$ 150 / 150,50), telefone ou texto (cliente, bairro, rua).
   function entendeBusca(q) {
@@ -1048,6 +1069,29 @@
     return e.slice(0, 80);
   }
 
+  // 20/12 (Wellington): resposta do cliente no WhatsApp vai para o motoboy SÓ se a entrega ainda está com ele (status rota).
+  // Não vai: reação, figurinha, "obrigado/ok/bom dia" e resposta automática de WhatsApp Business (boas-vindas etc.).
+  // Devolve o texto para mostrar no app, ou null.
+  const RESP_SEM_VALOR = new Set(("obrigado obrigada obrigadao obrigadinho obrigadinha obrigados obrigadas obg obgd brigado brigada grato grata gratidao valeu vlw " +
+    "ok okay okk blz beleza certo certinho ta to bom boa otimo otima show top perfeito massa joia tranquilo tudo bem sim ss amem deus abencoe abencoado " +
+    "de nada dia tarde noite ola oi opa e a o vc voce voces tb tambem muito muita demais viu pela pelo entrega recebido recebi recebida chegou ja aqui " +
+    "kkk kkkk rs ate mais tchau mt mto").split(" "));
+  const RESP_AUTOMATICA = /agradece (o )?(seu )?contato|como (posso|podemos) (te |lhe )?ajudar|bem[- ]?vind|mensagem automatica|horario de (atendimento|funcionamento)|aqui quem fala|(em breve|logo) (retornaremos|responderemos|retornamos|te respond)|perfil (profissional|comercial)|selecione uma opcao|digite (o numero|uma opcao)|nosso cardapio|fora do (horario|expediente)|no momento (nao|estamos)/;
+  function respostaParaMotoboy(tipo, texto) {
+    tipo = String(tipo || "text").toLowerCase();
+    if (/reaction|sticker/.test(tipo)) return null;
+    if (tipo === "location") return "📍 O cliente mandou a LOCALIZAÇÃO dele";
+    if (tipo === "image") return "📷 O cliente mandou uma foto pelo WhatsApp (a loja vê no painel)";
+    if (tipo === "audio" || tipo === "voice") return "🎤 O cliente mandou um áudio pelo WhatsApp (a loja ouve e te avisa)";
+    if (tipo === "video" || tipo === "file" || tipo === "document") return "📎 O cliente mandou um arquivo pelo WhatsApp (a loja vê no painel)";
+    const t = String(texto || "").trim();
+    if (!t || /^\[[a-z_]+\]$/i.test(t)) return null;
+    const n = sem(t).toLowerCase();
+    if (RESP_AUTOMATICA.test(n)) return null;
+    const palavras = n.replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
+    if (!palavras.length || palavras.every(w => RESP_SEM_VALOR.has(w) || /^(k+|h[aeu]+h[aeu]*|rs+)$/.test(w))) return null;
+    return t.length > 400 ? t.slice(0, 400) + "…" : t;
+  }
   // ----- Horário pedido pelo cliente na observação (Wellington 20/12) -----
   // "ATE AS 11:00H", "APOS AS 17:00", "DEPOIS DE 14H30", "A PARTIR DE 16:30", "ENTRE 13:30 E 15H", "AS 16:30H",
   // "AMANHA PELA MANHA", "AMANHA PRIMEIRA ROTA", "SO NA SEXTA", "AMANHA - 16/12", "SITE #427421 08/12/2026 16:00-18:00".
@@ -1153,7 +1197,7 @@
   function semHorarioNoEndereco(end) {
     return String(end || "").replace(/[\s\-–(]*\b(ATE|ATÉ|APOS|APÓS|DEPOIS D[AEO]S?|A PARTIR D[AEO]S?|ANTES D[AEO]S?)\s*(AS|ÀS)?\s*\d{1,2}(\s*[:Hh]\s*\d{2})?\s*(HORAS|HRS|HS|H)?\)?\s*$/i, "").trim();
   }
-  const api = { HORARIO, horarioObs, horarioPedido, estadoHorario, ordemHorario, semHorarioNoEndereco, avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
+  const api = { regraVan, mediaMotos, respostaParaMotoboy, HORARIO, horarioObs, horarioPedido, estadoHorario, ordemHorario, semHorarioNoEndereco, avisoErroNormal, motivoAviso, RETIRADA, proximaVaga, retiradaTravaPagamento, confereFoneFinal, textoRetirado, entendeBalcao, estadoRetirada, chaveClienteRetirada, entendeBusca, previsaoEntrega, RITMO, partirEnd, horasUteis, precisaConferir, CONFERIR_HORAS, ultimaLeva, ULTIMA_LEVA, minutoLocal, ROTA_PARADA_MIN, LONGE_M, baixaLonge, OLEO, TIPOS_MANUT, TIPOS_DESPESA, ehDespesa, alertasDespesa, ALERTA_DESP, barraOleo, tipoManut, chaveVeiculo, statusOleo, frotaOleo, custoEntrega, posicaoEm, localConfirmado, APROX, partesEndereco, chaveEndereco, mesmaRua, mesmoBairro, localPelaRua, centroBairro, deveAprender, tempoParado, geocodificar2, rotaPodeSair, PARADO_SAI_MIN, PARADO_ALERTA_MIN, juntarMesmoCliente, parceiroJunto, opcoesJunto, mesmoNome, primeiroNome, jaPago, aCobrar, vaiJuntoNaObs, dividirPagamento, prazoPrestacao, temposEntrega, agrupaBairro, celula, setAprendido, custoTrecho, trechosDaSaida, distPontoLinha, kmTrilha, seguiuRota, saidas, kmRota, montarRotasInteligentes, prioridadeNaFrente, pagamentoPrevisto, PAG_ROTULO, pagamentoAcao, telefones, lerPedido, chavesLocal, normEndereco, numerosCandidatos,
     distM, ordenarRota, acerto, brl, FORMAS_PRESTAR, formaDe, precisaPrestar, valorPrestar, resumoPrestacao, chegou, textoBusca, LOJA, CENTRO, VAGAS_ROTA, vagasPedido, dividirViagens, rumo, cortesZona, dividirZonas, agruparViagens, confereGeo, geocodificar, bairroDoTexto, linkMaps, linkWhats, sem };
   if (typeof module !== "undefined") module.exports = api; else raiz.Nucleo = api;
 })(typeof window !== "undefined" ? window : globalThis);
