@@ -1463,13 +1463,12 @@ window.__mixTeste = { setState, playPcm, texto: t => { botText = t; } };
 </script>
 
 <div class="rosto-tag">AMOSTRA COM ROSTO</div>
-<script type="importmap">{"imports":{"three":"./lib/three/build/three.module.js"}}</script>
 <script type="module">
 // Rosto da Mix Live (amostra). Só OBSERVA o app: lê o estado, o texto dela e o áudio que já sai.
 // Não muda nada da conversa; se falhar, some e o círculo continua como sempre.
 if(!/[?&]semrosto/.test(location.search)) (async () => {
   try{
-    const R = await import("./rosto.js");
+    const R = await import("./foto.js");
     const caixa = document.getElementById("rosto");
     const ok = await Promise.race([R.iniciar(caixa), new Promise(r => setTimeout(() => r(false), 20000))]);
     if(!ok){ caixa.remove(); return; }
