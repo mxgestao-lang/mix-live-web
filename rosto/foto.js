@@ -17,8 +17,8 @@ const EXPR = {
   neutra:     {},
   feliz:      { smile: 1.1, squint: .6, browUp: .15 },
   animada:    { smile: 1.3, squint: .7, browUp: .5, jaw: .08 },
-  preocupada: { browInner: 1.2, browDown: .3, frown: 1.1, press: .3 },
-  seria:      { browDown: .8, frown: .7, press: .5 },
+  preocupada: { browInner: 1.4, browDown: .35, frown: 1.2, press: .45, smile: -.35, squint: .15 },
+  seria:      { browDown: .9, frown: .9, press: .55, smile: -.25 },
   duvida:     { browOutE: 1.2, browInner: .3, frown: .3, press: .2 },
   atenta:     { browUp: .45, smile: .15 },
   pensando:   { browInner: .45, round: .12, press: .25, squint: .25, frown: .15 }
@@ -115,8 +115,15 @@ void main(){
   float largura = 1. - smoothstep(.6, .85, lado);
   float altura = min(12. * un, gap * .62) * (1. - .45 * lado * lado);
   float dente = (1. - smoothstep(altura - 1.5 * un, altura, dTop)) * largura;
-  float vao = smoothstep(.0, .05, abs(fract(u * 8. + .5) - .5) * 2.);
-  vec3 cor = vec3(.82,.78,.72) * (.62 + .38 * (1. - lado * lado)) * mix(.92, 1., vao) * mix(.75, 1., smoothstep(0., 1.6 * un, dTop)) * mix(1., .85, smoothstep(altura * .5, altura, dTop));
+  // dentes um a um: arredondados embaixo, cor e brilho variando, sombra do lábio em cima
+  float f = u * 8. + .5, id = floor(f), fr = fract(f) - .5;
+  float var = fract(sin(id * 12.9898) * 43758.5453);
+  float borda = 1. - smoothstep(.36, .5, abs(fr));
+  float ponta = altura * (1. - .22 * fr * fr * 4.);
+  dente *= 1. - smoothstep(ponta - 1.2 * un, ponta, dTop);
+  vec3 cor = mix(vec3(.74,.69,.62), vec3(.86,.82,.76), var * .6 + .4 * (1. - abs(fr) * 2.));
+  cor *= (.55 + .45 * (1. - lado * lado)) * mix(.62, 1., borda) * mix(.55, 1., smoothstep(0., 2.2 * un, dTop)) * mix(1., .78, smoothstep(altura * .4, altura, dTop));
+  cor *= mix(.75, 1., smoothstep(3. * un, 9. * un, gap));
   vec3 c = mix(escuro, cor, dente);
   float baixoD = (1. - smoothstep(2. * un, 3.2 * un, dBot)) * (1. - smoothstep(.45, .7, lado)) * smoothstep(16. * un, 24. * un, gap);
   c = mix(c, vec3(.78,.74,.68) * .75, baixoD * .8);

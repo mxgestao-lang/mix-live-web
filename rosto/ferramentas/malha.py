@@ -172,7 +172,7 @@ def cantos(dx, dy, bochecha):
     return harm(f)
 
 bases["smile"] = cantos(-9 * U, -8 * U, 1.0)
-bases["frown"] = cantos(4 * U, 7 * U, 0.5)
+bases["frown"] = cantos(7 * U, 17 * U, 1.3)
 
 # --- piscar (cada olho)
 def piscar(e, brow):
