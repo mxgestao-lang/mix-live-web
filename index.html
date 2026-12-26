@@ -224,6 +224,8 @@ body.app .conversa .log{flex:1;overflow-y:auto;max-height:none;min-height:0;heig
 #grafico.orbe .g-l{height:auto}#grafico.orbe .g-l svg{height:calc(var(--orbe)*.22)}
 #grafico.orbe .g-k+.g-b,#grafico.orbe .g-k+.g-c,#grafico.orbe .g-k+.g-d,#grafico.orbe .g-k+.g-g,#grafico.orbe .g-k+.g-l{margin-top:6px}
 @media (prefers-reduced-motion:reduce){#grafico.orbe.apaga{transition:opacity 4s linear}}
+/* tela grande (Mac, TV): círculo e gráfico maiores, para ler de longe */
+@media (min-width:1100px) and (min-height:760px){body.app .stage{--orbe:min(60vw,56dvh)} body.app canvas{width:min(60vw,56dvh);height:min(60vw,56dvh)} body.app .wrap{max-width:900px} #grafico.orbe>*{zoom:1.18}}
 /* v1.0.43: gráficos flutuantes e vivos */
 #grafico:not([hidden]){position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));max-height:62vh;overflow-y:auto;z-index:60;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 18px 60px rgba(0,0,0,.65),0 0 34px rgba(255,110,10,.35)}
 @media (min-width:700px){#grafico:not([hidden]){left:auto;right:18px;bottom:18px;width:min(540px,48vw)}}
